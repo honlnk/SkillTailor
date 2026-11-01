@@ -60,8 +60,8 @@ PRD 决定产品范围，架构决定实现约束，UI 文档决定主要交互�
 1. 查看 `git status --short` 和差异，确认当前分支、文件归属及提交范围。多人同时工作时使用明确路径暂存，禁止未经检查直接 `git add .` 或 `git add -A`。
 2. 先补齐并验证忽略规则：不提交 `.env` 等本地密钥配置、Provider 凭据、`node_modules/`、`.tools/`、`.tmp/`、`.venv/`、`__pycache__/`、测试缓存、构建 dist 和本地日志。保留源码、依赖锁文件、迁移、无秘密的 `.env.example` 和必要验收资料。
 3. 检查 `git diff --cached --name-only`、`git diff --cached --stat` 和暂存差异，确认无凭据、客户数据、临时数据库导出及无关产物。Markdown 用于换行的两个尾空格不视为需要清除的内容。
-4. Git 作者用户名使用 `honlnk`，邮箱沿用本仓库默认配置；提交前以 `git var GIT_AUTHOR_IDENT` 确认身份。不要用单次命令覆盖成 Codex 或其他作者，不修改其他项目的全局配置。
-5. 已配置的仓库邮箱为 `codex@localhost`，作为默认本地提交邮箱沿用；以后用户配置真实邮箱时使用其新值，不再覆盖回本地默认邮箱。
+4. Git 作者用户名统一使用 `honlnk`，邮箱按实际执行提交的工具区分：Codex 提交使用 `codex@localhost`，zcode 提交使用 `zcode@localhost`。提交前以 `git var GIT_AUTHOR_IDENT` 确认身份，不把用户名改为工具名，不修改其他项目的全局配置。
+5. 两个目录使用独立的 worktree 配置：zcode 主线目录设置 `git config --worktree user.email zcode@localhost`，Codex worktree 设置 `git config --worktree user.email codex@localhost`；新建 worktree 时同样核对，避免共享仓库配置导致作者邮箱串用。这些邮箱是本地工具标识；以后用户另行指定真实邮箱时按新要求调整，不改写已有提交。
 6. 提交后用 `git log -1` 和 `git status --short` 核实结果。明确保留其他执行者的未提交变更，不通过清理、重置或补交别人的代码来追求整个工作区干净。
 
 **提交信息**
@@ -536,7 +536,8 @@ scripts/
 
 按计划从最早未完成阶段连续推进，每阶段完成实现、检查、修复、进度记录和 Git 提交后再进入下一阶段。
 遵守第 1.4 节提交要求：每阶段验收后本地提交，阶段内按独立变更小步提交；
-作者用户名使用 honlnk，邮箱沿用仓库默认；不要覆盖作者为 Codex。
+作者用户名统一使用 honlnk；zcode 提交使用 zcode@localhost，Codex 提交使用 codex@localhost。
+使用 git config --worktree 分开配置目录身份，每次提交前核对 git var GIT_AUTHOR_IDENT。
 先补交已验收但尚未提交的 P00 成果，提交前检查忽略规则与暂存范围，保留其他执行者的改动。
 优先通过 DB2Rest 查询、MySQL checkpoint、ask_user 和 Worker 重启恢复的技术验证，
 再展开完整功能。每次上下文恢复后接着进度继续，不重新创建已完成部分。
