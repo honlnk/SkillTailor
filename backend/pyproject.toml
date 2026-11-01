@@ -1,0 +1,13 @@
+[project]
+name = "agent-platform-backend"
+version = "0.1.0"
+description = "Agent 聊天与技能工作流平台后端（API 与 Worker 共用）"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"

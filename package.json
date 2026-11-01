@@ -1,0 +1,19 @@
+{
+  "name": "agent-platform",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "npm run build --workspace @agent-platform/user-web && npm run build --workspace @agent-platform/admin-web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "dev:user": "npm run dev --workspace @agent-platform/user-web",
+    "dev:admin": "npm run dev --workspace @agent-platform/admin-web"
+  }
+}
