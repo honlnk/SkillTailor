@@ -46,7 +46,7 @@ PRD 决定产品范围，架构决定实现约束，UI 文档决定主要交互�
 
 ### 1.4 Git 提交与并行协作要求
 
-本节从下一次读取计划开始执行，适用于 zcode 和 Codex。完成任务后应自行进行本地提交，无需再次要求用户批准；远程推送不属于本节要求。先检查已有历史，将已经验收通过但尚未提交的 P00 成果补交，不必等 P01 结束。
+本节从下一次读取计划开始执行，适用于 zcode 和 Codex。完成任务后应自行进行本地提交，无需再次要求用户批准；远程推送不属于本节要求。P00 已由 Codex 按用户授权代提交，提交与接手说明见第 1.5 节；zcode 不需要重复补交 P00，按规则完成后续提交即可。
 
 **提交时机与粒度**
 
@@ -90,6 +90,34 @@ wip(P04): 保存模型计量实现并记录未通过用例
 2. worktree 只包含所选提交的内容，不自动包含另一目录未提交的代码。取得可运行的基础提交后再同步，不复制整个依赖目录或凭据。
 3. 独立模块完成后在自己的分支提交，记录测试与接口约定，核对主线最新契约后再合并或 cherry-pick。主线合入后运行受影响的集成检查；冲突按既定契约解决，不能直接覆盖另一方实现。
 4. 不改写已有共享提交，不自动 force push，不通过 stash、reset、clean 或删除他人文件来处理正在进行的工作。缺少提交不以“文件已经存在”代替交接。
+
+### 1.5 当前已提交基础与 Codex 接手范围
+
+**交接状态：P00 已提交，Codex 已接手 P06-01 至 P06-04，zcode 继续主线，无需等待或重复实现这四项。**
+
+- P00 基础提交：`2e5ea37`，`feat(P00): 补交已验收工程骨架与公共契约`。由 Codex 按用户授权提交，包含双前端、后端骨架、迁移、公共契约、检查脚本、P00 验收记录和忽略规则。原有验收证据一并保留；代提交时另行复核了前端类型、Python/JSON 结构及凭据排除。
+- P01 正在进行的 Compose 变更、数据与网关验证脚本，以及后续进度更新不属于该基础提交，由 zcode 继续验收和提交。不要因为 P00 已提交而把 P01 标记完成。
+- zcode 工作目录：`C:\Users\Administrator\Desktop\Work1`，分支 `main`，作者 `honlnk <zcode@localhost>`。
+- Codex 开发目录：`C:\Users\Administrator\.codex\worktrees\workflow-validation\Work1`，分支 `codex/workflow-validation`，作者 `honlnk <codex@localhost>`。已同步 P00 提交，在此目录独立开发，不要求 zcode 操作或维护该目录。
+
+| 责任方 | 任务 | 修改范围 |
+| --- | --- | --- |
+| Codex | P06-01 版本化流程 JSON Schema；P06-02 引用、literal 与条件规则；P06-03 静态图和路径引用校验；P06-04 结构化错误及相关测试 | `backend/app/modules/runtime/workflow_validation/`、`backend/tests/workflow_validation/`、`docs/contracts/workflow.md`、`docs/codex-handoff.md`；如需新增依赖，在模块交接说明中列明后由主线统一处理 |
+| zcode | P01 至 P05；P06-05 至 P06-11；P07 至 P11 的其余实现和最终集成 | 数据、DB2Rest、Worker、认证、模型、技能存储与运行、父子任务、前端、共享仓库及部署 |
+
+Codex 的校验模块不连接数据库、不调用模型、不创建或推进运行，不修改主线模型、迁移、Worker、根依赖文件和共享 API 类型。主线页面 API、validate_workflow 工具、技能保存与执行入口集成同一校验器；实际参数绑定、资源权限和当前账号状态仍由执行层检查。
+
+**协议依据与前置修正**
+
+流程字段以 `docs/architecture.md` 定稿为准：`inputs_schema`、`tool/arguments/next`、`steps.lookup#/data/0/id`、`test/true/false`、独立 ask_user 节点和 output 的 `value`。Codex 负责将 P00 的 workflow 契约草案对齐并固化 Schema。zcode 不再沿用草案中的 inputs_spec、nodes#、tool_name/params 或 cases/default 另建一套 DSL；P02 的固定技术验证图不要求提前实现此 DSL。
+
+运行时契约由 zcode 维护：在进入 P02 前，将 `docs/contracts/runtime.md` 中回答后的状态对齐为 `waiting_user → queued → running`，由 Worker 重新领取恢复任务；相同答案幂等返回，冲突答案返回冲突，不能因问题已经 answered 就接受不同答案。
+
+**交付与合入**
+
+Codex 在独立分支完成实现、离线规则测试和提交，在 `docs/codex-handoff.md` 记录接口、测试命令、结果和提交。P06-01 至 P06-04 在主线总表中先保持未完成，待成果合入并检查通过后再勾选。
+
+zcode 到达 P06 时读取本节，检查 `git log main..codex/workflow-validation --oneline` 和交接说明。将已完成的模块合入或 cherry-pick 后验证；若 Codex 尚在开发，继续其他不依赖该模块的工作，不重复实现，不重置或删除 Codex 分支。双方各自提交已完成成果，主线继续遵守第 1.4 节后续阶段提交规则。
 
 ## 2 首版交付目标与范围
 
@@ -303,6 +331,8 @@ scripts/
 验收：用户在正式 UI 中查询 30 号订单、缺参时回答、选择明细或摘要；刷新及 API/Worker 重启后继续；数据库不可用时如实展示失败；真实回答与数据库一致。
 
 ### P06 流程协议与个人技能后端
+
+分工：P06-01 至 P06-04 已由 Codex 在独立 worktree 接手，zcode 不重复实现；开发目录、文件边界和合入方式见第 1.5 节。P06-05 至 P06-11 及主线集成仍由 zcode 负责。
 
 任务：
 
@@ -538,7 +568,9 @@ scripts/
 遵守第 1.4 节提交要求：每阶段验收后本地提交，阶段内按独立变更小步提交；
 作者用户名统一使用 honlnk；zcode 提交使用 zcode@localhost，Codex 提交使用 codex@localhost。
 使用 git config --worktree 分开配置目录身份，每次提交前核对 git var GIT_AUTHOR_IDENT。
-先补交已验收但尚未提交的 P00 成果，提交前检查忽略规则与暂存范围，保留其他执行者的改动。
+P00 已由 Codex 代提交（2e5ea37），无需重复补交；你继续完成 P01 及后续阶段并按规则提交。
+按第 1.5 节分工，P06-01 至 P06-04 已由 Codex 在 codex/workflow-validation 独立分支接手，
+你不用实现或维护这部分，到 P06 时读取交接说明并集成；其他任务按计划继续。
 优先通过 DB2Rest 查询、MySQL checkpoint、ask_user 和 Worker 重启恢复的技术验证，
 再展开完整功能。每次上下文恢复后接着进度继续，不重新创建已完成部分。
 
