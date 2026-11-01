@@ -103,7 +103,7 @@ wip(P04): 保存模型计量实现并记录未通过用例
 | 责任方 | 任务 | 修改范围 |
 | --- | --- | --- |
 | Codex | P06-01 版本化流程 JSON Schema；P06-02 引用、literal 与条件规则；P06-03 静态图和路径引用校验；P06-04 结构化错误及相关测试 | `backend/app/modules/runtime/workflow_validation/`、`backend/tests/workflow_validation/`、`docs/contracts/workflow.md`、`docs/codex-handoff.md`；如需新增依赖，在模块交接说明中列明后由主线统一处理 |
-| zcode | P01 至 P05；P06-05 至 P06-11；P07 至 P11 的其余实现和最终集成 | 数据、DB2Rest、Worker、认证、模型、技能存储与运行、父子任务、前端、共享仓库及部署 |
+| zcode | P01 至 P05（不含第 1.6 节已移交的纯计量规则）；P06-05 至 P06-11；P07 至 P11 的其余实现和最终集成 | 数据、DB2Rest、Worker、认证、模型请求与用量落库、技能存储与运行、父子任务、前端、共享仓库及部署 |
 
 Codex 的校验模块不连接数据库、不调用模型、不创建或推进运行，不修改主线模型、迁移、Worker、根依赖文件和共享 API 类型。主线页面 API、validate_workflow 工具、技能保存与执行入口集成同一校验器；实际参数绑定、资源权限和当前账号状态仍由执行层检查。
 
@@ -118,6 +118,20 @@ Codex 的校验模块不连接数据库、不调用模型、不创建或推进�
 Codex 在独立分支完成实现、离线规则测试和提交，在 `docs/codex-handoff.md` 记录接口、测试命令、结果和提交。P06-01 至 P06-04 在主线总表中先保持未完成，待成果合入并检查通过后再勾选。
 
 zcode 到达 P06 时读取本节，检查 `git log main..codex/workflow-validation --oneline` 和交接说明。将已完成的模块合入或 cherry-pick 后验证；若 Codex 尚在开发，继续其他不依赖该模块的工作，不重复实现，不重置或删除 Codex 分支。双方各自提交已完成成果，主线继续遵守第 1.4 节后续阶段提交规则。
+
+### 1.6 第二项 Codex 并行任务 用量与费用计算内核
+
+**新增分工：P04-06 与 P04-07 中的纯用量归一化、计价和不完整金额规则已划给 Codex 独立会话。zcode 继续其余主线，到 P04 时集成该内核，无需重复实现。**
+
+- 分支：`codex/usage-billing`。
+- Codex 开发目录：`C:/Users/Administrator/.codex/worktrees/usage-billing/Work1`；作者 `honlnk <codex@localhost>`。
+- 任务说明与可直接执行的 /goal 提示词：[用量费用内核任务](./tasks/usage-billing-goal.md)。
+- 代码边界：`backend/app/modules/models/usage_billing/`、`backend/tests/usage_billing/`、`docs/contracts/usage-billing.md`、`docs/usage-billing-handoff.md`。不修改第 1.5 节的流程校验模块，也不要求先合入它。
+- Codex 负责：按明确协议归一化 usage、缓存分类校验、Decimal 计价、不可变价格快照、已知部分与待确定金额、按币种汇总，以及纯规则测试。测试使用合成用量和价格，无需模型 Key。
+- zcode 负责：P04-01 至 P04-05、P04-08；P04-07 的流式采集、取消/超时处理、调用落库、系统与普通用户归属；价格表迁移、实际请求唯一 ID、数据库去重、模型与管理台接入。不能以纯函数重复计算相同结果代替数据库幂等。
+- 主线统一模型入口传入供应商 usage、明确协议类型、实际请求是否获得最终 usage，以及调用时选定的价格快照；内核不连接模型、数据库或读取 Provider 配置，不自行选择当前价格。
+- Codex 完成后在独立分支提交并记录接口、测试与限制。合入前保持 P04-06/P04-07 未整体验收；集成后的真实请求、价格历史和用量落库仍由主线验收。
+- 本聊天负责监看两个 Codex 分支，在主线阶段提交后的安全窗口审查、测试并合并。zcode 读到文档时先检查实际合并记录，避免重复 cherry-pick。
 
 ## 2 首版交付目标与范围
 
@@ -297,6 +311,8 @@ scripts/
 验收：A/B 用户数据隔离，未登录或普通用户不能调用管理接口；其他用户不能读取或回答问题；停用、退出、凭据重置后的会话规则可验证。
 
 ### P04 Provider 配置与模型用量
+
+分工：P04-06 和 P04-07 的纯用量与金额规则由 Codex 的 `codex/usage-billing` 分支承担，详见第 1.6 节。模型请求、采集、落库、去重、价格持久化、页面与真实集成仍由 zcode 负责。
 
 任务：
 
@@ -570,7 +586,9 @@ scripts/
 使用 git config --worktree 分开配置目录身份，每次提交前核对 git var GIT_AUTHOR_IDENT。
 P00 已由 Codex 代提交（2e5ea37），无需重复补交；你继续完成 P01 及后续阶段并按规则提交。
 按第 1.5 节分工，P06-01 至 P06-04 已由 Codex 在 codex/workflow-validation 独立分支接手，
-你不用实现或维护这部分，到 P06 时读取交接说明并集成；其他任务按计划继续。
+你不用实现或维护这部分，到 P06 时读取交接说明并集成。
+第 1.6 节的 P04-06 及 P04-07 纯计量规则也由 Codex 在 codex/usage-billing 独立分支承担，
+到 P04 时集成其内核；实际请求、usage 采集、价格与调用落库、去重和页面仍由你负责。其他任务按计划继续。
 优先通过 DB2Rest 查询、MySQL checkpoint、ask_user 和 Worker 重启恢复的技术验证，
 再展开完整功能。每次上下文恢复后接着进度继续，不重新创建已完成部分。
 
