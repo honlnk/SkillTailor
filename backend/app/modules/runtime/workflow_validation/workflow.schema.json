@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:work1:workflow:1.0",
+  "title": "Work1 workflow protocol 1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "inputs_schema", "dependencies", "entry", "nodes"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "id": {"$ref": "#/$defs/id"},
+    "name": {"type": "string", "minLength": 1, "maxLength": 200},
+    "description": {"type": "string", "maxLength": 4000},
+    "inputs_schema": {"type": "object", "required": ["type"], "properties": {"type": {"const": "object"}}},
+    "dependencies": {
+      "type": "array", "maxItems": 8,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["tool", "contract_version"],
+        "properties": {
+          "tool": {"enum": ["query_database", "ask_user"]},
+          "contract_version": {"type": "string", "minLength": 1, "maxLength": 32}
+        }
+      }
+    },
+    "entry": {"$ref": "#/$defs/id"},
+    "nodes": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"$ref": "#/$defs/node"}}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}(?![\\s\\S])"},
+    "value": {
+      "description": "A JSON template; reserved ref/literal objects are checked semantically.",
+      "type": ["object", "array", "string", "number", "boolean", "null"]
+    },
+    "condition": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["op", "left", "right"],
+          "properties": {
+            "op": {"enum": ["eq", "ne", "gt", "gte", "lt", "lte", "in"]},
+            "left": {"$ref": "#/$defs/value"}, "right": {"$ref": "#/$defs/value"}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "value"],
+          "properties": {"op": {"const": "exists"}, "value": {"$ref": "#/$defs/value"}}
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "conditions"],
+          "properties": {
+            "op": {"enum": ["all", "any"]},
+            "conditions": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/$defs/condition"}}
+          }
+        }
+      ]
+    },
+    "node": {
+      "oneOf": [
+        {"$ref": "#/$defs/tool"}, {"$ref": "#/$defs/condition_node"},
+        {"$ref": "#/$defs/ask_user"}, {"$ref": "#/$defs/output"}
+      ]
+    },
+    "tool": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "type", "tool", "arguments", "next"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "type": {"const": "tool"},
+        "tool": {"const": "query_database"}, "arguments": {"type": "object"},
+        "next": {"$ref": "#/$defs/id"}
+      }
+    },
+    "condition_node": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "type", "test", "true", "false"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "type": {"const": "condition"},
+        "test": {"$ref": "#/$defs/condition"},
+        "true": {"$ref": "#/$defs/id"}, "false": {"$ref": "#/$defs/id"}
+      }
+    },
+    "ask_user": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "type", "kind", "question", "response_schema"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "type": {"const": "ask_user"},
+        "kind": {"enum": ["information", "selection", "confirmation"]},
+        "question": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "response_schema": {"type": "object"},
+        "options": {
+          "type": "array", "minItems": 1, "maxItems": 64,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["value", "label"],
+            "properties": {"value": {"type": "string", "minLength": 1}, "label": {"type": "string", "minLength": 1}}
+          }
+        },
+        "routes": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/$defs/id"}},
+        "next": {"$ref": "#/$defs/id"},
+        "action": {
+          "type": "object", "additionalProperties": false, "required": ["name", "params"],
+          "properties": {"name": {"type": "string", "minLength": 1}, "params": {"type": "object"}}
+        },
+        "on_accept": {"$ref": "#/$defs/id"}, "on_reject": {"$ref": "#/$defs/id"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"kind": {"const": "information"}}},
+          "then": {"required": ["next"], "properties": {"routes": false, "options": false, "action": false, "on_accept": false, "on_reject": false}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "selection"}}},
+          "then": {"required": ["options", "routes"], "properties": {"next": false, "action": false, "on_accept": false, "on_reject": false}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "confirmation"}}},
+          "then": {"required": ["action", "on_accept"], "properties": {"next": false, "routes": false, "options": false}}
+        }
+      ]
+    },
+    "output": {
+      "type": "object", "additionalProperties": false, "required": ["id", "type", "value"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "type": {"const": "output"}, "value": {"$ref": "#/$defs/value"}}
+    }
+  }
+}

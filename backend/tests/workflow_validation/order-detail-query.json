@@ -1,0 +1,150 @@
+{
+  "schema_version": "1.0",
+  "id": "order-detail-query",
+  "inputs_schema": {
+    "type": "object",
+    "properties": {
+      "order_id": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "order_id"
+    ],
+    "additionalProperties": false
+  },
+  "dependencies": [
+    {
+      "tool": "query_database",
+      "contract_version": "1"
+    }
+  ],
+  "entry": "lookup",
+  "nodes": [
+    {
+      "id": "lookup",
+      "type": "tool",
+      "tool": "query_database",
+      "arguments": {
+        "datasource": "demo-business",
+        "resource": "orders",
+        "fields": [
+          "id",
+          "customer_id"
+        ],
+        "filters": [
+          {
+            "field": "id",
+            "op": "eq",
+            "value": {
+              "ref": "inputs#/order_id"
+            }
+          }
+        ],
+        "limit": 1
+      },
+      "next": "check_found"
+    },
+    {
+      "id": "check_found",
+      "type": "condition",
+      "test": {
+        "op": "eq",
+        "left": {
+          "ref": "steps.lookup#/status"
+        },
+        "right": "empty"
+      },
+      "true": "not_found",
+      "false": "choose"
+    },
+    {
+      "id": "choose",
+      "type": "ask_user",
+      "kind": "selection",
+      "question": "订单已找到，是否继续查看商品明细？",
+      "options": [
+        {
+          "value": "details",
+          "label": "查看明细"
+        },
+        {
+          "value": "summary",
+          "label": "只看订单摘要"
+        }
+      ],
+      "response_schema": {
+        "type": "string",
+        "enum": [
+          "details",
+          "summary"
+        ]
+      },
+      "routes": {
+        "details": "details",
+        "summary": "summary"
+      }
+    },
+    {
+      "id": "details",
+      "type": "tool",
+      "tool": "query_database",
+      "arguments": {
+        "datasource": "demo-business",
+        "resource": "order_details",
+        "fields": [
+          "id",
+          "order_id",
+          "product_id",
+          "quantity",
+          "unit_price"
+        ],
+        "filters": [
+          {
+            "field": "order_id",
+            "op": "eq",
+            "value": {
+              "ref": "steps.lookup#/data/0/id"
+            }
+          }
+        ],
+        "limit": 100
+      },
+      "next": "complete"
+    },
+    {
+      "id": "complete",
+      "type": "output",
+      "value": {
+        "outcome": "details",
+        "order": {
+          "ref": "steps.lookup#/data/0"
+        },
+        "details": {
+          "ref": "steps.details#"
+        }
+      }
+    },
+    {
+      "id": "summary",
+      "type": "output",
+      "value": {
+        "outcome": "summary",
+        "order": {
+          "ref": "steps.lookup#/data/0"
+        }
+      }
+    },
+    {
+      "id": "not_found",
+      "type": "output",
+      "value": {
+        "outcome": "not_found",
+        "order_id": {
+          "ref": "inputs#/order_id"
+        }
+      }
+    }
+  ]
+}
