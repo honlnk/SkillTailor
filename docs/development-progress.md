@@ -5,7 +5,7 @@
 
 ## 当前阶段和任务
 
-P04 Provider 配置与模型用量 —— 进行中：P04-01 已于 2026-11-02 通过；下一项 P04-02（Key 服务端加密保存）。
+P04 Provider 配置与模型用量 —— 进行中：P04-02 已于 2026-11-02 通过；下一项 P04-03（保存、连接测试与明确切换）。
 
 ## 已通过阶段
 
@@ -14,9 +14,17 @@ P04 Provider 配置与模型用量 —— 进行中：P04-01 已于 2026-11-02 �
 - [x] P02 Worker 与中断恢复技术验证（2026-11-01 通过，P02-01 ~ P02-08 全部任务 + 阶段验收）
 - [x] P03 身份认证与权限服务（2026-11-02 通过，P03-01 ~ P03-06 全部任务 + 阶段验收）
 
-提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P03 进行中提交 a5e281f（P03-01 身份表迁移与 identity 模块）、00949e3（P03-02 会话生命周期与凭据重置）、4a50fee（P03-03 会话用途分离、安全 Cookie 与 CSRF 来源检查）、f347df2（P03-04 正式执行上下文与统一对象归属）、4ae1025（P03-05 账号启停与执行上下文复查点）、21a2905（P03-06 两端登录页面与路由状态恢复）、1901ada（P03 阶段验收记录）。P04 进行中提交 86cce50（--no-ff 合并 codex/usage-billing：P04-06/P04-07 纯用量计费内核，合入前审查代码与 11 项内核测试、合入后全套 pytest 86 passed）、cbc1dab（P04-01 Provider 配置修订/价格修订/单行指针与 DeepSeek 模板）。P00 基线 2e5ea37。
+提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P03 进行中提交 a5e281f（P03-01 身份表迁移与 identity 模块）、00949e3（P03-02 会话生命周期与凭据重置）、4a50fee（P03-03 会话用途分离、安全 Cookie 与 CSRF 来源检查）、f347df2（P03-04 正式执行上下文与统一对象归属）、4ae1025（P03-05 账号启停与执行上下文复查点）、21a2905（P03-06 两端登录页面与路由状态恢复）、1901ada（P03 阶段验收记录）。P04 进行中提交 86cce50（--no-ff 合并 codex/usage-billing：P04-06/P04-07 纯用量计费内核，合入前审查代码与 11 项内核测试、合入后全套 pytest 86 passed）、cbc1dab（P04-01 Provider 配置修订/价格修订/单行指针与 DeepSeek 模板）、e006204（P04-01 进度记录）、a145eaa（P04-02 Key 服务端加密保存）。P00 基线 2e5ea37。
 
 ## 本次完成内容
+
+### P04-02（2026-11-02 通过）
+
+- 加密原语 `backend/app/modules/models/keycrypto.py`：主密钥取部署环境 MASTER_KEY（既有 .env 43 字符无 '=' 填充的 32 字节 urlsafe base64，加载时归一化补齐，未改动 .env；.env.example 补占位生成说明）；Fernet（AES-128-CBC + HMAC-SHA256）加密，密文带 `v1:` 版本前缀（算法轮换预留）；指纹 = sha256(明文) 十六进制（同 Key 稳定、异 Key 可分、不含明文）。主密钥缺失/格式错误 → MasterKeyError（保存与读取双 fail-closed，绝不降级明文）；密文损坏或换主密钥 → DecryptError。
+- 服务层接线 `provider_service.py`：add_config_revision 接受 api_key 明文参数，服务端加密落 api_key_ciphertext + key_fingerprint（明文只存在于调用栈内）；resolve_api_key 受控读取（无 Key 返回 None，调用方按无凭据失败，不发空 Key 请求）；revision_public_fields 输出管理台可见字段（has_api_key/指纹/配置），结构上不含密文与明文字段。
+- 回归 `backend/tests/test_provider_keys.py` 7 passed（真实 MySQL + 真实部署主密钥，全部合成 Key sk-synthetic-*）：跨会话往返（密文 v1: 前缀、行内无明文、指纹正确、受控读取还原）；主密钥缺失双路径 fail-closed；换主密钥解密被拒；带 Key 保存产生新修订且旧修订保持无 Key；指纹稳定性/可区分性；公开视图无凭据；DEBUG 级日志全部记录无明文无密文。
+- 在线验收 `.tmp/p04_02_verify_keycrypto.py` 全部通过：部署主密钥加载与加密往返（内容不回显）；真实服务路径密文/指纹/受控读取/公开视图；清理后库内仅剩 deepseek 模板（providers=1、revisions=1、prices=1、selection=1）。
+- 回归：后端全套 pytest 98 passed。密文不进 checkpoint/事件/模型上下文的最终闸门在 P04-04/05 调用入口与落库层（本任务已保证服务层与日志路径无明文）。
 
 ### P04-01（2026-11-02 通过）
 
@@ -370,7 +378,7 @@ P04 Provider 配置与模型用量 —— 进行中：P04-01 已于 2026-11-02 �
 
 ## 下一项任务与执行入口
 
-P04-02 起按计划 §3 P04 执行：Key 服务端加密保存（主密钥从部署环境提供，密文不回传、不进 checkpoint/事件/模型上下文/日志），随后 P04-03 保存/连接测试/明确切换。模型 API Key 从 zcode Provider 配置读取（`C:\Users\Administrator\.zcode\v2\provider_config.json`），仅在运行时注入，不在终端回显，不写入任何源码、文档或仓库文件。入口：`backend/app/modules/models/provider_service.py`、`docs/development-plan.md` §5 P04 任务清单。
+P04-03 起按计划 §3 P04 执行：管理端保存/连接测试（基础响应 + 结构化工具调用）/明确切换 API（保存不自动切换、不做自动故障转移），随后 P04-04 统一模型调用入口。模型 API Key 从 zcode Provider 配置读取（`C:\Users\Administrator\.zcode\v2\provider_config.json`），仅在运行时注入，不在终端回显，不写入任何源码、文档或仓库文件。入口：`backend/app/modules/models/provider_service.py`、`backend/app/api/admin/`。
 
 ## 新增或修改的技术决策及原因
 
