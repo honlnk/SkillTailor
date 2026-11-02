@@ -51,7 +51,9 @@ def create_app(*, process: str = "api") -> FastAPI:
         from app.api.user.main import router as user_router
         from app.api.admin.main import router as admin_router
         from app.api.meta import router as meta_router
+        from app.api.auth import router as auth_router
 
+        app.include_router(auth_router, prefix="/api")
         app.include_router(meta_router, prefix="/api")
         app.include_router(user_router, prefix="/api/user")
         app.include_router(admin_router, prefix="/api/admin")

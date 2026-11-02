@@ -137,3 +137,87 @@ def get_customer_scope(session: Session, user_id: str) -> list[int]:
         .order_by(models.UserCustomerScope.customer_id)
     ).scalars().all()
     return list(rows)
+
+
+def change_own_password(
+    session: Session, *, user_id: str, old_password: str, new_password: str,
+    current_token: str | None = None,
+) -> None:
+    """本人改密：校验原口令 → 置新哈希、清除 must_reset → 撤销其他全部会话。
+
+    当前会话（current_token 对应）保留，其余一律撤销（reason=credential_reset）；
+    旧口令错误统一 401，不泄露账号状态。
+    """
+    from sqlalchemy import update
+
+    from app.modules.identity import sessions as identity_sessions
+    from app.modules.identity.passwords import verify_password
+    from app.infrastructure.errors import UnauthorizedError
+
+    user = session.execute(
+        select(models.User).where(models.User.id == user_id).with_for_update()
+    ).scalar_one()
+    if not verify_password(user.password_hash, old_password):
+        raise UnauthorizedError("原口令不正确", detail="old_password_mismatch")
+
+    keep_session_id: str | None = None
+    if current_token is not None:
+        keep_session_id = session.execute(
+            select(models.AuthSession.id).where(
+                models.AuthSession.token_hash == identity_sessions.hash_token(current_token)
+            )
+        ).scalar_one_or_none()
+
+    # 显式列 UPDATE：身份映射里的旧对象可能已是同值（不产生脏标记），不能依赖
+    # ORM 属性赋值把 must_reset_password 写进 UPDATE（与 P02 读回教训同源）
+    db_now = session.execute(identity_sessions.select_now()).scalar_one()
+    session.execute(
+        update(models.User)
+        .where(models.User.id == user_id)
+        .values(
+            password_hash=hash_password(new_password),
+            must_reset_password=False,
+            password_updated_at=db_now,
+        )
+    )
+    identity_sessions.revoke_user_sessions(
+        session, user_id=user_id, reason="credential_reset", except_session_id=keep_session_id
+    )
+
+
+def admin_reset_password(
+    session: Session, *, actor_role: str, user_id: str, new_password: str | None = None,
+) -> tuple[models.User, str | None]:
+    """管理员重置用户口令：撤销该用户全部会话（含当前），标记必须首登重置。
+
+    未提供新口令时生成一次性口令（仅返回值出现一次）。
+    """
+    from app.modules.identity import sessions as identity_sessions
+
+    if actor_role != models.ROLE_ADMIN:
+        raise PermissionDeniedError("仅管理员可重置口令")
+    from sqlalchemy import update
+
+    user = session.execute(
+        select(models.User).where(models.User.id == user_id).with_for_update()
+    ).scalar_one()
+    generated: str | None = None
+    if new_password is None:
+        new_password = generate_password()
+        generated = new_password
+    else:
+        validate_password_strength(new_password)
+    # 同 change_own_password：显式列 UPDATE，避免身份映射同值赋值漏写
+    session.execute(
+        update(models.User)
+        .where(models.User.id == user_id)
+        .values(
+            password_hash=hash_password(new_password),
+            must_reset_password=True,
+            password_updated_at=session.execute(identity_sessions.select_now()).scalar_one(),
+        )
+    )
+    identity_sessions.revoke_user_sessions(session, user_id=user_id, reason="credential_reset")
+    session.commit()
+    session.refresh(user)
+    return user, generated

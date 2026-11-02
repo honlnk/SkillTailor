@@ -4,4 +4,4 @@ P03-01：users / user_customer_scopes / auth_sessions 表模型、argon2 口令�
 默认管理员初始化与用户维护服务（无公开注册路径）。
 """
 
-from app.modules.identity import models, passwords, service  # noqa: F401
+from app.modules.identity import models, passwords, service, sessions  # noqa: F401

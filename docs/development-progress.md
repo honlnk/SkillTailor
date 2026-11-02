@@ -5,7 +5,7 @@
 
 ## 当前阶段和任务
 
-P03 身份认证与权限服务 —— 进行中：P03-01 已于 2026-11-01 通过；下一项 P03-02（登录、退出、密码哈希、会话过期失效与凭据重置）。
+P03 身份认证与权限服务 —— 进行中：P03-01、P03-02 已于 2026-11-01 通过；下一项 P03-03（分离用户与管理接口及会话用途、安全 Cookie 与 CSRF）。
 
 ## 已通过阶段
 
@@ -16,6 +16,16 @@ P03 身份认证与权限服务 —— 进行中：P03-01 已于 2026-11-01 通�
 提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P00 基线 2e5ea37。
 
 ## 本次完成内容
+
+### P03-02（2026-11-01 通过）
+
+- 会话生命周期 `backend/app/modules/identity/sessions.py`：login（令牌 secrets.token_urlsafe(32) 一次性下发，库中只存 sha256；未知用户做哑 argon2 验证等长耗时；停用账号 403）、authenticate（存在→未撤销→未过期→purpose 匹配→账号 active，时间用 MySQL NOW()；purpose=None 供 /me 自识别，具体端点必须传用途实现两会话域隔离）、logout（幂等撤销 reason=logout）、revoke_user_sessions（级联撤销，支持排除当前会话）。
+- 凭据重置（`service.py`）：change_own_password（校验原口令→新哈希→清除 must_reset→撤销其他会话保留当前）；admin_reset_password（仅管理员；一次性生成口令或代设；目标全部会话撤销；必须首登重置）。
+- HTTP 端点 `backend/app/api/auth.py`（挂载 /api/auth，Bearer 令牌形态，P03-03 改安全 Cookie）：POST /login（响应不含任何口令字段）、POST /logout、GET /me、POST /password；错误统一走 {"error":{code,message,detail}} 信封。
+- 在线验收 `backend/tests/p03_02_verify_auth.py` RESULT: PASS（32/32，TestClient 真实 HTTP + 真实 MySQL）：登录成功/令牌只存哈希/last_login_at 更新；错误口令与未知用户统一 401 login_failed；非法 purpose 422；停用 403 account_disabled；篡改令牌/缺头 401；用户端与管理台令牌互不能过对方校验（purpose mismatch）；退出后 401 session_revoked 且库中 revoked_at+reason；重复 logout 幂等；ttl=0 会话 401 session_expired；本人改密当前会话保留/其他会话撤销/旧口令失效/must_reset 清除；管理员重置目标全部会话失效+一次性口令+必须首登重置；非管理员重置被拒；错误信封统一。
+- 回归 `backend/tests/test_auth.py` 7 passed（含跨会话改密后重置 must_reset 真实落库的回归用例）；后端全套 pytest 53 passed。
+- 首跑发现并修复（重要）：admin_reset/change_own_password 原用 ORM 属性赋值写 must_reset_password——当调用方会话身份映射里的旧对象恰为同值时赋值不产生脏标记，UPDATE 漏写该列（表象：HTTP 改密后由旧会话重置，登录返回 must_reset=False）。改为显式列 UPDATE（与 P02「读回用列查询」同源的写侧教训），并以跨会话回归用例锁死。
+- 附带修复：`select(text("NOW()"))` 渲染非法 SQL（1064），改为完整语句 `text("SELECT NOW()")`。
 
 ### P03-01（2026-11-01 通过）
 
@@ -225,6 +235,7 @@ P03 身份认证与权限服务 —— 进行中：P03-01 已于 2026-11-01 通�
 - P01 验证脚本：`backend/tests/p01_verify_baseline.py`（P01-01 账号隔离与订单 30 锚点）、`backend/tests/p01_02_verify_gateway.py`（网关鉴权与隔离）、`backend/tests/p01_03_verify_catalog.py`（目录与网关一致性）、`backend/tests/p01_04_verify_query_tool.py`（query_database 全链路）、`backend/tests/p01_05_verify_scopes.py`（A/B 授权隔离）、`backend/tests/p01_06_verify_cases.py`（订单 30 与四类异常案例）、`backend/tests/p01_07_verify_demo_data.py`（合成库存/工单）、`backend/tests/p01_08_verify_mapping.py`（O1001 映射可执行验收）、`backend/tests/p01_09_verify_grants_reset.py`（受限授权与重置）、`backend/tests/test_data_catalog.py`、`backend/tests/test_query_database.py`、`backend/tests/test_authorization.py`（单元）
 - P01-08 映射说明：`docs/northwind.md`《O1001 演示映射与测试身份》章节
 - P01-07/P01-09 演示数据：`scripts/demo/init_work1_demo.py`（幂等初始化 + `--reset` 仅重置自建样例，均只作用于 work1_demo）
+- P03-02 会话与认证：`backend/app/modules/identity/sessions.py`、`backend/app/api/auth.py`、验收 `backend/tests/p03_02_verify_auth.py`、回归 `backend/tests/test_auth.py`
 - P03-01 身份模块：`backend/app/modules/identity/`（models/passwords/service/bootstrap）、`backend/migrations/versions/5f7632725ca7_p03_identity_tables.py`、验收 `backend/tests/p03_01_verify_identity.py`、回归 `backend/tests/test_identity.py`
 - P01-07 演示数据：`scripts/demo/init_work1_demo.py`（幂等初始化，仅 work1_demo）
 - P01-05 授权：`backend/app/modules/tools/authorization.py`（映射/条件编译/调试身份）
@@ -271,10 +282,11 @@ P03 身份认证与权限服务 —— 进行中：P03-01 已于 2026-11-01 通�
 
 ## 下一项任务与执行入口
 
-P03-02 实现登录、退出、密码哈希、会话过期和失效、凭据重置（登录成功/失败、口令验证、会话生命周期、重置后旧会话失效）；继续 P03-03 会话用途分离与 CSRF。入口：`backend/app/modules/identity/`（service 扩展登录/会话函数）+ `backend/app/api/`（登录/退出端点）；表结构已就绪（users/auth_sessions）。
+P03-03 分离用户与管理接口及会话用途：正式环境两端各自主机限定的安全 Cookie（HttpOnly/Secure/SameSite 与作用域域）、修改操作 CSRF 与来源检查、开发环境本地代理方案；普通用户请求管理接口必须服务端 403。入口：`backend/app/api/{auth,user,admin}/`（会话守卫依赖）+ `backend/app/modules/identity/sessions.py`（purpose 已就绪）。
 
 ## 新增或修改的技术决策及原因
 
+- P03-02 技术决策：会话令牌 256 位 secrets 一次性下发、库中仅 sha256（失窃不可逆推）；登录失败统一 login_failed 且未知用户走哑 argon2（不泄露账号存在性、耗时一致）；本人改密保留当前会话、撤销其余，管理员重置撤销全部（对应"管理员已知凭据变化"更强的语义）；用户端/管理台会话以 purpose 域隔离，跨域令牌一律 401；关键列写更新用显式 UPDATE 而非 ORM 属性赋值（expire_on_commit=False 下身份映射旧对象同值赋值不产生脏标记，会漏写列——实测踩中并回归锁死）。
 - P03-01 技术决策：口令用 argon2id（argon2-cffi 默认参数，自带随机盐）；会话令牌只存 sha256 哈希、原始令牌仅下发客户端（库泄露不可复用会话）；授权范围用独立表 user_customer_scopes 而非 JSON 列（P03-04 可按 user_id 直接 JOIN 出 ActorScope，且授权变更可审计）；bootstrap 幂等语义=「同名已存在即跳过、绝不重置口令」，生成口令仅控制台一次性展示并强制首登重置——满足"不写死可公开使用的默认密码"；MySQL 迁移 downgrade 不先删外键依赖索引（错误 1553），直接 DROP TABLE 由引擎连带清理。
 
 - DB2Rest 镜像固定为 `kdhrubo/db2rest:v1.6.8`：官方发布仓库即 kdhrubo/db2rest，`db2rest/db2rest` 不存在；版本以文档站点与镜像内 app.version 一致性核对。
