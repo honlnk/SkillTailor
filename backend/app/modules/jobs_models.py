@@ -26,6 +26,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.db import Base
 
+# 注册 jobs.run_id 外键指向的 runs 等目标表（导入即加入同一 Base 元数据）
+from app.modules import runtime_models  # noqa: E402,F401
+
 
 class Job(Base):
     __tablename__ = "jobs"
