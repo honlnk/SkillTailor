@@ -2,14 +2,16 @@
 withDefaults(
   defineProps<{
     type?: 'primary' | 'default' | 'danger'
+    /** 原生按钮 type：表单内提交按钮必须传 "submit"，默认 "button" 不触发 form submit。 */
+    nativeType?: 'button' | 'submit' | 'reset'
     disabled?: boolean
   }>(),
-  { type: 'default', disabled: false },
+  { type: 'default', nativeType: 'button', disabled: false },
 )
 </script>
 
 <template>
-  <button class="app-button" :class="`app-button--${type}`" :disabled="disabled" type="button">
+  <button class="app-button" :class="`app-button--${type}`" :disabled="disabled" :type="nativeType">
     <slot />
   </button>
 </template>

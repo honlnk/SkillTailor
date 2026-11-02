@@ -5,7 +5,7 @@
 
 ## 当前阶段和任务
 
-P03 身份认证与权限服务 —— 进行中：P03-01 ~ P03-05 已于 2026-11-01 通过；下一项 P03-06（两端登录页面与路由状态恢复）。
+P03 身份认证与权限服务 —— 进行中：P03-01 ~ P03-05 已于 2026-11-01 通过，P03-06 已于 2026-11-02 通过；下一步 P03 阶段验收汇总，随后进入 P04-01。
 
 ## 已通过阶段
 
@@ -13,9 +13,29 @@ P03 身份认证与权限服务 —— 进行中：P03-01 ~ P03-05 已于 2026-1
 - [x] P01 演示数据与 DB2Rest 查询（2026-11-01 通过，P01-01 ~ P01-09 全部任务 + 阶段验收）
 - [x] P02 Worker 与中断恢复技术验证（2026-11-01 通过，P02-01 ~ P02-08 全部任务 + 阶段验收）
 
-提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P03 进行中提交 a5e281f（P03-01 身份表迁移与 identity 模块）、00949e3（P03-02 会话生命周期与凭据重置）、4a50fee（P03-03 会话用途分离、安全 Cookie 与 CSRF 来源检查）、f347df2（P03-04 正式执行上下文与统一对象归属）。P00 基线 2e5ea37。
+提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P03 进行中提交 a5e281f（P03-01 身份表迁移与 identity 模块）、00949e3（P03-02 会话生命周期与凭据重置）、4a50fee（P03-03 会话用途分离、安全 Cookie 与 CSRF 来源检查）、f347df2（P03-04 正式执行上下文与统一对象归属）、4ae1025（P03-05 账号启停与执行上下文复查点）。P00 基线 2e5ea37。
 
 ## 本次完成内容
+
+### P03-06（2026-11-02 通过）
+
+- 管理台自识别端点 `GET /api/admin/me`（`backend/app/api/admin/main.py`，require_admin_session）：与 /api/user/me 对称、仅接受管理台用途会话。必要性质疑与结论：/api/auth/me 是用途无关端点，而 request_token 对 Cookie 按用途优先级取值（用户端 Cookie 在两端并存时遮挡管理台 Cookie），管理台前端刷新恢复必须走用途正确端点。
+- API 客户端 `packages/api-client/src/endpoints.ts`：AuthApi（login(username,password,purpose)/logout/me/userMe/adminMe/changePassword），新增 SessionPurpose、LoginResult、MeView 契约类型；ApiClient credentials:'same-origin' 既有行为承载 HttpOnly Cookie 会话。
+- 用户端 user-web：`src/lib/api.ts`（共享 ApiClient/AuthApi 实例）、`src/stores/session.ts`（pinia：user/restored/restore/userMe/login/refreshMe/logout）、LoginView（错误信封原样呈现）、ChangePasswordView（首登/主动改密，两次输入校验）、HomeView（身份 + 退出登录 + API 健康）、路由守卫（requiresAuth 跳登录带 next、must_reset 强制停留改密页、已登录访问 /login 回跳）。
+- 管理台 admin-web：同构的 api/session/Login/ChangePassword（purpose='admin'，恢复走 adminMe）+ AdminHomeView（身份 + 退出 + GET /api/admin/users 用户列表表格：角色/状态标签/客户范围）+ 路由守卫。
+- 组件修复 `packages/ui/src/components/AppButton.vue`：新增 nativeType 属性（默认 button），四处表单按钮（两端登录/改密）改 native-type="submit"——原实现把原生 type 写死为 button，@submit.prevent 永不触发。
+- 浏览器端到端验收（内置浏览器 + 真实后端 uvicorn:8000 + 两 Vite dev server 5173/5174，一次性 p306-* 账号，口令只存 .tmp 用后即删）：
+  - 未登录访问 / → 重定向 /login?next=/（守卫生效）；
+  - 错误口令 → 服务端 401 信封消息"用户名或口令不正确"显示在表单；
+  - 用户端首登（must_reset）→ 强制 /change-password，改密成功 → /；改密撤销其他会话（库中 revoked_reason=credential_reset）；
+  - 已改密用户再次登录 → 直接 /，Home 显示"已登录：p306-user（user）"与 API 健康；
+  - 刷新恢复：user-web 经 /api/user/me、admin-web 经 /api/admin/me 均恢复会话与路由（must_reset 用户刷新停在改密页、已改密用户回首页、管理员回管理台首页并重载用户列表）；
+  - 退出登录 → /login，库中该会话 revoked_reason=logout；
+  - 管理台拒绝普通用户：p306-user 登录 5174 → 服务端 403 admin_role_required，表单显示"仅管理员可登录管理台"；
+  - 管理员首登 → 改密 → 管理台首页身份 + 用户列表（p306-admin/p306-user 行、状态 active、客户范围 1,3,4,27）；
+  - 全程经 Vite 同源代理（Origin 在白名单内，CSRF 来源检查放行）。
+- 构建与回归：两端 vue-tsc typecheck 0 错误、vite build 产出 dist（AppButton 修复后复验）；后端全套 pytest 75 passed；p03_02 验收复跑 32/32（会话语义回归）；残留检查 users=0、auth_sessions=0、user_customer_scopes=0（p306 账号已清理）。
+- 首跑发现与修正（重要）：① AppButton 原生 type=button 使表单提交失效——登录/改密点击无任何网络请求（fetch 拦截探针为空、后端零日志），接口层测试全部无法覆盖此类纯交互缺陷，必须浏览器 e2e；② 排障插曲：8000 端口被昨日遗留的孤儿 uvicorn（父子两进程，加载 P00 代次代码、无 auth 路由）占用，浏览器登录 404；以 openapi 路由表比对定位后清进程重启即恢复——e2e 前应先核 对在线进程实际加载的路由代次。
 
 ### P03-05（2026-11-01 通过）
 
@@ -277,6 +297,7 @@ P03 身份认证与权限服务 —— 进行中：P03-01 ~ P03-05 已于 2026-1
 - P01 验证脚本：`backend/tests/p01_verify_baseline.py`（P01-01 账号隔离与订单 30 锚点）、`backend/tests/p01_02_verify_gateway.py`（网关鉴权与隔离）、`backend/tests/p01_03_verify_catalog.py`（目录与网关一致性）、`backend/tests/p01_04_verify_query_tool.py`（query_database 全链路）、`backend/tests/p01_05_verify_scopes.py`（A/B 授权隔离）、`backend/tests/p01_06_verify_cases.py`（订单 30 与四类异常案例）、`backend/tests/p01_07_verify_demo_data.py`（合成库存/工单）、`backend/tests/p01_08_verify_mapping.py`（O1001 映射可执行验收）、`backend/tests/p01_09_verify_grants_reset.py`（受限授权与重置）、`backend/tests/test_data_catalog.py`、`backend/tests/test_query_database.py`、`backend/tests/test_authorization.py`（单元）
 - P01-08 映射说明：`docs/northwind.md`《O1001 演示映射与测试身份》章节
 - P01-07/P01-09 演示数据：`scripts/demo/init_work1_demo.py`（幂等初始化 + `--reset` 仅重置自建样例，均只作用于 work1_demo）
+- P03-06 两端登录与状态恢复：`backend/app/api/admin/main.py`（GET /api/admin/me）、`packages/api-client/src/endpoints.ts`（AuthApi）、`apps/user-web/src/{lib/api,stores/session,views/LoginView,views/ChangePasswordView,views/HomeView,router}.ts|vue`、`apps/admin-web/src/` 同构、`packages/ui/src/components/AppButton.vue`（nativeType）
 - P03-05 账号启停：`backend/app/modules/identity/service.py` set_user_status、`backend/app/api/admin/users.py` PUT /{id}/status、复查点 `minimal_flow.py`（create_run/start_run/fail_run_with_error）与 `answers.py`（accept/cancel/execute_resume_job）、验收 `backend/tests/p03_05_verify_account_status.py`、回归 `backend/tests/test_account_status.py`
 - P03-04 执行上下文：`backend/app/modules/tools/authorization.py`（身份表 ActorScope + 缓存失效）、`backend/app/modules/ownership.py`（统一归属校验）、`backend/app/api/admin/users.py`（用户维护 API）、测试基座 `backend/tests/actor_harness.py`、验收 `backend/tests/p03_04_verify_context.py`、回归 `backend/tests/test_authorization.py` / `test_admin_users.py`
 - P03-02 会话与认证：`backend/app/modules/identity/sessions.py`、`backend/app/api/auth.py`、验收 `backend/tests/p03_02_verify_auth.py`、回归 `backend/tests/test_auth.py`
@@ -326,10 +347,11 @@ P03 身份认证与权限服务 —— 进行中：P03-01 ~ P03-05 已于 2026-1
 
 ## 下一项任务与执行入口
 
-P03-06 两端登录页面及路由状态恢复：user-web(5173) 与 admin-web(5174) 登录页（/api/auth/login + 安全 Cookie 会话）、登录后路由守卫与刷新恢复（/api/user/me、/api/auth/me）、退出与首登强制改密；普通用户请求管理接口必须被服务端拒绝（后端已就绪，补前端证据）。入口：`apps/user-web/src`、`apps/admin-web/src`、`packages/api-client/src/{client,endpoints}.ts`。
+P03 阶段验收汇总（A/B 数据隔离、未登录/普通用户不能调管理接口、停用/退出/凭据重置后会话规则可验证——复跑既有验收脚本汇总证据）后进入 P04-01（真实模型接入准备，Key 从 zcode Provider 配置读取、不落任何仓库文件）。入口：`backend/tests/`（p03 系列验收脚本）、`docs/development-plan.md` §7.1。
 
 ## 新增或修改的技术决策及原因
 
+- P03-06 技术决策：两端路由状态恢复各用用途正确端点（/api/user/me、/api/admin/me）而非用途无关的 /api/auth/me——Cookie 凭据解析对两端 Cookie 按固定优先级取值，两端会话并存时用途无关恢复会拿到错误身份；会话状态不进 localStorage/pinia 持久化，每次刷新由 restore() 现查（服务端会话撤销/过期/停用即时生效，前端无陈旧登录态）；共享按钮组件 AppButton 补 nativeType 透传（样式 type 与原生 type 分离），表单内提交按钮必须显式 native-type="submit"。
 - P03-05 技术决策：停用=会话级联撤销（reason=account_disabled）+ 授权缓存失效 + 复查点 fail-closed 三层叠加——旧会话被撤销、即使漏撤销 authenticate 仍按账号状态拒绝、执行上下文解析为 None；等待中（未回答）的运行冻结而非销毁（accept/cancel 拒绝、问题保持 open，重新启用后同一运行可继续），已回答待恢复的运行在恢复复查失败时终态 failed（error=actor_unavailable）——绝不伪造成功也不静默挂起，与 P02-05 invalid_interrupt 同一 fail-closed 语义；禁止自停（管理台唯一管理员自停即自锁，恢复需 CLI bootstrap 新管理员）；启停幂等语义=同状态重复设置返回当前状态、撤销数 0。
 - P03-04 技术决策：执行上下文以 user_id 为主键解析（用户名可变、id 不变）；ActorScope 不做长生命周期缓存（每次解析现查身份表，仅 order_id 白名单做进程内缓存并在范围替换时失效）——授权变更的最长生效延迟=一次 HTTP 请求；管理台代理查询用请求体 actor_user_id 而非自定义头（可校验、可审计、进 OpenAPI 契约）；对象归属校验收敛 ensure_owned 单点、异常类型注入，服务层错误契约不因 HTTP 层引入而漂移；测试身份全部走真实用户与授权行（create_user + scopes），彻底删除静态映射，越权用例成为真实行级所有权验证。
 - P03-02 技术决策：会话令牌 256 位 secrets 一次性下发、库中仅 sha256（失窃不可逆推）；登录失败统一 login_failed 且未知用户走哑 argon2（不泄露账号存在性、耗时一致）；本人改密保留当前会话、撤销其余，管理员重置撤销全部（对应"管理员已知凭据变化"更强的语义）；用户端/管理台会话以 purpose 域隔离，跨域令牌一律 401；关键列写更新用显式 UPDATE 而非 ORM 属性赋值（expire_on_commit=False 下身份映射旧对象同值赋值不产生脏标记，会漏写列——实测踩中并回归锁死）。

@@ -17,6 +17,57 @@ export interface SessionView {
   expires_at: string
 }
 
+/** P03 实测认证端点（/api/auth/*、/api/user/me、/api/admin/me）。 */
+export type SessionPurpose = 'user' | 'admin'
+
+export interface LoginResult {
+  token: string
+  user_id: string
+  username: string
+  role: string
+  must_reset_password: boolean
+  expires_at: string
+}
+
+export interface MeView {
+  user_id: string
+  username: string
+  display_name?: string | null
+  role: string
+  must_reset_password: boolean
+}
+
+export class AuthApi {
+  constructor(private readonly api: ApiClient) {}
+
+  /** 登录：服务端按用途下发 HttpOnly Cookie（浏览器端忽略返回体中的 token）。 */
+  login(username: string, password: string, purpose: SessionPurpose): Promise<LoginResult> {
+    return this.api.post('/api/auth/login', { username, password, purpose })
+  }
+
+  logout(): Promise<{ revoked: boolean }> {
+    return this.api.post('/api/auth/logout', {})
+  }
+
+  /** 会话自识别（不区分用途）；用途正确的恢复请用 userMe/adminMe。 */
+  me(): Promise<MeView> {
+    return this.api.get('/api/auth/me')
+  }
+
+  userMe(): Promise<MeView> {
+    return this.api.get('/api/user/me')
+  }
+
+  adminMe(): Promise<MeView> {
+    return this.api.get('/api/admin/me')
+  }
+
+  /** 本人改密：当前会话保留、其余会话撤销；must_reset_password 随之清除。 */
+  changePassword(oldPassword: string, newPassword: string): Promise<{ changed: boolean }> {
+    return this.api.post('/api/auth/password', { old_password: oldPassword, new_password: newPassword })
+  }
+}
+
 export interface LoginRequest {
   username: string
   password: string
