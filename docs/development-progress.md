@@ -5,7 +5,7 @@
 
 ## 当前阶段和任务
 
-P04 Provider 配置与模型用量 —— 进行中：P04-02 已于 2026-11-02 通过；下一项 P04-03（保存、连接测试与明确切换）。
+P04 Provider 配置与模型用量 —— 进行中：P04-03 已于 2026-11-02 通过（真实 DeepSeek 兼容端点基础响应 + 结构化工具调用双验证）；下一项 P04-04（统一模型调用入口）。
 
 ## 已通过阶段
 
@@ -14,9 +14,17 @@ P04 Provider 配置与模型用量 —— 进行中：P04-02 已于 2026-11-02 �
 - [x] P02 Worker 与中断恢复技术验证（2026-11-01 通过，P02-01 ~ P02-08 全部任务 + 阶段验收）
 - [x] P03 身份认证与权限服务（2026-11-02 通过，P03-01 ~ P03-06 全部任务 + 阶段验收）
 
-提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P03 进行中提交 a5e281f（P03-01 身份表迁移与 identity 模块）、00949e3（P03-02 会话生命周期与凭据重置）、4a50fee（P03-03 会话用途分离、安全 Cookie 与 CSRF 来源检查）、f347df2（P03-04 正式执行上下文与统一对象归属）、4ae1025（P03-05 账号启停与执行上下文复查点）、21a2905（P03-06 两端登录页面与路由状态恢复）、1901ada（P03 阶段验收记录）。P04 进行中提交 86cce50（--no-ff 合并 codex/usage-billing：P04-06/P04-07 纯用量计费内核，合入前审查代码与 11 项内核测试、合入后全套 pytest 86 passed）、cbc1dab（P04-01 Provider 配置修订/价格修订/单行指针与 DeepSeek 模板）、e006204（P04-01 进度记录）、a145eaa（P04-02 Key 服务端加密保存）。P00 基线 2e5ea37。
+提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P03 进行中提交 a5e281f（P03-01 身份表迁移与 identity 模块）、00949e3（P03-02 会话生命周期与凭据重置）、4a50fee（P03-03 会话用途分离、安全 Cookie 与 CSRF 来源检查）、f347df2（P03-04 正式执行上下文与统一对象归属）、4ae1025（P03-05 账号启停与执行上下文复查点）、21a2905（P03-06 两端登录页面与路由状态恢复）、1901ada（P03 阶段验收记录）。P04 进行中提交 86cce50（--no-ff 合并 codex/usage-billing：P04-06/P04-07 纯用量计费内核，合入前审查代码与 11 项内核测试、合入后全套 pytest 86 passed）、cbc1dab（P04-01 Provider 配置修订/价格修订/单行指针与 DeepSeek 模板）、e006204（P04-01 进度记录）、a145eaa（P04-02 Key 服务端加密保存）、855cf4e（P04-02 进度记录）、294a4ad（P04-03 保存/连接测试/明确切换 + 真实 DeepSeek 兼容验证）。P00 基线 2e5ea37。
 
 ## 本次完成内容
+
+### P04-03（2026-11-02 通过）
+
+- 连接测试 `backend/app/modules/models/connection_test.py`：双项验证（基础响应：非流式小请求 200 且非空 content；结构化工具调用：声明 get_weather，期望 tool_calls 且 arguments 可解析 JSON 对象）。tool_choice 兼容阶梯 forced_object → required → auto：实测中继后端（Go）对对象形式报 400 cannot unmarshal object，字符串形式通过——首档保持官方协议规范形态，400 才降级，三档均以真实 tool_calls 为通过判据并记录 tool_choice_mode。兼容网关不回传 function.name：按“唯一声明工具无歧义”规则接受空名，指名未声明函数判 tool_target_mismatch。错误分类：invalid_api_key（401/403）/insufficient_quota（402）/rate_limited（429）/timeout/connect_error/unexpected_response/tool_call_missing/tool_arguments_invalid。Key 只进 Authorization 头，不进结果、异常与日志；单请求超时封顶 30s。
+- 管理端 API `backend/app/api/admin/providers.py`（require_admin_session + 变更操作来源检查随管理台路由）：POST /api/admin/providers、GET /api/admin/providers（修订链 + 当前指针，视图永不含密文）、POST /{id}/config-revisions（api_key 服务端加密、switched=false——保存不自动切换）、POST /{id}/price-revisions（同样不切换）、POST /api/admin/providers/switch（明确切换：同 Provider 且同 model 才允许，原地更新单行指针）、POST /{id}/connection-test（对已保存修订真实测试；无 Key 快速失败；归属 system_admin + actor_user_id）。
+- 回归：test_connection_test.py 8 passed（MockTransport：双项/鉴权/超时连接失败/缺 tool_calls/坏 arguments/空响应非 JSON/阶梯降级与全 400/空名接受错名拒绝/缺 Key 快败）；test_provider_admin_api.py 4 passed（真实 MySQL：建与重名、保存不切换且响应无凭据、显式切换与不变量、连接测试端点接线与 401/404/422）；后端全套 pytest 111 passed。
+- 在线验收 `.tmp/p04_03_verify_connection.py` 全部通过（Key 从 zcode Provider 配置运行时读取，不回显不落盘）：真实端点（OpenAI 兼容中继，deepseek-v4.1-flash）基础响应 ok（latency 约 3.2s，responded_model=deepseek-v4.1-flash，usage 上报）+ 工具调用 ok（function=get_weather，arguments={"city":"Paris"}，tool_choice_mode=required_string）；保存带 Key 修订后指针仍指模板（不自动切换）；价格修订 + 显式切换生效；列表响应无密文无明文；清理后库内仅剩 deepseek 模板。含密钥-free 测试记录（P04-08 页面展示的基础）。
+- 环境实测备注：zcode Provider 配置中可用的 DeepSeek 模型经中继 `new-provider` 提供（model=deepseek-v4.1-flash），模板预设的官方 `deepseek-flash` 名称与中继不同——模板仍锚定官方端点，开发测试用自建修订（模型名可编辑），最终模板取舍在 P04-08 以真实记录定。
 
 ### P04-02（2026-11-02 通过）
 
@@ -378,7 +386,7 @@ P04 Provider 配置与模型用量 —— 进行中：P04-02 已于 2026-11-02 �
 
 ## 下一项任务与执行入口
 
-P04-03 起按计划 §3 P04 执行：管理端保存/连接测试（基础响应 + 结构化工具调用）/明确切换 API（保存不自动切换、不做自动故障转移），随后 P04-04 统一模型调用入口。模型 API Key 从 zcode Provider 配置读取（`C:\Users\Administrator\.zcode\v2\provider_config.json`），仅在运行时注入，不在终端回显，不写入任何源码、文档或仓库文件。入口：`backend/app/modules/models/provider_service.py`、`backend/app/api/admin/`。
+P04-04 起按计划 §3 P04 执行：统一模型调用入口（流式输出、工具调用、超时与有限重试；新任务固定配置修订、子运行继承父任务配置），随后 P04-05 model_calls 落库。模型 API Key 从 zcode Provider 配置读取（`C:\Users\Administrator\.zcode\v2\provider_config.json`，new-provider/deepseek-v4.1-flash），仅在运行时注入，不在终端回显，不写入任何源码、文档或仓库文件。入口：`backend/app/modules/models/connection_test.py`（协议形态参考）、`provider_service.py`。
 
 ## 新增或修改的技术决策及原因
 
