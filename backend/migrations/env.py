@@ -21,6 +21,7 @@ from app.infrastructure.db import Base
 from app.modules import identity  # noqa: F401
 from app.modules import jobs_models  # noqa: F401
 from app.modules import runtime_models  # noqa: F401
+from app.modules.conversations import models as conversations_models  # noqa: F401
 from app.modules.models import provider_models  # noqa: F401
 
 config = context.config

@@ -1,0 +1,627 @@
+"""P05-03 会话持久化测试（真实 MySQL）。
+
+- 提交：user 消息 + conversation_task 运行 + 执行任务同一事务落库；串行规则
+  （queued/running/waiting_user 期间拒绝下一轮，终态后放行）；
+- 执行：Worker 领取 conversation_run → agent 图跑完 → assistant 消息 + succeeded
+  + run_finished；重放不产生重复消息/事件（幂等）；
+- ask_user：问题行幂等落库（run:agent-ask:N）、waiting_user、user_question 事件；
+  答案只经 accept 生效（输入框草稿=普通消息提交，等待期被串行拒绝）；
+  恢复后 user_question_resolved + 下一轮可提交；
+- 计量：chat_factory 默认路径经 MockTransport 验证 model_calls 落行。
+
+chat 注入：monkeypatch agent_runner.chat_factory 为脚本化模型。
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from decimal import Decimal
+
+import httpx
+import pytest
+from sqlalchemy import delete, select
+
+from app.infrastructure.db import get_session_factory
+from langgraph.types import Command
+
+from app.modules.agent.loop import AgentTurnResult
+from app.modules.conversations import agent_runner
+from app.modules.conversations.service import (
+    AnswerConflict,
+    AnswerRejected,
+    ConversationBusy,
+    accept_conversation_answer,
+    create_conversation,
+    list_messages,
+    submit_message,
+)
+from app.modules.identity import models as identity_models
+from app.modules.identity import service as identity_service
+from app.modules.jobs_models import Job
+from app.modules.models import provider_models as pmodels
+from app.modules.models import provider_service as svc
+from app.modules.models.model_entry import ToolCallAggregated
+from app.modules.runtime_models import Run, RunEvent, UserQuestion
+from app.modules.worker import run_worker_once
+
+TEMPLATE_IDS = (
+    "00000000-0000-0000-0000-ds0000000001",
+    "00000000-0000-0000-0000-ds00000000c1",
+    "00000000-0000-0000-0000-ds00000000p1",
+)
+
+
+# ---------------------------------------------------------------- fixture
+
+
+@pytest.fixture()
+def env(monkeypatch):
+    """测试用户（客户范围 1/3）+ 合成 Provider；agent chat 用脚本化假模型。"""
+    session = get_session_factory()()
+    prefix = f"t-p503-{uuid.uuid4().hex[:8]}"
+    user, _ = identity_service.create_user(
+        session, actor_role="admin", username=f"{prefix}-user",
+        password="t-P503-pw-abcdef-123456", display_name="P05-03 会话用户",
+        customer_ids=[1, 3])
+    provider = svc.create_provider(session, name=f"{prefix}-prov", kind="deepseek")
+    secret = f"sk-synthetic-{uuid.uuid4().hex}"
+    revision = svc.add_config_revision(
+        session, provider_id=provider.id, base_url="https://model.invalid.example",
+        model="deepseek-v4.1-flash", timeout_ms=15_000, max_retries=0, api_key=secret)
+    price = svc.add_price_revision(
+        session, provider_id=provider.id, model="deepseek-v4.1-flash", currency="USD",
+        unit_tokens=1_000_000, input_mode="cache_split",
+        cache_hit_price=Decimal("0.006"), cache_miss_price=Decimal("0.30"),
+        output_price=Decimal("1.20"))
+    svc.set_selection(session, provider_revision_id=revision.id, price_revision_id=price.id)
+    session.commit()
+
+    conversations: list[str] = []
+
+    def _new_conversation(title=None) -> str:
+        conv = create_conversation(session, owner_user_id=user.id, title=title)
+        conversations.append(conv.id)
+        return conv.id
+
+    yield {
+        "session": session, "user": user, "provider": provider,
+        "revision": revision, "new_conversation": _new_conversation,
+    }
+
+    session.rollback()  # 测试体可能留下失败事务；清理前先复位
+    session.flush()
+    # 按外键序清理（checkpoint 表自管，测试线程 id 唯一不冲突）
+    from app.modules.conversations.models import (
+        Conversation,
+        ConversationMessage,
+    )
+
+    run_ids = [r.id for r in session.execute(
+        select(Run).where(Run.owner_user_id == user.id)).scalars()]
+    conversation_ids = [c.id for c in session.execute(
+        select(Conversation).where(Conversation.owner_user_id == user.id)).scalars()]
+    for table, column in ((RunEvent, "task_id"), (UserQuestion, "run_id")):
+        if run_ids:
+            session.execute(delete(table).where(getattr(table, column).in_(run_ids)))
+    if run_ids:
+        session.execute(delete(Job).where(Job.run_id.in_(run_ids)))
+    if conversation_ids:
+        session.execute(delete(ConversationMessage).where(
+            ConversationMessage.conversation_id.in_(conversation_ids)))
+        session.execute(delete(Conversation).where(
+            Conversation.id.in_(conversation_ids)))
+    if run_ids:
+        session.execute(delete(Run).where(Run.id.in_(run_ids)))
+    session.execute(delete(pmodels.ModelCall).where(pmodels.ModelCall.provider_id == provider.id))
+    pointer = session.get(pmodels.ProviderSelection, svc.SELECTION_ROW_ID)
+    if pointer is not None and pointer.provider_id == provider.id:
+        session.execute(delete(pmodels.ProviderSelection).where(pmodels.ProviderSelection.id == 1))
+        session.execute(pmodels.ProviderSelection.__table__.insert().values(
+            id=1, provider_id=TEMPLATE_IDS[0],
+            provider_revision_id=TEMPLATE_IDS[1], price_revision_id=TEMPLATE_IDS[2]))
+    session.execute(delete(pmodels.PriceRevision).where(pmodels.PriceRevision.provider_id == provider.id))
+    session.execute(delete(pmodels.ProviderRevision).where(pmodels.ProviderRevision.provider_id == provider.id))
+    session.execute(delete(pmodels.Provider).where(pmodels.Provider.id == provider.id))
+    session.execute(delete(identity_models.AuthSession).where(identity_models.AuthSession.user_id == user.id))
+    session.execute(delete(identity_models.UserCustomerScope).where(identity_models.UserCustomerScope.user_id == user.id))
+    session.execute(delete(identity_models.User).where(identity_models.User.id == user.id))
+    session.commit()
+    session.close()
+
+
+@pytest.fixture()
+def saver():
+    from app.infrastructure.checkpointer import build_checkpointer_from_settings
+
+    return build_checkpointer_from_settings()
+
+
+def _drain_jobs(saver, session, *, limit: int = 10) -> list[dict]:
+    """把队列跑空（真实 Worker 领取路径）。
+
+    Worker 经独立会话写库；REPEATABLE READ 下本会话必须先结束事务
+    （commit）才能看到新快照，expire 只是重读同一快照。
+    """
+    outcomes = []
+    for _ in range(limit):
+        outcome = run_worker_once(saver, f"test-{uuid.uuid4().hex[:8]}",
+                                  lease_seconds=60)
+        if outcome["status"] == "idle":
+            break
+        outcomes.append(outcome)
+    session.commit()
+    session.expire_all()
+    return outcomes
+
+
+def _events(session, run_id: str) -> list[RunEvent]:
+    return list(session.execute(
+        select(RunEvent).where(RunEvent.task_id == run_id)
+        .order_by(RunEvent.sequence)).scalars())
+
+
+def _messages(session, conversation_id: str):
+    return list_messages(session, conversation_id,
+                         owner_user_id=messages_owner(session, conversation_id))
+
+
+def messages_owner(session, conversation_id: str) -> str:
+    from app.modules.conversations.models import Conversation
+
+    return session.get(Conversation, conversation_id).owner_user_id
+
+
+def _run(session, run_id: str) -> Run:
+    return session.get(Run, run_id)
+
+
+# ---------------------------------------------------------------- 提交与串行
+
+
+def test_submit_persists_message_run_and_job(env):
+    session, user = env["session"], env["user"]
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="查一下 30 号订单")
+
+    run = _run(session, result["run_id"])
+    assert run.kind == "conversation_task" and run.status == "queued"
+    assert run.conversation_id == cid
+    assert run.inputs["user_text"] == "查一下 30 号订单"
+
+    messages = _messages(session, cid)
+    assert [(m.role, m.content) for m in messages] == [("user", "查一下 30 号订单")]
+    assert messages[0].run_id == run.id
+
+    job = session.execute(
+        select(Job).where(Job.run_id == run.id)).scalar_one()
+    assert job.kind == "conversation_run" and job.status == "queued"
+    assert job.idempotency_key == f"convrun:{run.id}"
+
+
+def test_serial_rejects_until_terminal(env):
+    session, user = env["session"], env["user"]
+    cid = env["new_conversation"]()
+    first = submit_message(session, conversation_id=cid,
+                           owner_user_id=user.id, content="第一轮")
+    run = _run(session, first["run_id"])
+
+    for status in ("queued", "running", "waiting_user"):
+        run.status = status
+        session.commit()
+        with pytest.raises(ConversationBusy):
+            submit_message(session, conversation_id=cid,
+                           owner_user_id=user.id, content="插队")
+
+    run.status = "succeeded"
+    session.commit()
+    second = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="第二轮")
+    assert second["run_id"] != first["run_id"]
+
+
+def test_empty_message_rejected(env):
+    session, user = env["session"], env["user"]
+    cid = env["new_conversation"]()
+    from app.infrastructure.errors import ValidationAppError
+
+    with pytest.raises(ValidationAppError):
+        submit_message(session, conversation_id=cid,
+                       owner_user_id=user.id, content="   ")
+
+
+# ---------------------------------------------------------------- 执行闭环
+
+
+def _scripted_chat(script: list[AgentTurnResult]):
+    """按轮次脚本返回结果；记录每轮收到的消息供断言。"""
+    seen: list[list[dict]] = []
+
+    def factory(*, actor, run, tools):
+        def chat(messages):
+            seen.append(list(messages))
+            idx = min(len(seen) - 1, len(script) - 1)
+            return script[idx]
+        return chat
+
+    factory.seen = seen
+    return factory
+
+
+def test_run_completes_with_assistant_message_and_events(env, saver, monkeypatch):
+    session, user = env["session"], env["user"]
+    factory = _scripted_chat([AgentTurnResult(ok=True, content="30 号订单共 2 行明细。")])
+    monkeypatch.setattr(agent_runner, "chat_factory", factory)
+
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="查一下 30 号订单")
+    outcomes = _drain_jobs(saver, session)
+    assert any(o.get("kind") == "conversation_run" and
+               o.get("outcome", {}).get("status") == "succeeded" for o in outcomes)
+
+    run = _run(session, result["run_id"])
+    assert run.status == "succeeded" and run.output == {"answer": "30 号订单共 2 行明细。"}
+
+    messages = _messages(session, cid)
+    assert [(m.role, m.content) for m in messages] == [
+        ("user", "查一下 30 号订单"), ("assistant", "30 号订单共 2 行明细。")]
+    assert messages[1].run_id == run.id
+
+    kinds = [e.event_type for e in _events(session, run.id)]
+    assert kinds[0] == "run_started"
+    assert "run_finished" in kinds and "error" not in kinds
+    # 初始消息含系统说明与本轮输入
+    first_round = factory.seen[0]
+    assert first_round[0]["role"] == "system" and "业务数据助手" in first_round[0]["content"]
+    assert first_round[-1] == {"role": "user", "content": "查一下 30 号订单"}
+
+
+def test_history_feeds_next_round(env, saver, monkeypatch):
+    session, user = env["session"], env["user"]
+    factory = _scripted_chat([AgentTurnResult(ok=True, content="第一轮回答。"),
+                              AgentTurnResult(ok=True, content="第二轮回答。")])
+    monkeypatch.setattr(agent_runner, "chat_factory", factory)
+
+    cid = env["new_conversation"]()
+    submit_message(session, conversation_id=cid, owner_user_id=user.id,
+                   content="第一轮问题")
+    _drain_jobs(saver, session)
+    submit_message(session, conversation_id=cid, owner_user_id=user.id,
+                   content="第二轮问题")
+    _drain_jobs(saver, session)
+
+    roles = [(m.role, m.content) for m in _messages(session, cid)]
+    assert roles == [("user", "第一轮问题"), ("assistant", "第一轮回答。"),
+                     ("user", "第二轮问题"), ("assistant", "第二轮回答。")]
+    second_round = factory.seen[1]
+    assert {"role": "user", "content": "第一轮问题"} in second_round
+    assert {"role": "assistant", "content": "第一轮回答。"} in second_round
+    assert second_round[-1] == {"role": "user", "content": "第二轮问题"}
+
+
+def test_replayed_start_job_is_idempotent(env, saver, monkeypatch):
+    session, user = env["session"], env["user"]
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat(
+        [AgentTurnResult(ok=True, content="完成。")]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="查订单")
+    _drain_jobs(saver, session)
+
+    # 任务已 succeeded：窗口重试直接回放，不再执行图
+    replay = agent_runner.start_conversation_run(saver, session, result["run_id"])
+    assert replay["replayed"] is True and replay["status"] == "succeeded"
+    assert len(_messages(session, cid)) == 2  # 不重复 assistant 消息
+    assert len([e for e in _events(session, result["run_id"])
+                if e.event_type == "run_finished"]) == 1
+
+
+def test_model_error_fails_run(env, saver, monkeypatch):
+    session, user = env["session"], env["user"]
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat(
+        [AgentTurnResult(ok=False, error_code="upstream_error",
+                         error_message="530")]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="查订单")
+    _drain_jobs(saver, session)
+
+    run = _run(session, result["run_id"])
+    assert run.status == "failed"
+    assert run.error["code"] == "upstream_error"
+    events = _events(session, run.id)
+    assert any(e.event_type == "error" and e.payload["code"] == "upstream_error"
+               for e in events)
+    # 失败不留 assistant 消息
+    assert all(m.role == "user" for m in _messages(session, cid))
+    # 终态后同会话可提交下一轮
+    again = submit_message(session, conversation_id=cid,
+                           owner_user_id=user.id, content="再试一次")
+    assert again["run_id"] != run.id
+
+
+# ---------------------------------------------------------------- ask_user 闭环
+
+
+def test_ask_persist_resume_and_serial_release(env, saver, monkeypatch):
+    session, user = env["session"], env["user"]
+    factory = _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask1", name="ask_user", arguments=json.dumps({
+                "question": "要订单明细还是摘要？", "choices": ["明细", "摘要"]}))]),
+        AgentTurnResult(ok=True, content="已按明细处理。"),
+    ])
+    monkeypatch.setattr(agent_runner, "chat_factory", factory)
+
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="看一下 30 号订单")
+    _drain_jobs(saver, session)
+
+    run = _run(session, result["run_id"])
+    assert run.status == "waiting_user"
+    question = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run.id)).scalar_one()
+    assert question.id == f"{run.id}:agent-ask:1"
+    assert question.status == "open" and question.options == {"choices": ["明细", "摘要"]}
+    assert any(e.event_type == "user_question" and
+               e.payload["question_id"] == question.id
+               for e in _events(session, run.id))
+
+    # 等待期：草稿内容按普通消息提交 → 串行拒绝（草稿不构成答案）
+    with pytest.raises(ConversationBusy):
+        submit_message(session, conversation_id=cid,
+                       owner_user_id=user.id, content="明细")
+
+    accepted = accept_conversation_answer(
+        session, conversation_id=cid, question_id=question.id,
+        owner_user_id=user.id, answer="明细")
+    assert accepted["status"] == "accepted"
+    session.expire_all()  # 重复提交走新请求语义：强制重读已落库状态
+    # 重复同答案：幂等
+    assert accept_conversation_answer(
+        session, conversation_id=cid, question_id=question.id,
+        owner_user_id=user.id, answer="明细")["status"] == "duplicate"
+
+    _drain_jobs(saver, session)
+    run = _run(session, result["run_id"])
+    assert run.status == "succeeded" and run.output == {"answer": "已按明细处理。"}
+    question = session.get(UserQuestion, question.id)
+    assert question.status == "answered" and question.answer == {"value": "明细"}
+    events = _events(session, run.id)
+    assert any(e.event_type == "user_question_resolved" and
+               e.payload["answer"] == {"value": "明细"} for e in events)
+    assert [e.event_type for e in events][-1] == "run_finished"
+
+    # 恢复用的答案确实回填给了模型（第二轮看到 ask 的 ToolMessage）
+    tool_msg = [m for m in factory.seen[1] if m.get("role") == "tool"]
+    assert tool_msg and json.loads(tool_msg[0]["content"]) == {"answer": "明细"}
+
+    # 等待解除后同会话可提交下一轮
+    assert submit_message(session, conversation_id=cid,
+                          owner_user_id=user.id, content="下一轮")["run_id"] != run.id
+
+
+def test_answer_validation_and_ownership(env, saver, monkeypatch):
+    session, user = env["session"], env["user"]
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask1", name="ask_user", arguments=json.dumps({
+                "question": "要明细还是摘要？", "choices": ["明细", "摘要"]}))]),
+        AgentTurnResult(ok=True, content="完成。"),
+    ]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="看订单")
+    _drain_jobs(saver, session)
+    question = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == result["run_id"])
+    ).scalar_one()
+
+    # choices 外的答案拒绝
+    with pytest.raises(AnswerRejected):
+        accept_conversation_answer(session, conversation_id=cid,
+                                   question_id=question.id,
+                                   owner_user_id=user.id, answer="别的")
+    # 其他会话引用该问题 → 拒绝
+    other_cid = env["new_conversation"]()
+    with pytest.raises(AnswerRejected):
+        accept_conversation_answer(session, conversation_id=other_cid,
+                                   question_id=question.id,
+                                   owner_user_id=user.id, answer="明细")
+
+    accepted = accept_conversation_answer(
+        session, conversation_id=cid, question_id=question.id,
+        owner_user_id=user.id, answer="摘要")
+    assert accepted["status"] == "accepted"
+    session.expire_all()
+    # 同题不同答案 → 冲突
+    with pytest.raises(AnswerConflict):
+        accept_conversation_answer(session, conversation_id=cid,
+                                   question_id=question.id,
+                                   owner_user_id=user.id, answer="明细")
+
+
+def test_invalid_interrupt_fails_closed(env, saver, monkeypatch):
+    """恢复目标与 checkpoint 待恢复 interrupt 不一致 → fail-closed 终态失败。"""
+    session, user = env["session"], env["user"]
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask1", name="ask_user", arguments=json.dumps({
+                "question": "要明细还是摘要？", "choices": ["明细", "摘要"]}))]),
+        AgentTurnResult(ok=True, content="完成。"),
+    ]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="看订单")
+    _drain_jobs(saver, session)
+    run = _run(session, result["run_id"])
+    assert run.status == "waiting_user"
+
+    # 伪造一个不属于任何待恢复 interrupt 的问题（文本不一致）
+    fake_qid = f"{run.id}:agent-ask:9"
+    session.add(UserQuestion(
+        id=fake_qid, run_id=run.id, task_id=run.id, node_id="agent-ask",
+        sequence_no=9, owner_user_id=user.id, kind="text",
+        question_text="不存在于 checkpoint 的问题？", status="open"))
+    session.commit()
+    from app.modules.scheduler import enqueue_job
+
+    job = enqueue_job(session, kind="conversation_resume",
+                      payload=json.dumps({"run_id": run.id,
+                                          "question_id": fake_qid,
+                                          "answer": "x"}),
+                      run_id=run.id, idempotency_key=f"bogus:{uuid.uuid4().hex}")
+    outcome = agent_runner.execute_conversation_resume_job(saver, session, job)
+    assert outcome == "invalid_interrupt"
+    # 直接调用走本会话：先结束事务再失效缓存，读到已落库终态而非旧快照
+    session.commit()
+    session.expire_all()
+    refreshed = _run(session, run.id)
+    assert refreshed.status == "failed"
+    assert refreshed.error["code"] == "invalid_interrupt"
+    assert refreshed.finished_at is not None
+
+
+def test_open_question_reused_on_crash_replay(env, saver, monkeypatch):
+    """问题行幂等：同一运行重放 ask 不产生第二行（run:agent-ask:1 唯一）。"""
+    session, user = env["session"], env["user"]
+    factory = _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask1", name="ask_user", arguments=json.dumps({
+                "question": "要明细还是摘要？", "choices": ["明细", "摘要"]}))]),
+        AgentTurnResult(ok=True, content="完成。"),
+    ])
+    monkeypatch.setattr(agent_runner, "chat_factory", factory)
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="看订单")
+    _drain_jobs(saver, session)
+
+    run = _run(session, result["run_id"])
+    assert run.status == "waiting_user"
+    # 模拟 Worker 在等待前崩溃：run 拉回 running，任务重新入队执行（对账收敛）
+    session.execute(Run.__table__.update().where(Run.id == run.id)
+                    .values(status="running"))
+    session.commit()
+    from app.modules.scheduler import enqueue_job as enqueue
+
+    job = enqueue(session, kind="conversation_run",
+                  payload=json.dumps({"run_id": run.id, "conversation_id": cid}),
+                  run_id=run.id, idempotency_key=f"replay:{uuid.uuid4().hex}")
+    outcome = run_worker_once(saver, f"test-{uuid.uuid4().hex[:8]}", lease_seconds=60)
+    assert outcome["status"] == "done"
+    assert outcome["outcome"]["status"] == "waiting_user"
+    questions = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run.id)).scalars().all()
+    assert len(questions) == 1  # 无重复问题行
+    user_question_events = [e for e in _events(session, run.id)
+                            if e.event_type == "user_question"]
+    assert len(user_question_events) == 1  # 无重复事件
+
+
+# ---------------------------------------------------------------- 计量接入
+
+
+def _sse_body(content: str) -> bytes:
+    chunks = [
+        {"id": "chatcmpl-conv", "model": "deepseek-v4.1-flash",
+         "choices": [{"delta": {"role": "assistant"}, "index": 0}],
+         "usage": {"prompt_tokens": 10, "completion_tokens": 3, "total_tokens": 13,
+                   "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 10}},
+        {"id": "chatcmpl-conv", "choices": [{"delta": {"content": content}, "index": 0}]},
+        {"id": "chatcmpl-conv", "choices": [{"delta": {}, "finish_reason": "stop", "index": 0}]},
+    ]
+    parts = [f"data: {json.dumps(c, ensure_ascii=False)}\n\n".encode() for c in chunks]
+    parts.append(b"data: [DONE]\n\n")
+    return b"".join(parts)
+
+
+def test_metered_chat_default_factory_records_calls(env, saver, monkeypatch):
+    """默认 chat_factory 走计量路径（MockTransport）：model_calls 落行。"""
+    from app.modules.agent.tools import make_metered_chat
+    from app.modules.models.model_entry import CallContext
+
+    session, provider, revision, user = (
+        env["session"], env["provider"], env["revision"], env["user"])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        async def gen():
+            yield _sse_body("计量回答。")
+        return httpx.Response(200, content=gen())
+
+    def factory(*, actor, run, tools):
+        # 与默认工厂同一入参，仅注入 MockTransport
+        return make_metered_chat(
+            get_session_factory(),
+            context=CallContext(purpose="chat", user_id=run.owner_user_id,
+                                is_system=False, task_ref=run.id),
+            tools=tools, transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(agent_runner, "chat_factory", factory)
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="查订单")
+    _drain_jobs(saver, session)
+
+    run = _run(session, result["run_id"])
+    assert run.status == "succeeded" and run.output == {"answer": "计量回答。"}
+    rows = session.execute(
+        select(pmodels.ModelCall).where(pmodels.ModelCall.provider_id == provider.id)
+    ).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].step_ref == "agent-round-1" and rows[0].task_ref == run.id
+    assert rows[0].provider_revision_id == revision.id
+
+
+# ---------------------------------------------------------------- 队列语义
+
+
+def test_resume_job_outcome_flow(env, saver, monkeypatch):
+    """恢复任务返回值区分 waiting_user（连环问）与 executed。"""
+    session, user = env["session"], env["user"]
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask1", name="ask_user", arguments=json.dumps({
+                "question": "第一问？", "choices": ["a", "b"]}))]),
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask2", name="ask_user", arguments=json.dumps({
+                "question": "第二问？", "choices": ["c", "d"]}))]),
+        AgentTurnResult(ok=True, content="两次追问后完成。"),
+    ]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="看订单")
+    _drain_jobs(saver, session)
+    run = _run(session, result["run_id"])
+    assert run.status == "waiting_user"
+    questions = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run.id)
+        .order_by(UserQuestion.sequence_no)).scalars().all()
+    assert len(questions) == 1
+
+    accept_conversation_answer(session, conversation_id=cid,
+                               question_id=questions[0].id,
+                               owner_user_id=user.id, answer="a")
+    _drain_jobs(saver, session)
+    run = _run(session, result["run_id"])
+    assert run.status == "waiting_user"  # 连环第二问
+    questions = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run.id)
+        .order_by(UserQuestion.sequence_no)).scalars().all()
+    assert [q.sequence_no for q in questions] == [1, 2]
+    assert questions[1].status == "open"
+
+    accept_conversation_answer(session, conversation_id=cid,
+                               question_id=questions[1].id,
+                               owner_user_id=user.id, answer="d")
+    _drain_jobs(saver, session)
+    run = _run(session, result["run_id"])
+    assert run.status == "succeeded"
+    assert run.output == {"answer": "两次追问后完成。"}
+    assert all(q.status == "answered" for q in questions)
+    resolved = [e for e in _events(session, run.id)
+                if e.event_type == "user_question_resolved"]
+    assert len(resolved) == 2

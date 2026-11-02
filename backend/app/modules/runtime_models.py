@@ -48,7 +48,10 @@ class Run(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
     finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
 
-    __table_args__ = (Index("ix_runs_status_owner", "status", "owner_user_id"),)
+    __table_args__ = (
+        Index("ix_runs_status_owner", "status", "owner_user_id"),
+        Index("ix_runs_conversation", "conversation_id"),
+    )
 
 
 class RunStep(Base):

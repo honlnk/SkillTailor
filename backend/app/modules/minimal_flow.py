@@ -29,6 +29,12 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from app.infrastructure.db import get_session_factory
+from app.modules.runtime.records import (  # noqa: F401  共用落库辅助（本模块名下重导出，P02 调用方不变）
+    emit_event,
+    event_exists,
+    fail_run_with_error,
+    set_run,
+)
 
 FLOW_VERSION = "minimal-order-flow/v1"
 FLOW_CONTENT_HASH = hashlib.sha256(FLOW_VERSION.encode()).hexdigest()
@@ -106,76 +112,6 @@ def record_step(
                         finished_at=dt.datetime.utcnow()
                         if status in ("succeeded", "failed") else None)
             )
-        session.commit()
-    finally:
-        session.close()
-
-
-def emit_event(task_id: str, event_type: str, *, run_id: str | None = None,
-               payload: dict | None = None) -> None:
-    """追加事件；task 内 sequence 严格递增（唯一约束兜底并发）。"""
-    from sqlalchemy import func
-
-    from app.modules.runtime_models import RunEvent
-
-    session = _new_session()
-    try:
-        for attempt in range(3):
-            seq = (session.execute(
-                select(func.max(RunEvent.sequence)).where(RunEvent.task_id == task_id)
-            ).scalar_one() or 0) + 1
-            try:
-                session.add(RunEvent(
-                    id=uuid.uuid4().hex, task_id=task_id, run_id=run_id,
-                    sequence=seq, event_type=event_type, payload=payload,
-                ))
-                session.commit()
-                return
-            except IntegrityError:
-                session.rollback()  # 并发序号冲突：重算
-        raise RuntimeError("emit_event 序号冲突重试耗尽")
-    finally:
-        session.close()
-
-
-def event_exists(task_id: str, event_type: str, **match: str) -> bool:
-    """同 (task, 类型, 载荷字段值) 的事件是否已存在——崩溃重放的幂等发布守卫。"""
-    from sqlalchemy import func
-
-    from app.modules.runtime_models import RunEvent
-
-    session = _new_session()
-    try:
-        conditions = [RunEvent.task_id == task_id, RunEvent.event_type == event_type]
-        for key, value in match.items():
-            conditions.append(
-                func.json_unquote(func.json_extract(RunEvent.payload, f"$.{key}"))
-                == str(value)
-            )
-        found = session.execute(
-            select(func.count()).select_from(RunEvent).where(*conditions)
-        ).scalar_one()
-        return found > 0
-    finally:
-        session.close()
-
-
-def set_run(run_id: str, *, status: str | None = None, output: dict | None = None,
-            error: dict | None = None, finished: bool = False) -> None:
-    from app.modules.runtime_models import Run
-
-    values: dict = {}
-    if status is not None:
-        values["status"] = status
-    if output is not None:
-        values["output"] = output
-    if error is not None:
-        values["error"] = error
-    if finished:
-        values["finished_at"] = dt.datetime.utcnow()
-    session = _new_session()
-    try:
-        session.execute(update(Run).where(Run.id == run_id).values(**values))
         session.commit()
     finally:
         session.close()
@@ -433,31 +369,6 @@ def continue_run(saver, *, run_id: str) -> dict:
         raise RuntimeError("续跑未产出 final")
     finalize_run(run_id, final)
     return {"run_id": run_id, "status": "succeeded", "output": final}
-
-
-def fail_run_with_error(session: Session, run_id: str, *, code: str,
-                        payload: dict | None = None) -> None:
-    """持锁事务内把运行终态失败并幂等发布 error 事件（不提交，由调用方统一提交）。
-
-    P02-05 invalid_interrupt 与 P03-05 执行上下文复查共用；事件按
-    (task, error, code+关键字段) 查重，崩溃重放不重复发布。
-    """
-    from app.modules.runtime_models import Run, RunEvent
-
-    body = {"code": code, **(payload or {})}
-    seq = (session.execute(
-        select(RunEvent.sequence).where(RunEvent.task_id == run_id)
-        .order_by(RunEvent.sequence.desc()).limit(1)
-    ).scalar() or 0) + 1
-    session.execute(
-        Run.__table__.update().where(Run.id == run_id).values(
-            status="failed", error=body, finished_at=dt.datetime.utcnow())
-    )
-    if not event_exists(run_id, "error", **body):
-        session.add(RunEvent(
-            id=uuid.uuid4().hex, task_id=run_id, run_id=run_id,
-            sequence=seq, event_type="error", payload=body,
-        ))
 
 
 def create_run(*, order_id: int, actor_user: str) -> str:
