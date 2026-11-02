@@ -16,11 +16,13 @@ import datetime as dt
 from decimal import Decimal
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
     Integer,
+    JSON,
     Numeric,
     String,
     UniqueConstraint,
@@ -134,4 +136,88 @@ class ProviderSelection(Base):
 
     __table_args__ = (
         CheckConstraint("id = 1", name="ck_provider_selection_single_row"),
+    )
+
+
+class ModelCall(Base):
+    """单次实际模型请求的计量记录（P04-05）。
+
+    一次逻辑调用可能含多次重试，每次实际请求一行（id=唯一调用 ID，主键即
+    唯一约束——重复保存同一次请求由数据库去重，不用纯函数重复计算代替幂等）。
+    usage 经内核归一化后逐列快照；价格按调用发生时快照逐列保存；金额存内核
+    Amount 的分子/分母整数字符串（精确有理数，展示层再取小数）。不完整调用
+    （中断/取消/usage 缺失/价格缺失）final_amount 为 NULL，绝不落确定的零。
+    """
+
+    __tablename__ = "model_calls"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    """尝试序号：1 起，重试递增（重试是真实新请求，分别计量）。"""
+    attempt_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    """用途：chat / workflow / auxiliary / connection_test 等。"""
+    purpose: Mapped[str] = mapped_column(String(32), nullable=False)
+    """普通用户（归属账目）；系统调用（连接测试）为 NULL。"""
+    user_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("users.id"), nullable=True)
+    """系统管理归属（连接测试），不混入普通用户账目。"""
+    is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    """逻辑任务/运行标识。"""
+    task_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    """逻辑步骤标识（追踪用；多次实际请求不共用计量键）。"""
+    step_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    provider_id: Mapped[str] = mapped_column(String(36), ForeignKey("providers.id"), nullable=False)
+    provider_revision_id: Mapped[str] = mapped_column(String(36), ForeignKey("provider_revisions.id"), nullable=False)
+    provider_revision_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    """价格快照来源的价格修订；价格未知（待确定金额）为 NULL。"""
+    price_revision_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    """实际请求的模型名（任务固定修订上的 model）。"""
+    model: Mapped[str] = mapped_column(String(128), nullable=False)
+    """供应商响应的模型名（审计用）。"""
+    responded_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    """succeeded / failed / cancelled / timeout。"""
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    error_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    started_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False)
+    finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    first_chunk_latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # ---- usage 归一化快照（内核 Usage）----
+    input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    total_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cache_hit_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cache_miss_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    usage_complete: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    """归一化问题清单（逗号连接），如 usage_missing,usage_not_final。"""
+    usage_issues: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    usage_raw: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # ---- 价格快照（内核 PriceSnapshot 逐列）----
+    price_currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    price_unit_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    price_input_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    price_input_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 12), nullable=True)
+    price_output_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 12), nullable=True)
+    price_cache_hit_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 12), nullable=True)
+    price_cache_miss_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 12), nullable=True)
+    # ---- 金额（内核 Amount：Fraction 分子/分母整数字符串）----
+    """确定金额：仅当用量与价格完整可计（无 issues）时非 NULL。"""
+    final_amount_numerator: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    final_amount_denominator: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    """已知部分金额：可计组件的精确合计（待确定时仍可见已知部分）。"""
+    known_amount_numerator: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    known_amount_denominator: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    """计费问题清单（待确定金额的原因），如 price_snapshot_missing。"""
+    amount_issues: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    """供应商请求/块 ID（追踪用）。"""
+    request_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint("attempt_no >= 1", name="ck_model_calls_attempt"),
+        CheckConstraint("status IN ('succeeded', 'failed', 'cancelled', 'timeout')", name="ck_model_calls_status"),
+        CheckConstraint(
+            "(is_system = 1 AND user_id IS NULL) OR (is_system = 0 AND user_id IS NOT NULL)",
+            name="ck_model_calls_attribution",
+        ),
+        Index("ix_model_calls_user_created", "user_id", "created_at"),
+        Index("ix_model_calls_provider_revision", "provider_revision_id"),
+        Index("ix_model_calls_task", "task_ref"),
     )

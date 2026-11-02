@@ -93,6 +93,7 @@ class CallContext:
     user_id: str | None = None
     is_system: bool = False
     task_ref: str | None = None  # 逻辑任务/运行标识（P05 运行 ID）
+    step_ref: str | None = None  # 逻辑步骤标识（追踪用；不参与计量唯一键）
 
 
 @dataclass
