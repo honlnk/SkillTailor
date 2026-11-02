@@ -2,6 +2,8 @@
 
 主线检查基线：`bb0e304`。待集成模块：`codex/workflow-validation` 的 `5854f56`。
 
+最新同步：已通过 `a92cfec` 合入主线 `f79aebd`（P04-07 完成记录），在该合并结果上重跑指定校验目录，115 passed in 2.22s，0 skipped。根依赖衔接提交为 `7dc3d83`，无需重复 cherry-pick 原模块。是否已进入主线仍以以下祖先检查为准。
+
 独立集成分支：`codex/integrate-workflow`，目录 `C:/Users/Administrator/.codex/worktrees/integrate-workflow/Work1`。
 
 模块已在该独立集成分支合并，保留原提交历史，并将 `jsonschema==4.25.1` 纳入 `backend/requirements.txt`，避免按主线依赖安装后缺少校验器运行依赖。没有修改业务执行、数据库模型、迁移或另一开发会话的目录。
