@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
+from app.api.admin.tools import router as tools_router
+
 router = APIRouter()
+router.include_router(tools_router)
 
 
 @router.get("/ping")
