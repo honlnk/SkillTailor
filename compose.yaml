@@ -1,6 +1,43 @@
 name: work1
 
 services:
+  # 业务数据网关：仅连接 northwind 演示库（只读账号），
+  # 对宿主机只绑 127.0.0.1。应用库 work1 不在本服务可达范围内
+  # （INCLUDED_SCHEMAS 白名单 + 账号无授权双重限制）。
+  db2rest:
+    image: kdhrubo/db2rest:v1.6.8
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${DB2REST_PORT:-8080}:8080"
+    environment:
+      SERVER_PORT: "8080"
+      # DB_ID 是 URL /v1/rdbms/{DB_ID}/{table} 中的数据源标识，用默认值 db 与官方文档一致
+      DB_ID: db
+      DB_URL: jdbc:mysql://mysql:3306/${MYSQL_NORTHWIND_DB:-northwind}?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC
+      DB_USER: ${MYSQL_NORTHWIND_USER:?Set MYSQL_NORTHWIND_USER in .env}
+      DB_PASSWORD: ${MYSQL_NORTHWIND_PASSWORD:?Set MYSQL_NORTHWIND_PASSWORD in .env}
+      INCLUDED_SCHEMAS: ${MYSQL_NORTHWIND_DB:-northwind}
+      # 鉴权强制开启：API Key 方式；读角色 northwind-reader，写方法绑定无人持有的角色
+      ENABLE_AUTH: "true"
+      AUTH_PROVIDER: apiKey
+      AUTH_DATA_SOURCE: file:///opt/app/auth/auth.yml
+      DEFAULT_FETCH_LIMIT: "200"
+      ALLOW_SAFE_DELETE: "false"
+    configs:
+      - source: db2rest_auth
+        target: /opt/app/auth/auth.yml
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'wget -q -O - http://127.0.0.1:8080/actuator/health 2>/dev/null | grep -q "\"status\":\"UP\""'
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 90s
+
   mysql:
     image: mysql:8.4
     restart: unless-stopped
@@ -28,3 +65,32 @@ services:
 
 volumes:
   mysql_data:
+
+# 鉴权定义以内联方式注入容器（内容由 compose 从 .env 插值生成，密钥不落仓库文件）
+configs:
+  db2rest_auth:
+    content: |
+      name: work1-db2rest-security
+      resourceRoles:
+        - resource: "/v1/rdbms/**"
+          method: get
+          roles: [northwind-reader]
+        - resource: "/v1/rdbms/**"
+          method: post
+          roles: [write-denied]
+        - resource: "/v1/rdbms/**"
+          method: put
+          roles: [write-denied]
+        - resource: "/v1/rdbms/**"
+          method: patch
+          roles: [write-denied]
+        - resource: "/v1/rdbms/**"
+          method: delete
+          roles: [write-denied]
+      excludedResources:
+        - resource: "/actuator/**"
+          method: get
+      apiKeys:
+        - key: ${DB2REST_API_KEY:?Set DB2REST_API_KEY in .env}
+          roles: [northwind-reader]
+          active: true

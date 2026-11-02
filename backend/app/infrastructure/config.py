@@ -48,7 +48,8 @@ class Settings:
         # DB2Rest（内部服务）
         self.db2rest_url: str = os.getenv("DB2REST_URL", "http://127.0.0.1:8080")
         self.db2rest_datasource: str = os.getenv("DB2REST_DATASOURCE", "demo-business")
-        self.db2rest_token: str = os.getenv("DB2REST_TOKEN", "")
+        # 与 compose 侧 .env 的 DB2REST_API_KEY 同名；DB2REST_TOKEN 为旧名兼容
+        self.db2rest_api_key: str = os.getenv("DB2REST_API_KEY", "") or os.getenv("DB2REST_TOKEN", "")
         self.query_timeout_seconds: float = float(os.getenv("QUERY_TIMEOUT_SECONDS", "10"))
         self.query_max_limit: int = int(os.getenv("QUERY_MAX_LIMIT", "200"))
 
