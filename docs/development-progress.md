@@ -5,7 +5,7 @@
 
 ## 当前阶段和任务
 
-P05 对话 Agent 与用户端基础闭环 —— 进行中：P05-01 至 P05-05 已于 2026-11-02 通过（agent 循环 + 工具接入；会话/消息/对话任务持久化与串行；任务/运行读取、SSE 事件、游标重连与快照恢复；用户端四区工作区布局与真实事件流恢复，全套 pytest 299 passed）；下一项 P05-06（问题在正文保留历史，输入框上方集中提供唯一操作表单；补参/选项/明确动作确认，不预选同意）。
+P05 对话 Agent 与用户端基础闭环 —— 进行中：P05-01 至 P05-06 已于 2026-11-02 通过（agent 循环 + 工具接入；会话/消息/对话任务持久化与串行；任务/运行读取、SSE 事件、游标重连与快照恢复；用户端四区工作区布局与真实事件流恢复；问题正文历史与输入区上方唯一操作表单，全套 pytest 299 passed）；下一项 P05-07（停止中、等待回答、提交答案后继续、连接中断、空结果及错误状态；停止对话任务传播至关联子运行）。
 
 ## 已通过阶段
 
@@ -15,9 +15,17 @@ P05 对话 Agent 与用户端基础闭环 —— 进行中：P05-01 至 P05-05 �
 - [x] P03 身份认证与权限服务（2026-11-02 通过，P03-01 ~ P03-06 全部任务 + 阶段验收）
 - [x] P04 Provider 配置与模型用量（2026-11-02 通过，P04-01 ~ P04-08 全部任务 + 阶段验收；真实 DeepSeek 兼容验证通过）
 
-提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P03 进行中提交 a5e281f（P03-01 身份表迁移与 identity 模块）、00949e3（P03-02 会话生命周期与凭据重置）、4a50fee（P03-03 会话用途分离、安全 Cookie 与 CSRF 来源检查）、f347df2（P03-04 正式执行上下文与统一对象归属）、4ae1025（P03-05 账号启停与执行上下文复查点）、21a2905（P03-06 两端登录页面与路由状态恢复）、1901ada（P03 阶段验收记录）。P04 进行中提交 86cce50（--no-ff 合并 codex/usage-billing：P04-06/P04-07 纯用量计费内核，合入前审查代码与 11 项内核测试、合入后全套 pytest 86 passed）、cbc1dab（P04-01 Provider 配置修订/价格修订/单行指针与 DeepSeek 模板）、e006204（P04-01 进度记录）、a145eaa（P04-02 Key 服务端加密保存）、855cf4e（P04-02 进度记录）、294a4ad（P04-03 保存/连接测试/明确切换 + 真实 DeepSeek 兼容验证）、49cc883（P04-03 进度记录）、1971855（P04-04 统一模型调用入口 + 真实端点流式/工具/取消验证）、322536a（P04-04 进度记录）、9771ca0（P04-05 model_calls 落库 + 真实调用计量在线验证）、bb0e304（P04-05 进度记录）、aa9e326（P04-07 流式调用落库与归属接线 + 真实网关在线验证）、9c2f344（P04-08 Provider 管理页面/用量接口/页面验证记录与计划勾选）、b06c0ba（P04 阶段验收记录与进度更新）、53af6e1（P06 校验器预集成基线登记）。P05 进行中提交 38fd77e（P05-01 agent 循环）、b24fa31（P05-02 工具接入与 GraphInterrupt 穿透修复）、419237c（P05-03 会话/消息/对话任务持久化与串行）、9496cec（P05-03 进度记录）、b0c1582（P05-04 读取/SSE/游标/快照）、8ff7efa（P05-04 进度记录与 P05-05 执行入口）、ab6a249（P05-05 用户端四区工作区与真实事件流恢复）、5af7be5（Worker 任务耗尽收敛孤儿运行 + chat 工厂传会话工厂，含 2 项回归）。P00 基线 2e5ea37。另：codex/integrate-workflow 会话已于 2026-11-02 将 P06 流程校验器预集成上主线——f9a2244（合并 codex/workflow-validation@5854f56）、7dc3d83（根依赖 jsonschema==4.25.1）、a92cfec（在该结果上合入 P04-07 主线链 f79aebd）、ab8a24e（集成记录），P04-08 与阶段验收即在含该模块的合并树上通过（全套 260 passed = P04 基线 144 + 校验器 115 + P04-08 新增 1）。
+提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P03 进行中提交 a5e281f（P03-01 身份表迁移与 identity 模块）、00949e3（P03-02 会话生命周期与凭据重置）、4a50fee（P03-03 会话用途分离、安全 Cookie 与 CSRF 来源检查）、f347df2（P03-04 正式执行上下文与统一对象归属）、4ae1025（P03-05 账号启停与执行上下文复查点）、21a2905（P03-06 两端登录页面与路由状态恢复）、1901ada（P03 阶段验收记录）。P04 进行中提交 86cce50（--no-ff 合并 codex/usage-billing：P04-06/P04-07 纯用量计费内核，合入前审查代码与 11 项内核测试、合入后全套 pytest 86 passed）、cbc1dab（P04-01 Provider 配置修订/价格修订/单行指针与 DeepSeek 模板）、e006204（P04-01 进度记录）、a145eaa（P04-02 Key 服务端加密保存）、855cf4e（P04-02 进度记录）、294a4ad（P04-03 保存/连接测试/明确切换 + 真实 DeepSeek 兼容验证）、49cc883（P04-03 进度记录）、1971855（P04-04 统一模型调用入口 + 真实端点流式/工具/取消验证）、322536a（P04-04 进度记录）、9771ca0（P04-05 model_calls 落库 + 真实调用计量在线验证）、bb0e304（P04-05 进度记录）、aa9e326（P04-07 流式调用落库与归属接线 + 真实网关在线验证）、9c2f344（P04-08 Provider 管理页面/用量接口/页面验证记录与计划勾选）、b06c0ba（P04 阶段验收记录与进度更新）、53af6e1（P06 校验器预集成基线登记）。P05 进行中提交 38fd77e（P05-01 agent 循环）、b24fa31（P05-02 工具接入与 GraphInterrupt 穿透修复）、419237c（P05-03 会话/消息/对话任务持久化与串行）、9496cec（P05-03 进度记录）、b0c1582（P05-04 读取/SSE/游标/快照）、8ff7efa（P05-04 进度记录与 P05-05 执行入口）、ab6a249（P05-05 用户端四区工作区与真实事件流恢复）、5af7be5（Worker 任务耗尽收敛孤儿运行 + chat 工厂传会话工厂，含 2 项回归）、ef317f1（P05-05 进度记录与计划勾选）、efb6c88（P05-06 问题正文历史与输入区上方唯一操作表单）。P00 基线 2e5ea37。另：codex/integrate-workflow 会话已于 2026-11-02 将 P06 流程校验器预集成上主线——f9a2244（合并 codex/workflow-validation@5854f56）、7dc3d83（根依赖 jsonschema==4.25.1）、a92cfec（在该结果上合入 P04-07 主线链 f79aebd）、ab8a24e（集成记录），P04-08 与阶段验收即在含该模块的合并树上通过（全套 260 passed = P04 基线 144 + 校验器 115 + P04-08 新增 1）。
 
 ## 本次完成内容
+
+### P05-06（2026-11-02 通过）
+
+- 唯一操作表单（QuestionForm，输入区上方）：信息补充（text/information）文本输入 + 提交；选项选择（choice/selection）单选列表，须用户真实选择后提交按钮才可用（不预选）；动作确认（confirmation）渲染分支预留（当前后端不产生该类型，同样不预选同意）。提交后表单切换"答案已提交，正在继续"并禁用重复操作；提交失败（问题已被回答/取消/失效）按服务端裁决如实提示，前端不自行推进流程。
+- 问题正文历史（QuestionCard 只读呈现）：等待回答/已回答两态徽标 + 问题类型（选项选择/信息补充）；choice 类已答时高亮已选选项（question__choice--picked），text 类已答时展示答案文本；与输入区上方表单指向同一问题，不产生第二份可提交表单。问题行从运行事件推导（questionHistoryOf：user_question 建行、user_question_resolved 按 question_id 回填 answer.value），事件补拉（刷新恢复）与 SSE 实时同源。
+- 答案提交与运行恢复跟随（chat store）：submitAnswer 经答案端点（POST /api/user/conversations/{id}/questions/{qid}/answers，P05-03 幂等/冲突语义）；等待期服务端收线后 1s 短轮询跟随快照（上限约 20s 防泄漏），检测到运行离开 waiting_user 即 reopenStream 强制重开该运行事件流——openStream 按 runId 去重会跳过旧流导致漏收 resolved/run_finished；重开以快照 last_sequence 为游标，旧事件按 sequence 去重不重复入列。提交后表单即随快照消失（运行恢复入队）。
+- contracts：AskUserKind 扩为 information/selection/confirmation/choice/text——契约文档值（docs/contracts/runtime.md §4）与后端实际写入值（choice/text）两种拼写前端都识别。
+- 验证：npm typecheck（user-web + api-client）0 错误；pytest 全套 299 passed；真实 UI 在线验证两条路径——① 实时闭环：发送"统计订单数"任务 → 选项问题表单（无预选）→ 选择"按客户公司名"提交 → 表单消失进入"答案已提交"窗口 → waitingPoll 检测状态翻转 → 事件流实时收到 user_question_resolved + run_finished → 过程组收起"已完成"、问题卡片转"已回答"、助手追问到达（无需刷新）；② 刷新恢复：整页加载后经快照 + 事件补拉重现同一会话——过程组"已完成"、已答 choice 卡片"按客户公司名"高亮（question__choice--picked 实测存在）、助手回复在位、输入区恢复空闲，无重复消息或问题。上一会话遗留的"刷新后 choice 高亮缺失"疑点经 DOM 实测排除（当时为旧构建状态）。
 
 ### P05-05（2026-11-02 通过）
 
@@ -413,6 +421,7 @@ P05 对话 Agent 与用户端基础闭环 —— 进行中：P05-01 至 P05-05 �
 
 ## 关键文件
 
+- P05-06 问题表单与答案提交：`apps/user-web/src/components/workspace/QuestionForm.vue`（唯一操作表单）、`QuestionCard.vue`（正文历史只读卡片 + 已选高亮）、`ChatPanel.vue`（timeline 问题行 + 输入区上方挂表单）、`apps/user-web/src/stores/chat.ts`（submitAnswer/reopenStream/waitingPoll/questionHistoryOf/submittedQuestions）、`packages/api-client/src/contracts.ts`（AskUserKind 扩展）
 - P05-05 用户端工作区：`apps/user-web/src/views/ChatView.vue`（四区组装与路由同步）、`apps/user-web/src/stores/chat.ts`（会话/快照/SSE/事件补拉）、`apps/user-web/src/components/workspace/`（IconNav/CategoryPanel/ChatPanel/Composer/ProcessGroup/QuestionCard/RightPanel）、`apps/user-web/src/router/index.ts`（/chat/:conversationId）、`packages/api-client/src/{contracts,endpoints}.ts`（P05-03/04 真实线协议视图与 SSE）；Worker 收敛修复 `backend/app/modules/worker.py`（_converge_orphaned_run）、chat 工厂修复 `backend/app/modules/conversations/agent_runner.py`、回归 `backend/tests/test_conversations.py`
 - P04-05 model_calls 落库：`backend/app/modules/models/call_log.py`（build_call_row/record_call_result/币种汇总）、`backend/migrations/versions/7c2f1a90e4d3_p04_model_calls_metering.py`、回归 `backend/tests/test_call_log.py`
 - P04-04 统一模型调用入口：`backend/app/modules/models/model_entry.py`（PinnedModelConfig/CallContext/ModelEntry.chat/AttemptRecord/build_entry/pin_current_config）、回归 `backend/tests/test_model_entry.py` / `test_model_entry_pinning.py`
@@ -479,9 +488,11 @@ P04 已执行并通过（DeepSeek 兼容网关，模型 deepseek-v4.1-flash；Ke
 
 ## 下一项任务与执行入口
 
-P05-06 按计划 §3 P05 执行：问题在正文保留历史，在输入框上方集中提供唯一操作表单；支持补参（信息补充）、选项选择、明确动作确认三类问题，不预选同意。后端答案端点就绪：POST /api/user/conversations/{id}/questions/{qid}/answers（P05-03，accept 幂等/冲突语义）；前端 QuestionCard 已渲染问题内容（P05-05），待接操作表单提交 submitAnswer。入口：apps/user-web/src/components/workspace/QuestionCard.vue、apps/user-web/src/stores/chat.ts（submitAnswer 已在 api-client UserApi）、docs/ui-design.md 问题表单节；后端测试基线 299 passed。
+P05-07 按计划 §3 P05 执行：支持停止中、等待回答、提交答案后继续、连接中断、空结果及错误状态；停止对话任务传播至关联子运行。后端停止原语就绪：`backend/app/modules/answers.py` cancel_run（P02-06 取消与回答同序加锁、取消后问题 cancelled→回答被拒）；用户 API 尚无停止端点（backend/app/api/user/conversations.py 现有 messages/answers/snapshot/runs/events 路由），需新增停止入口并接 Worker 取消窗口；前端 Composer 已有三态（idle/busy/waiting），待补停止按钮与各异常态呈现。入口：backend/app/api/user/conversations.py、backend/app/modules/answers.py、backend/app/modules/worker.py、apps/user-web/src/components/workspace/{Composer,ChatPanel,ProcessGroup}.vue、apps/user-web/src/stores/chat.ts；后端测试基线 299 passed。
 
 ## 新增或修改的技术决策及原因
+
+- P05-06 技术决策：问题表单的唯一性收敛为「正文只读历史 + 输入区上方唯一操作表单」两件套，而非卡片内嵌表单——两处可提交会在重复响应/取消竞态时给出互相矛盾的操作结果；提交冲突一律以后端裁决为准（duplicate 幂等算成功、cancelled/answered 拒绝后重取快照如实呈现），前端 submittedQuestions 仅作"答案已提交，正在继续"的过渡窗口记忆。等待期事件流跟随定为「短轮询 + 状态翻转强制重开」：服务端在 waiting_user 排空后收线，答案接受到运行恢复之间无事件可订阅，1s 轮询快照检测离开 waiting_user 后必须用 reopenStream（closeStream + 重建）而非 openStream——后者按 runId 去重，旧流已收线、同 id 直接跳过，会漏收 user_question_resolved/run_finished 使界面停在等待态（实测踩中）。AskUserKind 双拼写并集：契约文档（runtime.md §4 information/selection/confirmation）与后端实际写入（choice/text）不一致是既有事实，前端按并集识别并在 contracts 注明，待后续阶段统一后再收敛。
 
 - P05-05 技术决策：前端恢复模型定为「快照基线 + 事件补拉」——快照只携带活动运行游标（active_run.last_sequence），终态运行 active_run 为 null，故按消息 run_id 补拉历史运行事件并按 sequence 去重；过程组因此能整页刷新完整重现（含失败态）而不重复，事件流（SSE）只负责活动运行。用户消息不做本地乐观回显：提交事务里用户消息与运行同一事务落库，发送后直接重取快照（P05-03 服务层语义），避免双份消息。过程组组件「挂载即终态初始即收起」用 watch immediate——事件流实时路径（running→terminal 过渡）与刷新补拉路径（挂载即 terminal）行为一致。Worker 收敛只处理 queued/running：waiting_user 的恢复路径是答案幂等重放而非任务重试，任务耗尽时收敛它会把可恢复的等待误杀为失败。真实链路验证时必须停 dev Worker 再跑后端测试：测试的 chat 注入只在测试进程生效，外部 Worker 会领取测试任务并用真实 Provider 传输执行（Provider 已被测试清理→外键失败/不可达），把测试运行顶成非预期终态（实测踩中：同一断言单跑通过、连跑失败）。
 
