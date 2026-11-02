@@ -131,6 +131,8 @@ class AttemptRecord:
     usage: dict | None = None  # 供应商原始 usage；None=缺失，不补零
     request_id: str | None = None
     first_chunk_latency_ms: float | None = None
+    """本请求的逻辑步骤标识（如连接测试的 basic/tool:mode）；缺省回落 context。"""
+    step_ref: str | None = None
     # 已向消费者外发过增量后失败：内容不完整（P04-07 判 incomplete，不重试）
     yielded_to_consumer: bool = False
 

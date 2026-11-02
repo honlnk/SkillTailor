@@ -15,6 +15,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import time
+import uuid
 
 import httpx
 
@@ -69,8 +70,36 @@ def _post_chat(
     return body, None, None, 200
 
 
+def _meter_status(error_code: str | None) -> str:
+    """计量状态只反映传输层事实：超时记 timeout，其余错误记 failed，成功记 succeeded。
+
+    语义判失败（如 tool_call_missing）发生在 HTTP 200 之后，该请求本身按
+    成功计量（usage 如实记录，缺失不补零）。
+    """
+    if error_code is None:
+        return "succeeded"
+    return "timeout" if error_code == "timeout" else "failed"
+
+
+def _make_meter(*, step_ref: str, error_code: str | None, body: dict | None,
+                started_at: dt.datetime, finished_at: dt.datetime) -> dict:
+    """单次实际请求的计量材料（P04-07 落 model_calls 用；不含任何凭据）。"""
+    return {
+        "call_id": str(uuid.uuid4()),
+        "step_ref": step_ref,
+        "status": _meter_status(error_code),
+        "error_code": error_code,
+        "responded_model": body.get("model") if isinstance(body, dict) else None,
+        "usage": body.get("usage") if isinstance(body, dict) else None,
+        "request_id": body.get("id") if isinstance(body, dict) else None,
+        "started_at": started_at,
+        "finished_at": finished_at,
+    }
+
+
 def _basic_case(client: httpx.Client, revision: models.ProviderRevision, api_key: str) -> dict:
     started = time.perf_counter()
+    t0 = dt.datetime.now(dt.timezone.utc)
     body, error_code, error_message, _status = _post_chat(
         client,
         base_url=revision.base_url,
@@ -82,20 +111,26 @@ def _basic_case(client: httpx.Client, revision: models.ProviderRevision, api_key
             "stream": False,
         },
     )
+    t1 = dt.datetime.now(dt.timezone.utc)
     latency_ms = int((time.perf_counter() - started) * 1000)
+    meter = _make_meter(step_ref="basic", error_code=error_code, body=body if error_code is None else None,
+                        started_at=t0, finished_at=t1)
     if error_code:
-        return {"ok": False, "latency_ms": latency_ms, "error_code": error_code, "error": error_message}
+        return {"ok": False, "latency_ms": latency_ms, "error_code": error_code, "error": error_message,
+                "meter": meter}
     message = body["choices"][0].get("message") or {}
     content = message.get("content")
     usage = body.get("usage")
     if not isinstance(content, str) or not content.strip():
         return {"ok": False, "latency_ms": latency_ms,
-                "error_code": "empty_response", "error": "model returned empty content"}
+                "error_code": "empty_response", "error": "model returned empty content",
+                "meter": meter}
     return {
         "ok": True,
         "latency_ms": latency_ms,
         "responded_model": body.get("model") or None,
         "usage_reported": isinstance(usage, dict),
+        "meter": meter,
     }
 
 
@@ -119,6 +154,7 @@ def _tool_call_case(client: httpx.Client, revision: models.ProviderRevision, api
     error_code = error_message = None
     used_mode = None
     last_status = None
+    meters: list[dict] = []
     for mode in TOOL_CHOICE_MODES:
         payload = {
             "model": revision.model,
@@ -140,8 +176,13 @@ def _tool_call_case(client: httpx.Client, revision: models.ProviderRevision, api
         tool_choice = _tool_choice_value(mode)
         if tool_choice is not None:
             payload["tool_choice"] = tool_choice
+        t0 = dt.datetime.now(dt.timezone.utc)
         body, error_code, error_message, last_status = _post_chat(
             client, base_url=revision.base_url, api_key=api_key, payload=payload)
+        t1 = dt.datetime.now(dt.timezone.utc)
+        meters.append(_make_meter(step_ref=f"tool:{mode}", error_code=error_code,
+                                  body=body if error_code is None else None,
+                                  started_at=t0, finished_at=t1))
         if error_code is None:
             used_mode = mode
             break
@@ -150,12 +191,14 @@ def _tool_call_case(client: httpx.Client, revision: models.ProviderRevision, api
         body = None
     latency_ms = int((time.perf_counter() - started) * 1000)
     if error_code:
-        return {"ok": False, "latency_ms": latency_ms, "error_code": error_code, "error": error_message}
+        return {"ok": False, "latency_ms": latency_ms, "error_code": error_code, "error": error_message,
+                "meters": meters}
     message = body["choices"][0].get("message") or {}
     tool_calls = message.get("tool_calls")
     if not isinstance(tool_calls, list) or not tool_calls:
         return {"ok": False, "latency_ms": latency_ms, "tool_choice_mode": used_mode,
-                "error_code": "tool_call_missing", "error": "model returned no tool_calls"}
+                "error_code": "tool_call_missing", "error": "model returned no tool_calls",
+                "meters": meters}
     call = tool_calls[0]
     function = (call.get("function") or {}) if isinstance(call, dict) else {}
     name = function.get("name")
@@ -165,7 +208,8 @@ def _tool_call_case(client: httpx.Client, revision: models.ProviderRevision, api
     if name not in (None, "", "get_weather"):
         return {"ok": False, "latency_ms": latency_ms, "tool_choice_mode": used_mode,
                 "responded_function": name,
-                "error_code": "tool_target_mismatch", "error": "model called an undeclared function"}
+                "error_code": "tool_target_mismatch", "error": "model called an undeclared function",
+                "meters": meters}
     try:
         arguments = json.loads(raw_arguments) if isinstance(raw_arguments, str) else raw_arguments
         if not isinstance(arguments, dict):
@@ -173,13 +217,15 @@ def _tool_call_case(client: httpx.Client, revision: models.ProviderRevision, api
     except (ValueError, TypeError):
         return {"ok": False, "latency_ms": latency_ms, "tool_choice_mode": used_mode,
                 "responded_function": name,
-                "error_code": "tool_arguments_invalid", "error": "tool call arguments not a JSON object"}
+                "error_code": "tool_arguments_invalid", "error": "tool call arguments not a JSON object",
+                "meters": meters}
     return {
         "ok": True,
         "latency_ms": latency_ms,
         "tool_choice_mode": used_mode,
         "function_name": name or "get_weather",
         "arguments": arguments,
+        "meters": meters,
     }
 
 
@@ -196,9 +242,17 @@ def run_connection_test(
     with httpx.Client(timeout=timeout_seconds, transport=transport) as client:
         basic = _basic_case(client, revision, api_key)
         tool_call = _tool_call_case(client, revision, api_key)
+    # 每次实际请求一条计量材料（基础 1 条 + 工具阶梯 1~3 条），attempt_no 全程递增
+    requests: list[dict] = []
+    if "meter" in basic:
+        requests.append(basic["meter"])
+    requests.extend(tool_call.get("meters", []))
+    for attempt_no, meter in enumerate(requests, start=1):
+        meter["attempt_no"] = attempt_no
     return {
         "ok": basic["ok"] and tool_call["ok"],
         "basic": basic,
         "tool_call": tool_call,
+        "requests": requests,
         "tested_at": dt.datetime.now(dt.timezone.utc).isoformat(),
     }

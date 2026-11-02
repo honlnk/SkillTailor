@@ -81,7 +81,7 @@ def build_call_row(
         user_id=None if context.is_system else context.user_id,
         is_system=context.is_system,
         task_ref=context.task_ref,
-        step_ref=context.step_ref,
+        step_ref=attempt.step_ref if attempt.step_ref is not None else context.step_ref,
         provider_id=pinned.provider_id,
         provider_revision_id=pinned.revision_id,
         provider_revision_no=pinned.revision_no,
