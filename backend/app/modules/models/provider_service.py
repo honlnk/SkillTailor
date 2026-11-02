@@ -15,6 +15,7 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.modules.models import keycrypto
 from app.modules.models import provider_models as models
 from app.modules.models.usage_billing import PriceSnapshot
 
@@ -72,11 +73,11 @@ def add_config_revision(
     model: str,
     timeout_ms: int,
     max_retries: int,
-    api_key_ciphertext: str | None = None,
-    key_fingerprint: str | None = None,
+    api_key: str | None = None,
     note: str | None = None,
     created_by: str | None = None,
 ) -> models.ProviderRevision:
+    """新建配置修订；api_key 只在服务端加密后落库（P04-02），明文不返回不落日志。"""
     if not session.get(models.Provider, provider_id):
         raise ValueError(f"provider not found: {provider_id}")
     base_url = (base_url or "").strip()
@@ -89,6 +90,11 @@ def add_config_revision(
         raise ValueError("timeout_ms must be a positive int")
     if type(max_retries) is not int or not 0 <= max_retries <= 10:
         raise ValueError("max_retries must be an int in [0, 10]")
+    ciphertext = None
+    fingerprint = None
+    if api_key is not None:
+        ciphertext = keycrypto.encrypt_api_key(api_key)
+        fingerprint = keycrypto.key_fingerprint(api_key)
     revision = models.ProviderRevision(
         id=new_id(),
         provider_id=provider_id,
@@ -97,8 +103,8 @@ def add_config_revision(
         model=model,
         timeout_ms=timeout_ms,
         max_retries=max_retries,
-        api_key_ciphertext=api_key_ciphertext,
-        key_fingerprint=key_fingerprint,
+        api_key_ciphertext=ciphertext,
+        key_fingerprint=fingerprint,
         note=note,
         created_by=created_by,
     )
@@ -242,3 +248,31 @@ def get_current(session: Session) -> CurrentSelection:
         price_revision=price_revision,
         price_snapshot=snapshot_from_row(price_revision),
     )
+
+
+def resolve_api_key(session: Session, revision: models.ProviderRevision) -> str | None:
+    """受控读取：仅供统一模型调用入口（P04-04）与连接测试（P04-03）使用。
+
+    返回明文只存在于调用栈内；不得写入日志、响应、checkpoint 或事件。
+    未配置 Key 返回 None（调用方按无凭据失败处理，绝不降级为空 Key 请求）。
+    """
+    if revision.api_key_ciphertext is None:
+        return None
+    return keycrypto.decrypt_api_key(revision.api_key_ciphertext)
+
+
+def revision_public_fields(revision: models.ProviderRevision) -> dict:
+    """管理台/用户侧可见字段：绝不包含密文与明文 Key（P04-02 不回传凭据）。"""
+    return {
+        "revision_id": revision.id,
+        "revision_no": revision.revision_no,
+        "base_url": revision.base_url,
+        "model": revision.model,
+        "timeout_ms": revision.timeout_ms,
+        "max_retries": revision.max_retries,
+        "has_api_key": revision.api_key_ciphertext is not None,
+        "key_fingerprint": revision.key_fingerprint,
+        "note": revision.note,
+        "created_by": revision.created_by,
+        "created_at": revision.created_at.isoformat() if revision.created_at else None,
+    }
