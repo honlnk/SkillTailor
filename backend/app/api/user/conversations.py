@@ -1,21 +1,24 @@
-"""用户端会话路由（P05-03）：建会话、提交消息、提交问题答案。
+"""用户端会话路由（P05-03 写入 / P05-04 读取、事件流与快照）。
 
 写路径的完整语义在 app.modules.conversations.service：
 - 同一会话任务串行：进行中（queued/running/waiting_user）提交下一轮 → 409
   conversation_busy；
 - 答案只能经 questions/{id}/answers 提交——普通消息提交（输入框草稿）不构成
   答案；
-- 读取/SSE/快照恢复在 P05-04 提供。
+
+读取侧（P05-04）：会话列表/快照、运行详情、事件游标补发与 SSE 流
+（Last-Event-ID 即 sequence；重要状态先持久化再通知——流只发布已落库事件）。
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.infrastructure.db import session_scope
 from app.infrastructure.security import require_user_session
-from app.modules import conversations as service
+from app.modules.conversations import events, service
 from app.modules.identity import models
 
 router = APIRouter()
@@ -35,12 +38,13 @@ class SubmitAnswerBody(BaseModel):
 
 @router.post("/conversations")
 async def create_conversation(
-    body: CreateConversationBody,
+    body: CreateConversationBody | None = None,
     user: models.User = Depends(require_user_session),
 ) -> dict:
     with session_scope() as session:
         conversation = service.create_conversation(
-            session, owner_user_id=user.id, title=body.title)
+            session, owner_user_id=user.id,
+            title=body.title if body is not None else None)
         return {"conversation_id": conversation.id, "title": conversation.title}
 
 
@@ -67,3 +71,70 @@ async def submit_answer(
         return service.accept_conversation_answer(
             session, conversation_id=conversation_id,
             question_id=question_id, owner_user_id=user.id, answer=body.answer)
+
+
+@router.get("/conversations")
+async def list_conversations(
+    user: models.User = Depends(require_user_session),
+) -> list[dict]:
+    with session_scope() as session:
+        return service.list_conversations(session, owner_user_id=user.id)
+
+
+@router.get("/conversations/{conversation_id}")
+async def conversation_snapshot(
+    conversation_id: str,
+    user: models.User = Depends(require_user_session),
+) -> dict:
+    with session_scope() as session:
+        return service.conversation_snapshot(
+            session, conversation_id=conversation_id, owner_user_id=user.id)
+
+
+@router.get("/runs/{run_id}")
+async def get_run(
+    run_id: str,
+    user: models.User = Depends(require_user_session),
+) -> dict:
+    with session_scope() as session:
+        return service.run_summary(
+            service.load_run_owned(session, run_id, owner_user_id=user.id))
+
+
+@router.get("/runs/{run_id}/events")
+async def get_run_events(
+    run_id: str,
+    after: int = 0,
+    limit: int = 500,
+    user: models.User = Depends(require_user_session),
+) -> dict:
+    """事件游标补发（重连同语义）：sequence > after，单调不重复。"""
+    with session_scope() as session:
+        page = service.run_events_page(
+            session, run_id=run_id, owner_user_id=user.id,
+            after=max(after, 0), limit=min(max(limit, 1), 500))
+        page["events"] = [events.event_envelope(e) for e in page["events"]]
+        return page
+
+
+@router.get("/runs/{run_id}/events/stream")
+async def stream_run_events(
+    run_id: str,
+    request: Request,
+    after: int = 0,
+    user: models.User = Depends(require_user_session),
+) -> StreamingResponse:
+    """SSE 事件流：Last-Event-ID（或 after）为游标先补发再跟随。
+
+    运行进入 waiting_user/终态且事件排空后服务端收线；客户端在提交答案
+    （恢复同一运行）或下一轮消息（新运行）后重新订阅。
+    """
+    last_event_id = request.headers.get("last-event-id")
+    cursor = int(last_event_id) if last_event_id else max(after, 0)
+    with session_scope() as session:  # 响应开始前完成归属校验（404 在头部返回）
+        service.load_run_owned(session, run_id, owner_user_id=user.id)
+    return StreamingResponse(
+        events.stream_run_events(run_id, owner_user_id=user.id, after=cursor),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

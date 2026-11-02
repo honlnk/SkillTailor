@@ -17,13 +17,13 @@ import datetime as dt
 import json
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.infrastructure.errors import AppError, NotFoundError, ValidationAppError
 from app.modules.conversations.models import Conversation, ConversationMessage
 from app.modules.ownership import ensure_owned
-from app.modules.runtime_models import Run, UserQuestion
+from app.modules.runtime_models import Run, RunEvent, UserQuestion
 from app.modules.scheduler import enqueue_job_in_tx
 from app.modules.tools.authorization import get_actor_scope, require_actor_scope
 
@@ -143,7 +143,7 @@ def _submit_message(session: Session, *, conversation_id: str, owner_user_id: st
 
 def list_messages(session: Session, conversation_id: str, *,
                   owner_user_id: str) -> list[ConversationMessage]:
-    load_conversation(session, conversation_id, owner_user_id=owner_user_id)
+    load_conversation_owned(session, conversation_id, owner_user_id=owner_user_id)
     return list(session.execute(
         select(ConversationMessage)
         .where(ConversationMessage.conversation_id == conversation_id)
@@ -230,3 +230,165 @@ def _accept_conversation_answer(session: Session, *, conversation_id: str,
     )
     session.commit()
     return {"status": "accepted", "question_id": question_id, "job_id": job.id}
+
+
+# ---------------------------------------------------------------- 读取与快照（P05-04）
+
+
+def load_conversation_owned(session: Session, conversation_id: str, *,
+                            owner_user_id: str) -> Conversation:
+    """读取用归属校验：不存在与他人会话同样 404，不泄露存在性。"""
+    conversation = session.execute(
+        select(Conversation).where(Conversation.id == conversation_id)
+    ).scalar_one_or_none()
+    if conversation is None or conversation.owner_user_id != owner_user_id:
+        raise NotFoundError("会话不存在")
+    return conversation
+
+
+def load_run_owned(session: Session, run_id: str, *,
+                   owner_user_id: str) -> Run:
+    """读取用归属校验：不存在与他人运行同样 404。"""
+    run = session.execute(
+        select(Run).where(Run.id == run_id)
+    ).scalar_one_or_none()
+    if run is None or run.owner_user_id != owner_user_id:
+        raise NotFoundError("运行不存在")
+    return run
+
+
+def run_summary(run: Run) -> dict:
+    return {
+        "run_id": run.id, "conversation_id": run.conversation_id,
+        "kind": run.kind, "status": run.status,
+        "error": run.error, "output": run.output,
+        "created_at": run.created_at.isoformat() if run.created_at else None,
+        "finished_at": run.finished_at.isoformat() if run.finished_at else None,
+    }
+
+
+def question_summary(question: UserQuestion) -> dict:
+    return {
+        "question_id": question.id, "run_id": question.run_id,
+        "node_id": question.node_id, "kind": question.kind,
+        "question": question.question_text, "options": question.options,
+        "response_schema": question.response_schema,
+        "status": question.status,
+    }
+
+
+def _active_run(session: Session, conversation_id: str) -> Run | None:
+    return session.execute(
+        select(Run).where(
+            Run.conversation_id == conversation_id,
+            Run.status.in_(ACTIVE_RUN_STATUSES),
+        ).order_by(Run.created_at.desc()).limit(1)
+    ).scalar_one_or_none()
+
+
+def list_conversations(session: Session, *, owner_user_id: str) -> list[dict]:
+    """会话列表（更新时间倒序）：标题 + 活动运行状态 + 待回答问题数。"""
+    conversations = list(session.execute(
+        select(Conversation)
+        .where(Conversation.owner_user_id == owner_user_id)
+        .order_by(Conversation.updated_at.desc())
+    ).scalars())
+    active_runs = {}
+    for conversation in conversations:
+        run = _active_run(session, conversation.id)
+        if run is not None:
+            active_runs[conversation.id] = run
+    pending_counts: dict[str, int] = {}
+    if active_runs:
+        rows = session.execute(
+            select(UserQuestion.run_id, func.count())
+            .where(UserQuestion.run_id.in_([r.id for r in active_runs.values()]),
+                   UserQuestion.status == "open")
+            .group_by(UserQuestion.run_id)
+        ).all()
+        counts = {run_id: count for run_id, count in rows}
+        for cid, run in active_runs.items():
+            pending_counts[cid] = counts.get(run.id, 0)
+    return [
+        {
+            "conversation_id": c.id, "title": c.title,
+            "updated_at": c.updated_at.isoformat() if c.updated_at else None,
+            "active_run": ({"run_id": active_runs[c.id].id,
+                            "status": active_runs[c.id].status}
+                           if c.id in active_runs else None),
+            "pending_question_count": pending_counts.get(c.id, 0),
+        }
+        for c in conversations
+    ]
+
+
+def _run_events_after(session: Session, run_id: str, *, after: int,
+                      limit: int = 500) -> list[RunEvent]:
+    return list(session.execute(
+        select(RunEvent)
+        .where(RunEvent.task_id == run_id, RunEvent.sequence > after)
+        .order_by(RunEvent.sequence)
+        .limit(limit)
+    ).scalars())
+
+
+def _last_sequence(session: Session, run_id: str) -> int:
+    return session.execute(
+        select(func.max(RunEvent.sequence))
+        .where(RunEvent.task_id == run_id)
+    ).scalar_one() or 0
+
+
+def conversation_snapshot(session: Session, *, conversation_id: str,
+                          owner_user_id: str) -> dict:
+    """快照恢复基线：消息 + 活动运行 + 待答问题 + 事件游标（last_sequence）。
+
+    客户端刷新/重连：先取本快照，再以 active_run.last_sequence 为游标接续
+    事件流——已入快照的旧事件不重复消费，快照之后的事件经流补发。
+    """
+    conversation = load_conversation_owned(
+        session, conversation_id, owner_user_id=owner_user_id)
+    messages = [
+        {"id": m.id, "role": m.role, "content": m.content,
+         "run_id": m.run_id,
+         "created_at": m.created_at.isoformat() if m.created_at else None}
+        for m in list_messages(session, conversation_id,
+                               owner_user_id=owner_user_id)
+    ]
+    run = _active_run(session, conversation_id)
+    if run is None:
+        return {
+            "conversation_id": conversation.id, "title": conversation.title,
+            "updated_at": (conversation.updated_at.isoformat()
+                           if conversation.updated_at else None),
+            "messages": messages, "active_run": None, "open_questions": [],
+        }
+    open_questions = [
+        question_summary(q) for q in session.execute(
+            select(UserQuestion)
+            .where(UserQuestion.run_id == run.id, UserQuestion.status == "open")
+            .order_by(UserQuestion.sequence_no)
+        ).scalars()
+    ]
+    return {
+        "conversation_id": conversation.id, "title": conversation.title,
+        "updated_at": (conversation.updated_at.isoformat()
+                       if conversation.updated_at else None),
+        "messages": messages,
+        "active_run": {**run_summary(run),
+                       "last_sequence": _last_sequence(session, run.id)},
+        "open_questions": open_questions,
+    }
+
+
+def run_events_page(session: Session, *, run_id: str, owner_user_id: str,
+                    after: int = 0, limit: int = 500) -> dict:
+    """事件游标读取：sequence > after 单调补发，不重复（重连语义）。"""
+    run = load_run_owned(session, run_id, owner_user_id=owner_user_id)
+    events = _run_events_after(session, run_id, after=after, limit=limit)
+    return {
+        "run": run_summary(run),
+        "events": events,  # 信封映射在 API 层（app.modules.conversations.events）
+        "last_sequence": events[-1].sequence if events else after,
+        "has_more": len(events) >= limit,
+    }

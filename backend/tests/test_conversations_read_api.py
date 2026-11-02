@@ -1,0 +1,438 @@
+"""P05-04 回归：任务/运行读取、事件游标、SSE 流与快照恢复（真实 MySQL + 真实 HTTP）。
+
+覆盖：
+- 会话列表：仅本人会话、活动运行状态与待回答标记；他人对象一律 404；
+- 快照：消息/活动运行/待答问题/事件游标（last_sequence）——刷新不重复的基线；
+- 事件补发：sequence > after 单调不重复；信封含顺序/任务/运行/类型/时间；
+- SSE 流：先补发后跟随（TestClient 流式读取 + 独立会话驱动真实 Worker 路径），
+  Last-Event-ID 重连不重复；waiting_user/终态且事件排空后服务端收线。
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import uuid
+from decimal import Decimal
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import delete, select
+
+from app.infrastructure.checkpointer import build_checkpointer_from_settings
+from app.infrastructure.db import get_session_factory
+from app.main import create_app
+from app.modules.agent.loop import AgentTurnResult
+from app.modules.conversations import agent_runner, events
+from app.modules.conversations.models import Conversation, ConversationMessage
+from app.modules.identity import models as identity_models
+from app.modules.identity import service as identity_service, sessions
+from app.modules.jobs_models import Job
+from app.modules.models import provider_models as pmodels
+from app.modules.models import provider_service as svc
+from app.modules.models.model_entry import ToolCallAggregated
+from app.modules.runtime_models import Run, RunEvent, UserQuestion
+from app.modules.worker import run_worker_once
+
+PASSWORD = "t-P504-pw-abcdef-123456"
+TEMPLATE_IDS = (
+    "00000000-0000-0000-0000-ds0000000001",
+    "00000000-0000-0000-0000-ds00000000c1",
+    "00000000-0000-0000-0000-ds00000000p1",
+)
+
+
+# ---------------------------------------------------------------- fixture
+
+
+@pytest.fixture()
+def env(monkeypatch):
+    """两个真实用户（客户范围 1/3）+ 合成 Provider + HTTP 客户端与令牌。"""
+    session = get_session_factory()()
+    prefix = f"t-p504-{uuid.uuid4().hex[:8]}"
+    user, _ = identity_service.create_user(
+        session, actor_role="admin", username=f"{prefix}-user",
+        password=PASSWORD, display_name="P05-04 用户", customer_ids=[1, 3])
+    other, _ = identity_service.create_user(
+        session, actor_role="admin", username=f"{prefix}-other",
+        password=PASSWORD, display_name="P05-04 他人", customer_ids=[2])
+    provider = svc.create_provider(session, name=f"{prefix}-prov", kind="deepseek")
+    secret = f"sk-synthetic-{uuid.uuid4().hex}"
+    revision = svc.add_config_revision(
+        session, provider_id=provider.id, base_url="https://model.invalid.example",
+        model="deepseek-v4.1-flash", timeout_ms=15_000, max_retries=0, api_key=secret)
+    price = svc.add_price_revision(
+        session, provider_id=provider.id, model="deepseek-v4.1-flash", currency="USD",
+        unit_tokens=1_000_000, input_mode="cache_split",
+        cache_hit_price=Decimal("0.006"), cache_miss_price=Decimal("0.30"),
+        output_price=Decimal("1.20"))
+    svc.set_selection(session, provider_revision_id=revision.id, price_revision_id=price.id)
+    session.commit()
+
+    user_token = sessions.login(
+        session, username=f"{prefix}-user", password=PASSWORD,
+        purpose=identity_models.SESSION_PURPOSE_USER).token
+    other_token = sessions.login(
+        session, username=f"{prefix}-other", password=PASSWORD,
+        purpose=identity_models.SESSION_PURPOSE_USER).token
+    client = TestClient(create_app(process="api"))
+    saver = build_checkpointer_from_settings()
+    monkeypatch.setattr(events, "POLL_INTERVAL_SECONDS", 0.05)
+
+    yield {
+        "session": session, "user": user, "other": other,
+        "provider": provider, "client": client, "saver": saver,
+        "headers": {"Authorization": f"Bearer {user_token}"},
+        "other_headers": {"Authorization": f"Bearer {other_token}"},
+    }
+
+    session.rollback()
+    session.flush()
+    user_ids = [user.id, other.id]
+    for uid in user_ids:
+        run_ids = [r.id for r in session.execute(
+            select(Run).where(Run.owner_user_id == uid)).scalars()]
+        conversation_ids = [c.id for c in session.execute(
+            select(Conversation).where(Conversation.owner_user_id == uid)).scalars()]
+        for table, column in ((RunEvent, "task_id"), (UserQuestion, "run_id")):
+            if run_ids:
+                session.execute(delete(table).where(
+                    getattr(table, column).in_(run_ids)))
+        if run_ids:
+            session.execute(delete(Job).where(Job.run_id.in_(run_ids)))
+        if conversation_ids:
+            session.execute(delete(ConversationMessage).where(
+                ConversationMessage.conversation_id.in_(conversation_ids)))
+            session.execute(delete(Conversation).where(
+                Conversation.id.in_(conversation_ids)))
+        if run_ids:
+            session.execute(delete(Run).where(Run.id.in_(run_ids)))
+    session.execute(delete(pmodels.ModelCall).where(
+        pmodels.ModelCall.provider_id == provider.id))
+    pointer = session.get(pmodels.ProviderSelection, svc.SELECTION_ROW_ID)
+    if pointer is not None and pointer.provider_id == provider.id:
+        session.execute(delete(pmodels.ProviderSelection).where(
+            pmodels.ProviderSelection.id == 1))
+        session.execute(pmodels.ProviderSelection.__table__.insert().values(
+            id=1, provider_id=TEMPLATE_IDS[0],
+            provider_revision_id=TEMPLATE_IDS[1], price_revision_id=TEMPLATE_IDS[2]))
+    session.execute(delete(pmodels.PriceRevision).where(
+        pmodels.PriceRevision.provider_id == provider.id))
+    session.execute(delete(pmodels.ProviderRevision).where(
+        pmodels.ProviderRevision.provider_id == provider.id))
+    session.execute(delete(pmodels.Provider).where(pmodels.Provider.id == provider.id))
+    session.execute(delete(identity_models.AuthSession).where(
+        identity_models.AuthSession.user_id.in_(user_ids)))
+    session.execute(delete(identity_models.UserCustomerScope).where(
+        identity_models.UserCustomerScope.user_id.in_(user_ids)))
+    session.execute(delete(identity_models.User).where(
+        identity_models.User.id.in_(user_ids)))
+    session.commit()
+    session.close()
+
+
+# ---------------------------------------------------------------- 辅助
+
+
+def _ask_then_done_script():
+    return [
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask1", name="ask_user", arguments=json.dumps({
+                "question": "要明细还是摘要？", "choices": ["明细", "摘要"]}))]),
+        AgentTurnResult(ok=True, content="已按明细处理。"),
+    ]
+
+
+def _drain(env, *, limit: int = 10) -> list[dict]:
+    outcomes = []
+    for _ in range(limit):
+        outcome = run_worker_once(env["saver"], f"t-p504-{uuid.uuid4().hex[:8]}",
+                                  lease_seconds=60)
+        if outcome["status"] == "idle":
+            break
+        outcomes.append(outcome)
+    env["session"].commit()
+    env["session"].expire_all()
+    return outcomes
+
+
+def _new_conversation(env) -> str:
+    response = env["client"].post("/api/user/conversations", headers=env["headers"])
+    assert response.status_code == 200, response.text
+    return response.json()["conversation_id"]
+
+
+def _submit(env, conversation_id: str, content: str) -> dict:
+    response = env["client"].post(
+        f"/api/user/conversations/{conversation_id}/messages",
+        json={"content": content}, headers=env["headers"])
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _parse_sse(lines: list[str]) -> list[dict]:
+    frames = []
+    current: dict = {}
+    for line in lines:
+        if line.startswith("id: "):
+            current["id"] = int(line[4:])
+        elif line.startswith("event: "):
+            current["event"] = line[7:]
+        elif line.startswith("data: "):
+            current["data"] = json.loads(line[6:])
+            frames.append(current)
+            current = {}
+    return frames
+
+
+def _consume_stream(env, url: str, *, last_event_id: str | None = None,
+                    timeout: float = 15.0) -> list[dict]:
+    """在线程里读完整个 SSE 响应（服务端收线或超时）。"""
+    headers = dict(env["headers"])
+    if last_event_id is not None:
+        headers["Last-Event-ID"] = last_event_id
+    lines: list[str] = []
+    connected = threading.Event()
+    failure: list[BaseException] = []
+
+    def reader():
+        try:
+            with env["client"].stream("GET", url, headers=headers) as response:
+                connected.set()
+                if response.status_code != 200:
+                    failure.append(RuntimeError(
+                        f"stream status {response.status_code}"))
+                    return
+                for line in response.iter_lines():
+                    lines.append(line)
+        except BaseException as exc:  # 线程内异常带回主线程断言
+            failure.append(exc)
+
+    thread = threading.Thread(target=reader, daemon=True)
+    thread.start()
+    assert connected.wait(timeout), "SSE 流未能建立连接"
+    thread.join(timeout)
+    assert not failure, failure
+    return _parse_sse(lines)
+
+
+# ---------------------------------------------------------------- 会话列表与归属
+
+
+def test_list_conversations_scope_and_pending(env, monkeypatch):
+    # 脚本跨会话顺序推进：第一轮直接完成，第二轮停在 ask
+    monkeypatch.setattr(agent_runner, "chat_factory", _fake_chat([
+        AgentTurnResult(ok=True, content="完成。"),
+        _ask_then_done_script()[0],
+    ]))
+    done_cid = _new_conversation(env)
+    _submit(env, done_cid, "第一轮")
+    waiting_cid = _new_conversation(env)
+    _submit(env, waiting_cid, "看订单")
+    _drain(env)  # done → succeeded；waiting → waiting_user
+
+    rows = env["client"].get(
+        "/api/user/conversations", headers=env["headers"]).json()
+    by_id = {r["conversation_id"]: r for r in rows}
+    assert set(by_id) == {done_cid, waiting_cid}
+    # 领取顺序不保证与提交顺序一致：按结果区分——一轮完成、一轮等待
+    done = [cid for cid in (done_cid, waiting_cid)
+            if by_id[cid]["active_run"] is None]
+    assert len(done) == 1
+    done_cid, waiting_cid = done[0], (
+        waiting_cid if done[0] == done_cid else done_cid)
+    assert by_id[done_cid]["pending_question_count"] == 0
+    waiting = by_id[waiting_cid]
+    assert waiting["active_run"]["status"] == "waiting_user"
+    assert waiting["pending_question_count"] == 1
+
+    # 他人视角：完全看不到（列表为空、直连 404）
+    other_rows = env["client"].get(
+        "/api/user/conversations", headers=env["other_headers"]).json()
+    assert other_rows == []
+    assert env["client"].get(
+        f"/api/user/conversations/{waiting_cid}",
+        headers=env["other_headers"]).status_code == 404
+    other_run_id = waiting["active_run"]["run_id"]
+    assert env["client"].get(
+        f"/api/user/runs/{other_run_id}",
+        headers=env["other_headers"]).status_code == 404
+    assert env["client"].get(
+        f"/api/user/runs/{other_run_id}/events",
+        headers=env["other_headers"]).status_code == 404
+
+
+def _fake_chat(script):
+    """脚本化模型：index 在整个测试内跨运行顺序推进（恢复任务拿到下一段）。"""
+    state = {"index": 0}
+
+    def factory(*, actor, run, tools):
+        def chat(messages):
+            turn = script[state["index"]] if state["index"] < len(script) else \
+                AgentTurnResult(ok=True, content="（脚本耗尽）")
+            state["index"] += 1
+            return turn
+        return chat
+    return factory
+
+
+# ---------------------------------------------------------------- 快照与游标
+
+
+def test_snapshot_is_refresh_baseline(env, monkeypatch):
+    monkeypatch.setattr(agent_runner, "chat_factory", _fake_chat(
+        _ask_then_done_script()))
+    cid = _new_conversation(env)
+    result = _submit(env, cid, "看一下 30 号订单")
+    _drain(env)  # → waiting_user
+
+    snapshot = env["client"].get(
+        f"/api/user/conversations/{cid}", headers=env["headers"]).json()
+    assert [m["role"] for m in snapshot["messages"]] == ["user"]
+    active = snapshot["active_run"]
+    assert active["status"] == "waiting_user" and active["run_id"] == result["run_id"]
+    assert active["last_sequence"] == 2  # run_started + user_question
+    question = snapshot["open_questions"][0]
+    assert question["question"] == "要明细还是摘要？"
+    assert question["options"] == {"choices": ["明细", "摘要"]}
+    assert question["run_id"] == result["run_id"]
+
+    # 快照游标之后没有历史遗漏（刷新不重复）；接受答案恢复到终态
+    page = env["client"].get(
+        f"/api/user/runs/{result['run_id']}/events?after={active['last_sequence']}",
+        headers=env["headers"]).json()
+    assert page["events"] == [] and page["run"]["status"] == "waiting_user"
+
+    answer = env["client"].post(
+        f"/api/user/conversations/{cid}/questions/{question['question_id']}/answers",
+        json={"answer": "明细"}, headers=env["headers"])
+    assert answer.status_code == 200 and answer.json()["status"] == "accepted"
+    _drain(env)
+
+    resumed = env["client"].get(
+        f"/api/user/runs/{result['run_id']}/events?after={active['last_sequence']}",
+        headers=env["headers"]).json()
+    types = [e["type"] for e in resumed["events"]]
+    assert types == ["user_question_resolved", "run_finished"]
+    assert resumed["run"]["status"] == "succeeded"
+
+    finished = env["client"].get(
+        f"/api/user/conversations/{cid}", headers=env["headers"]).json()
+    assert finished["active_run"] is None
+    assert [m["role"] for m in finished["messages"]] == ["user", "assistant"]
+
+
+def test_events_envelope_and_cursor_no_duplicates(env, monkeypatch):
+    monkeypatch.setattr(agent_runner, "chat_factory", _fake_chat(
+        [AgentTurnResult(ok=True, content="完成。")]))
+    cid = _new_conversation(env)
+    result = _submit(env, cid, "查订单")
+    _drain(env)
+
+    run_id = result["run_id"]
+    page = env["client"].get(
+        f"/api/user/runs/{run_id}/events", headers=env["headers"]).json()
+    events = page["events"]
+    assert [e["type"] for e in events] == ["run_started", "run_finished"]
+    for envelope in events:
+        assert set(envelope) == {"event_id", "sequence", "task_id", "run_id",
+                                 "type", "occurred_at", "payload"}
+        assert envelope["task_id"] == run_id and envelope["run_id"] == run_id
+        assert envelope["occurred_at"] and envelope["event_id"]
+    assert [e["sequence"] for e in events] == [1, 2]
+
+    tail = env["client"].get(
+        f"/api/user/runs/{run_id}/events?after=1",
+        headers=env["headers"]).json()["events"]
+    assert [e["sequence"] for e in tail] == [2]  # 游标之后不重复
+
+
+# ---------------------------------------------------------------- SSE 流
+
+
+def test_sse_lives_and_closes_on_terminal(env, monkeypatch):
+    monkeypatch.setattr(agent_runner, "chat_factory", _fake_chat(
+        [AgentTurnResult(ok=True, content="完成。")]))
+    cid = _new_conversation(env)
+    result = _submit(env, cid, "查订单")  # 运行已入队，Worker 未执行
+
+    # TestClient 把整个 ASGI 响应缓冲到应用返回：读者线程自顾自消费（流在
+    # 运行终态后由服务端收线），主线程并行驱动真实 Worker 路径——两个会话
+    # 独立，无锁交叉；事件经轮询循环从已落库行补进流（live 跟随语义）。
+    lines: list[str] = []
+    failure: list[BaseException] = []
+
+    def reader():
+        try:
+            with env["client"].stream(
+                "GET", f"/api/user/runs/{result['run_id']}/events/stream",
+                headers=env["headers"],
+            ) as response:
+                if response.status_code != 200:
+                    failure.append(RuntimeError(
+                        f"stream status {response.status_code}"))
+                    return
+                for line in response.iter_lines():
+                    lines.append(line)
+        except BaseException as exc:
+            failure.append(exc)
+
+    thread = threading.Thread(target=reader, daemon=True)
+    thread.start()
+    _drain(env)  # 流在线时执行：事件落库后进入流，终态排空 → 服务端收线
+    thread.join(15)
+    assert not failure, failure
+
+    frames = _parse_sse(lines)
+    assert [f["id"] for f in frames] == [1, 2]
+    assert [f["event"] for f in frames] == ["run_started", "run_finished"]
+    assert frames[-1]["data"]["payload"]["status"] == "succeeded"
+    run = env["client"].get(
+        f"/api/user/runs/{result['run_id']}", headers=env["headers"]).json()
+    assert run["status"] == "succeeded"
+
+
+def test_sse_waiting_user_closes_after_question_persisted(env, monkeypatch):
+    monkeypatch.setattr(agent_runner, "chat_factory", _fake_chat(
+        _ask_then_done_script()))
+    cid = _new_conversation(env)
+    result = _submit(env, cid, "看订单")
+    _drain(env)  # → waiting_user
+
+    frames = _consume_stream(
+        env, f"/api/user/runs/{result['run_id']}/events/stream")
+    assert [f["event"] for f in frames] == ["run_started", "user_question"]
+    question_event = frames[1]["data"]
+    assert question_event["payload"]["question"] == "要明细还是摘要？"
+
+    # 事件先持久化再通知：快照里问题行已存在且与事件一致
+    snapshot = env["client"].get(
+        f"/api/user/conversations/{cid}", headers=env["headers"]).json()
+    assert snapshot["open_questions"][0]["question_id"] == \
+        question_event["payload"]["question_id"]
+
+
+def test_sse_reconnect_last_event_id_no_duplicates(env, monkeypatch):
+    monkeypatch.setattr(agent_runner, "chat_factory", _fake_chat(
+        _ask_then_done_script()))
+    cid = _new_conversation(env)
+    result = _submit(env, cid, "看订单")
+    _drain(env)  # → waiting_user（事件 1 run_started、2 user_question）
+
+    snapshot = env["client"].get(
+        f"/api/user/conversations/{cid}", headers=env["headers"]).json()
+    question_id = snapshot["open_questions"][0]["question_id"]
+    answer = env["client"].post(
+        f"/api/user/conversations/{cid}/questions/{question_id}/answers",
+        json={"answer": "摘要"}, headers=env["headers"])
+    assert answer.status_code == 200
+    _drain(env)  # → succeeded（事件 3 resolved、4 run_finished）
+
+    # 重连：以 Last-Event-ID=2 接续，只补发缺失事件
+    frames = _consume_stream(
+        env, f"/api/user/runs/{result['run_id']}/events/stream",
+        last_event_id="2")
+    assert [f["id"] for f in frames] == [3, 4]
+    assert [f["event"] for f in frames] == ["user_question_resolved",
+                                            "run_finished"]
+    assert frames[0]["data"]["payload"]["answer"] == {"value": "摘要"}
