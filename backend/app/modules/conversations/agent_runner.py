@@ -72,9 +72,16 @@ def _thread_config(run_id: str) -> dict:
 
 
 def _default_chat_factory(*, actor: ActorScope, run: Run, tools: list[dict]):
-    """生产侧：统一执行入口包成的计量 chat 闭包（每轮落 model_calls）。"""
+    """生产侧：统一执行入口包成的计量 chat 闭包（每轮落 model_calls）。
+
+    make_metered_chat 按轮自行开短会话（session_factory()），这里必须传
+    工厂本身——传会话实例会在首轮调用时抛 'Session' object is not callable
+    （P05-05 真实链路实测发现；测试注入 chat 未覆盖该路径）。
+    """
+    from app.infrastructure.db import get_session_factory
+
     return make_metered_chat(
-        _session_factory(),
+        get_session_factory(),
         context=CallContext(
             purpose="chat", user_id=run.owner_user_id, is_system=False,
             task_ref=run.id),

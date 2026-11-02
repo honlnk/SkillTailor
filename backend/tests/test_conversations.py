@@ -625,3 +625,71 @@ def test_resume_job_outcome_flow(env, saver, monkeypatch):
     resolved = [e for e in _events(session, run.id)
                 if e.event_type == "user_question_resolved"]
     assert len(resolved) == 2
+
+
+# ---------------------------------------------------------------- 收敛与工厂契约
+
+
+def test_default_chat_factory_passes_session_factory(env):
+    """P05-05 真实链路回归：默认工厂必须传会话工厂而非会话实例。
+
+    make_metered_chat 每轮 session_factory() 开短会话；传实例首轮即抛
+    'Session' object is not callable，且 chat 注入测试覆盖不到该路径。
+    """
+    session, user = env["session"], env["user"]
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="查订单")
+    run = _run(session, result["run_id"])
+    from app.modules.tools.authorization import unrestricted_actor
+
+    chat = agent_runner._default_chat_factory(
+        actor=unrestricted_actor(), run=run, tools=[])
+    # 工厂产物首轮调用即应能打开会话：抛 TypeError 说明传的是会话实例
+    try:
+        chat([{"role": "user", "content": "ping"}])
+    except TypeError:
+        pytest.fail("默认工厂把会话实例传给了 make_metered_chat（应传工厂）")
+    except Exception:
+        pass  # 假 Provider 不可达即可，仅验证 session_factory 契约
+
+
+def test_worker_job_exhaustion_converges_orphaned_run(env, saver, monkeypatch):
+    """P05-05 真实链路回归：任务耗尽重试后须收敛未终态的 Run。
+
+    执行器异常逃逸时 Run 可能停在 running——不收敛会永久占用会话串行窗口。
+    """
+    session, user = env["session"], env["user"]
+
+    def boom(*, actor, run, tools):
+        raise RuntimeError("执行器缺陷")
+
+    monkeypatch.setattr(agent_runner, "chat_factory", boom)
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="查订单")
+    run_id = result["run_id"]
+
+    # 失败入队 → 重跑重试 → 耗尽 → 收敛 failed（真实 Worker 循环路径）
+    dispositions = []
+    worker = f"conv-{uuid.uuid4().hex[:8]}"
+    for _ in range(12):  # max_attempts=3 → requeued×2 + failed；上限防御
+        outcome = run_worker_once(saver, worker, lease_seconds=60)
+        if outcome["status"] == "idle":
+            break
+        dispositions.append(outcome.get("disposition") or outcome["status"])
+        session.commit()
+        session.expire_all()
+        if _run(session, run_id).status == "failed":
+            break
+    run = _run(session, run_id)
+    assert run.status == "failed", f"dispositions={dispositions}"
+    assert run.error["code"] == "worker_job_failed"
+    assert "执行器缺陷" in run.error["detail"]
+    errors = [e for e in _events(session, run_id) if e.event_type == "error"]
+    assert len(errors) == 1 and errors[0].payload["code"] == "worker_job_failed"
+
+    # 收敛后会话串行窗口放行
+    second = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="再来一轮")
+    assert second["run_id"] != run_id

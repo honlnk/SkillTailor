@@ -64,6 +64,26 @@ def execute_job(saver, session: Session, job) -> dict:
     raise ValueError(f"未知任务类型: {job.kind}")
 
 
+def _converge_orphaned_run(session: Session, job, error: str) -> None:
+    """终态失败的任务若留下未收敛的运行（queued/running），收敛为 failed。
+
+    执行器异常逃逸（实现缺陷或基础设施故障）时运行可能停在 running——
+    不收敛会永久占用会话串行窗口（P05-05 真实链路实测发现）。
+    waiting_user 不在此收敛：其恢复路径是答案幂等重放，不是任务重试。
+    """
+    from app.modules.runtime.records import fail_run_with_error
+    from app.modules.runtime_models import Run
+
+    if not job.run_id:
+        return
+    run = session.get(Run, job.run_id)
+    if run is None or run.status not in ("queued", "running"):
+        return
+    fail_run_with_error(session, run.id, code="worker_job_failed",
+                        payload={"detail": error[:180]})
+    session.commit()
+
+
 def run_worker_once(saver, worker_id: str, *, lease_seconds: int = 60,
                     session: Session | None = None) -> dict:
     """领取并执行一个任务；无任务返回 idle。等待用户的运行不阻塞本函数。"""
@@ -76,8 +96,11 @@ def run_worker_once(saver, worker_id: str, *, lease_seconds: int = 60,
         try:
             outcome = execute_job(saver, session, job)
         except Exception as exc:
+            session.rollback()  # 执行器可能留下失败事务，释放前先清理
             disposition = release_or_fail(session, job.id, worker_id, job.ownership,
                                           error=repr(exc))
+            if disposition == "failed":
+                _converge_orphaned_run(session, job, repr(exc))
             return {"status": "error", "job_id": job.id, "kind": job.kind,
                     "disposition": disposition, "error": repr(exc)}
         done = complete_job(session, job.id, worker_id, job.ownership)
