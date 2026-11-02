@@ -333,7 +333,7 @@ scripts/
 
 任务：
 
-- [ ] P05-01 实现单个 StateGraph 的 agent → tools → agent 循环，正确回填匹配 tool_call_id 的 ToolMessage；无工具调用时结束本轮。
+- [x] P05-01 实现单个 StateGraph 的 agent → tools → agent 循环，正确回填匹配 tool_call_id 的 ToolMessage；无工具调用时结束本轮。
 - [ ] P05-02 接入 query_database、ask_user，提供当前用户裁剪后的资源说明；限制模型轮数、工具次数、总耗时，并在节点边界检查取消。
 - [ ] P05-03 持久化会话、消息、对话任务和事件。同一会话任务串行推进，执行中不提交下一轮；普通编辑草稿不作为问题答案。
 - [ ] P05-04 实现任务和运行读取、SSE 事件、游标重连及快照恢复；事件包含顺序、任务、运行、类型和时间。重要状态先持久化再通知。
