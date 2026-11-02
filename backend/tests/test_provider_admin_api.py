@@ -36,6 +36,7 @@ def _cleanup(session, prefix: str) -> None:
             session.execute(pmodels.ProviderSelection.__table__.insert().values(
                 id=1, provider_id=TEMPLATE_IDS[0],
                 provider_revision_id=TEMPLATE_IDS[1], price_revision_id=TEMPLATE_IDS[2]))
+        session.execute(delete(pmodels.ModelCall).where(pmodels.ModelCall.provider_id.in_(ids)))
         session.execute(delete(pmodels.PriceRevision).where(pmodels.PriceRevision.provider_id.in_(ids)))
         session.execute(delete(pmodels.ProviderRevision).where(pmodels.ProviderRevision.provider_id.in_(ids)))
         session.execute(delete(pmodels.Provider).where(pmodels.Provider.id.in_(ids)))
@@ -188,8 +189,11 @@ def test_connection_test_endpoint(env, monkeypatch):
     assert r.status_code == 422 and "api key" in r.json()["error"]["message"]
 
     # 正常路径：monkeypatch 真实网络调用（网络行为由 test_connection_test 覆盖）
+    from datetime import datetime, timezone
+
     from app.modules.models import connection_test as ct
     captured = {}
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
 
     def fake_run(revision, api_key, **kwargs):
         captured["revision_id"] = revision.id
@@ -197,6 +201,18 @@ def test_connection_test_endpoint(env, monkeypatch):
         return {"ok": True,
                 "basic": {"ok": True, "latency_ms": 12},
                 "tool_call": {"ok": True, "function_name": "get_weather"},
+                "requests": [
+                    {"call_id": str(uuid.uuid4()), "attempt_no": 1, "step_ref": "basic",
+                     "status": "succeeded", "error_code": None, "responded_model": revision.model,
+                     "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7,
+                               "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 5},
+                     "request_id": "chatcmpl-1", "started_at": now, "finished_at": now},
+                    {"call_id": str(uuid.uuid4()), "attempt_no": 2, "step_ref": "tool:required_string",
+                     "status": "succeeded", "error_code": None, "responded_model": revision.model,
+                     "usage": {"prompt_tokens": 30, "completion_tokens": 4, "total_tokens": 34,
+                               "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 30},
+                     "request_id": "chatcmpl-2", "started_at": now, "finished_at": now},
+                ],
                 "tested_at": "2026-11-02T00:00:00+00:00"}
 
     monkeypatch.setattr(ct, "run_connection_test", fake_run)
@@ -208,6 +224,23 @@ def test_connection_test_endpoint(env, monkeypatch):
     assert body["attribution"] == "system_admin" and body["actor_user_id"]
     assert captured["revision_id"] == with_key and captured["api_key"] == secret
     assert secret not in json.dumps(body)  # 结果不回显凭据
+
+    # P04-07：每次实际请求计量入 model_calls，归属系统管理，不混入普通用户
+    assert body["recorded_calls"] == 2
+    rows = session.execute(
+        select(pmodels.ModelCall).where(pmodels.ModelCall.provider_id == pid)
+        .order_by(pmodels.ModelCall.attempt_no)
+    ).scalars().all()
+    assert len(rows) == 2
+    for row in rows:
+        assert row.is_system is True and row.user_id is None  # 系统归属
+        assert row.purpose == "connection_test"
+        assert row.price_revision_id is None  # 价格快照未知
+        assert row.final_amount_numerator is None  # 金额待确定，不是确定的零
+        assert row.amount_issues == "price_snapshot_missing"
+        assert row.usage_complete is True  # fake 带完整 usage
+    assert (rows[0].attempt_no, rows[0].step_ref) == (1, "basic")
+    assert rows[0].usage_raw["total_tokens"] == 7
 
     # 跨 Provider 修订号被拒
     r = client.post(f"/api/admin/providers/{TEMPLATE_IDS[0]}/connection-test", headers=headers,

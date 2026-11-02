@@ -21,7 +21,8 @@ from app.infrastructure.db import session_scope
 from app.infrastructure.errors import NotFoundError, ValidationAppError
 from app.infrastructure.security import require_admin_session
 from app.modules.identity import models as identity_models
-from app.modules.models import connection_test, provider_service as svc
+from app.modules.models import call_log, chat_runner, connection_test, provider_service as svc
+from app.modules.models.model_entry import CallContext, ModelCallResult, PinnedModelConfig
 
 router = APIRouter(prefix="/providers")
 
@@ -163,23 +164,45 @@ def connection_test_revision(
     body: ConnectionTestBody,
     admin: identity_models.User = Depends(require_admin_session),
 ) -> dict:
-    """对已保存配置修订执行真实连接测试（基础响应 + 结构化工具调用）。"""
+    """对已保存配置修订执行真实连接测试（基础响应 + 结构化工具调用）。
+
+    每次实际请求计量入 model_calls：归属系统管理（is_system，不带普通
+    用户），价格快照未知 → 金额待确定，不显示确定零（P04-07）。
+    """
     with session_scope() as session:
         revision = session.get(svc.models.ProviderRevision, body.revision_id)
         if revision is None or revision.provider_id != provider_id:
             raise NotFoundError("provider revision not found")
+        provider = session.get(svc.models.Provider, provider_id)
         api_key = svc.resolve_api_key(session, revision)
         revision_view = svc.revision_public_fields(revision)
+        provider_name = provider.name if provider is not None else ""
     # 测试在事务外执行（网络耗时不可持锁）
     try:
         result = connection_test.run_connection_test(revision, api_key)
     except connection_test.ConnectionTestError as exc:
         raise ValidationAppError(str(exc)) from exc
+    # 计量落库：归属系统管理，不混入普通用户
+    pinned = PinnedModelConfig(
+        provider_id=provider_id, provider_name=provider_name,
+        revision_id=revision.id, revision_no=revision.revision_no,
+        base_url=revision.base_url, model=revision.model,
+        timeout_ms=revision.timeout_ms, max_retries=revision.max_retries,
+        price_revision_id=None,
+    )
+    metered = ModelCallResult(
+        pinned=pinned,
+        context=CallContext(purpose="connection_test", is_system=True),
+        attempts=chat_runner.attempts_from_connection_test(result.get("requests", [])),
+    )
+    with session_scope() as session:
+        recorded = call_log.record_call_result(session, metered, price_snapshot=None)
     return {
         "revision": revision_view,
         "result": result,
         "attribution": "system_admin",
         "actor_user_id": admin.id,
+        "recorded_calls": len(recorded),
     }
 
 

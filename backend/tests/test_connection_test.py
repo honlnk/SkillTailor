@@ -49,7 +49,7 @@ def test_both_cases_pass():
     assert result["basic"]["ok"] and result["basic"]["usage_reported"] is True
     assert result["tool_call"]["ok"] and result["tool_call"]["function_name"] == "get_weather"
     assert result["tool_call"]["arguments"] == {"city": "Paris"}
-    assert "sk-synthetic-key" not in json.dumps(result)
+    assert "sk-synthetic-key" not in json.dumps(result, default=str)
 
 
 def test_auth_failure_classified():
@@ -171,3 +171,62 @@ def test_timeout_capped_by_test_limit():
     result = connection_test.run_connection_test(revision, "sk", transport=_transport(slow_handler))
     assert time.perf_counter() - started < 10
     assert result["basic"]["error_code"] == "timeout"
+
+
+# ---- P04-07 计量材料（每次实际请求一条） --------------------------------
+
+
+def test_meter_material_captured_both_cases():
+    """双项通过：2 条计量材料（basic + tool），usage/model/请求 ID 如实捕获。"""
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        if "tools" in payload:
+            return httpx.Response(200, json=_chat_response(content=None, tool_calls=TOOL_CALL))
+        return httpx.Response(200, json=_chat_response())
+
+    result = connection_test.run_connection_test(_revision(), "sk-synthetic-key", transport=_transport(handler))
+    requests_ = result["requests"]
+    assert len(requests_) == 2
+    assert [m["attempt_no"] for m in requests_] == [1, 2]
+    assert [m["step_ref"] for m in requests_] == ["basic", "tool:forced_object"]
+    assert all(m["status"] == "succeeded" and m["error_code"] is None for m in requests_)
+    assert all(m["usage"]["total_tokens"] == 6 for m in requests_)
+    assert all(m["responded_model"] == "deepseek-flash" for m in requests_)
+    assert all(m["call_id"] and m["started_at"] and m["finished_at"] for m in requests_)
+    assert "sk-synthetic-key" not in json.dumps(result["requests"], default=str)
+
+
+def test_meter_material_records_ladder_and_errors():
+    """对象形式 400 → 降级成功：3 条材料，降级请求按 failed 计量、usage 仅成功侧。"""
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        if "tools" in payload:
+            if isinstance(payload.get("tool_choice"), dict):
+                return httpx.Response(400, json={"error": "cannot unmarshal object"})
+            return httpx.Response(200, json=_chat_response(content=None, tool_calls=TOOL_CALL))
+        return httpx.Response(200, json=_chat_response())
+
+    result = connection_test.run_connection_test(_revision(), "sk", transport=_transport(handler))
+    requests_ = result["requests"]
+    assert [m["step_ref"] for m in requests_] == ["basic", "tool:forced_object", "tool:required_string"]
+    assert [m["status"] for m in requests_] == ["succeeded", "failed", "succeeded"]
+    assert requests_[1]["error_code"] == "http_error" and requests_[1]["usage"] is None
+    assert requests_[2]["usage"]["total_tokens"] == 6
+
+    # 传输失败（超时）同样落材料：status=timeout
+    def timeout_handler(request):
+        raise httpx.ConnectTimeout("down")
+    result = connection_test.run_connection_test(_revision(), "sk", transport=_transport(timeout_handler))
+    assert [m["status"] for m in result["requests"]] == ["timeout", "timeout"]
+    assert all(m["usage"] is None for m in result["requests"])
+
+    # 语义判失败（HTTP 200 但无 tool_calls）：请求本身按成功计量，usage 如实
+    def missing_handler(request):
+        payload = json.loads(request.content)
+        if "tools" in payload:
+            return httpx.Response(200, json=_chat_response(content="no tool"))
+        return httpx.Response(200, json=_chat_response())
+    result = connection_test.run_connection_test(_revision(), "sk", transport=_transport(missing_handler))
+    assert result["tool_call"]["error_code"] == "tool_call_missing"
+    assert result["requests"][1]["status"] == "succeeded"  # 传输层事实
+    assert result["requests"][1]["usage"]["total_tokens"] == 6
