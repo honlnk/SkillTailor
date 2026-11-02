@@ -1,19 +1,27 @@
 """认证路由：登录、退出、当前用户、本人改密。
 
-P03-02 为 JSON 令牌形态（Authorization: Bearer）；P03-03 落地两端分离的
-安全 Cookie、CSRF 与来源检查后由 Cookie 承载同一会话。
+P03-03 起登录在响应体保留令牌（API 客户端 Bearer 兼容）的同时，按用途下发
+HttpOnly 会话 Cookie（用户端/管理台各一枚，见 infrastructure.security）。
+所有变更操作（登录/退出/改密）在携带会话 Cookie 时执行来源白名单校验（CSRF）。
 所有错误经统一信封（code 区分 login_failed / account_disabled /
-session_invalid / session_revoked / session_expired / session_purpose_mismatch）。
+admin_role_required / session_invalid / session_revoked / session_expired /
+session_purpose_mismatch / csrf_origin_rejected）。
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field
 
 from app.infrastructure.db import session_scope
 from app.infrastructure.errors import UnauthorizedError
-from app.modules.identity import service, sessions
+from app.infrastructure.security import (
+    clear_session_cookie,
+    enforce_mutation_origin,
+    request_token,
+    set_session_cookie,
+)
+from app.modules.identity import models, service, sessions
 
 router = APIRouter(prefix="/auth")
 
@@ -46,36 +54,43 @@ class ChangePasswordBody(BaseModel):
     new_password: str = Field(min_length=12, max_length=256)
 
 
-def bearer_token(authorization: str | None = Header(default=None)) -> str:
-    if not authorization or not authorization.startswith("Bearer "):
-        raise UnauthorizedError("缺少 Bearer 凭据", detail="session_invalid")
-    return authorization[len("Bearer "):]
-
-
 @router.post("/login", response_model=LoginResponse)
-async def login(body: LoginBody) -> LoginResponse:
+async def login(body: LoginBody, request: Request, response: Response) -> LoginResponse:
+    enforce_mutation_origin(request)
     with session_scope() as db:
         result = sessions.login(db, username=body.username, password=body.password, purpose=body.purpose)
-        return LoginResponse(
-            token=result.token,
-            user_id=result.user_id,
-            username=result.username,
-            role=result.role,
-            must_reset_password=result.must_reset_password,
-            expires_at=result.expires_at.isoformat(),
-        )
+    set_session_cookie(response, token=result.token, purpose=body.purpose)
+    return LoginResponse(
+        token=result.token,
+        user_id=result.user_id,
+        username=result.username,
+        role=result.role,
+        must_reset_password=result.must_reset_password,
+        expires_at=result.expires_at.isoformat(),
+    )
 
 
 @router.post("/logout")
-async def logout(token: str = Depends(bearer_token)) -> dict:
-    with session_scope() as db:
-        revoked = sessions.logout(db, token=token)
+async def logout(request: Request, response: Response) -> dict:
+    enforce_mutation_origin(request)
+    token, _ = request_token(request)
+    if token:
+        with session_scope() as db:
+            revoked = sessions.logout(db, token=token)
+    else:
+        revoked = False
+    # 未携带用途信息（Bearer 退出）时两端 Cookie 一并清理，清空不存在的键无害
+    for purpose in models.SESSION_PURPOSES:
+        clear_session_cookie(response, purpose=purpose)
     return {"revoked": revoked}
 
 
 @router.get("/me", response_model=MeResponse)
-async def me(token: str = Depends(bearer_token)) -> MeResponse:
-    # 自识别不限定会话用途；用途隔离由各端具体端点强制（P03-03 路由守卫）
+async def me(request: Request) -> MeResponse:
+    # 自识别不限定会话用途；用途隔离由各端具体端点强制（user/admin 路由守卫）
+    token, _ = request_token(request)
+    if not token:
+        raise UnauthorizedError("缺少会话凭据", detail="session_invalid")
     with session_scope() as db:
         user = sessions.authenticate(db, token=token, purpose=None)
         return MeResponse(
@@ -88,7 +103,11 @@ async def me(token: str = Depends(bearer_token)) -> MeResponse:
 
 
 @router.post("/password")
-async def change_password(body: ChangePasswordBody, token: str = Depends(bearer_token)) -> dict:
+async def change_password(body: ChangePasswordBody, request: Request) -> dict:
+    enforce_mutation_origin(request)
+    token, _ = request_token(request)
+    if not token:
+        raise UnauthorizedError("缺少会话凭据", detail="session_invalid")
     with session_scope() as db:
         user = sessions.authenticate(db, token=token, purpose=None)
         service.change_own_password(

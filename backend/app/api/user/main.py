@@ -1,8 +1,11 @@
-"""用户端路由占位：P02 前仅提供契约一致的最小实现。"""
+"""用户端路由：P03-03 起挂用户端会话守卫（仅用户端用途会话可访问）。"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+
+from app.infrastructure.security import require_user_session
+from app.modules.identity import models
 
 router = APIRouter()
 
@@ -10,3 +13,15 @@ router = APIRouter()
 @router.get("/ping")
 async def ping() -> dict:
     return {"pong": True}
+
+
+@router.get("/me")
+async def me(user: models.User = Depends(require_user_session)) -> dict:
+    """用户端自识别：仅接受用户端用途会话（Cookie 优先，Bearer 兼容）。"""
+    return {
+        "user_id": user.id,
+        "username": user.username,
+        "display_name": user.display_name,
+        "role": user.role,
+        "must_reset_password": user.must_reset_password,
+    }

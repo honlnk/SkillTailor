@@ -65,6 +65,9 @@ def login(
         raise UnauthorizedError("用户名或口令不正确", detail="login_failed")
     if user.status != models.STATUS_ACTIVE:
         raise PermissionDeniedError("账号已停用", detail="account_disabled")
+    if purpose == models.SESSION_PURPOSE_ADMIN and user.role != models.ROLE_ADMIN:
+        # 管理台会话在入口即拒（普通账号不得持有 admin 用途会话；资源侧再有角色双保险）
+        raise PermissionDeniedError("仅管理员可登录管理台", detail="admin_role_required")
 
     db_now = session.execute(select_now()).scalar_one()
     expires_at = db_now + timedelta(hours=get_settings().session_ttl_hours if ttl_hours is None else ttl_hours)

@@ -37,6 +37,15 @@ from app.modules.identity import models, service, sessions  # noqa: E402
 PREFIX = f"p302-vfy-{uuid.uuid4().hex[:8]}"
 RESULTS: list[tuple[str, bool, str]] = []
 
+def _post_login(client, **kw):
+    """登录并立即清空客户端 Cookie：本脚本全程保持 Bearer 形态回归
+    （P03-03 起 /api/auth/login 会同时下发会话 Cookie，Cookie 形态由
+    tests/test_security.py 与 tests/p03_03_verify_split.py 验收覆盖）。"""
+    r = client.post("/api/auth/login", **kw)
+    client.cookies.clear()
+    return r
+
+
 
 def check(name: str, ok: bool, note: str = "") -> None:
     RESULTS.append((name, bool(ok), note))
@@ -70,7 +79,7 @@ def main() -> int:
             customer_ids=[1, 27],
         )[0]
 
-        r = client.post("/api/auth/login", json={
+        r = _post_login(client, json={
             "username": user.username, "password": user_pw, "purpose": "user",
         })
         check("登录成功 200", r.status_code == 200, f"status={r.status_code}")
@@ -88,25 +97,25 @@ def main() -> int:
         ).scalar_one()
         check("last_login_at 已更新", last_login is not None)
 
-        r_bad = client.post("/api/auth/login", json={
+        r_bad = _post_login(client, json={
             "username": user.username, "password": "totally-wrong-9", "purpose": "user",
         })
         e = r_bad.json().get("error", {})
         check("错误口令 401 login_failed", r_bad.status_code == 401 and e.get("detail") == "login_failed", str(e))
-        r_ghost = client.post("/api/auth/login", json={
+        r_ghost = _post_login(client, json={
             "username": f"{PREFIX}-ghost", "password": "whatever-pass-9", "purpose": "user",
         })
         eg = r_ghost.json().get("error", {})
         check("未知用户同样 401 login_failed（不区分存在性）",
               r_ghost.status_code == 401 and eg.get("detail") == "login_failed", str(eg))
-        r_badpurpose = client.post("/api/auth/login", json={
+        r_badpurpose = _post_login(client, json={
             "username": user.username, "password": user_pw, "purpose": "session",
         })
         check("非法 purpose 422", r_badpurpose.status_code == 422)
 
         user.status = models.STATUS_DISABLED
         session.commit()
-        r_disabled = client.post("/api/auth/login", json={
+        r_disabled = _post_login(client, json={
             "username": user.username, "password": user_pw, "purpose": "user",
         })
         ed = r_disabled.json().get("error", {})
@@ -127,7 +136,7 @@ def main() -> int:
         check("缺 Bearer 头 401", r_nohdr.status_code == 401)
 
         print("== 3) 会话用途域 ==")
-        r_admin = client.post("/api/auth/login", json={
+        r_admin = _post_login(client, json={
             "username": admin.username, "password": admin_pw, "purpose": "admin",
         })
         admin_token = r_admin.json()["token"]
@@ -175,9 +184,9 @@ def main() -> int:
         check("ttl=0 会话校验 401 session_expired", expired_hit)
 
         print("== 6) 本人改密（HTTP）==")
-        s1 = client.post("/api/auth/login", json={
+        s1 = _post_login(client, json={
             "username": user.username, "password": user_pw, "purpose": "user"}).json()
-        s2 = client.post("/api/auth/login", json={
+        s2 = _post_login(client, json={
             "username": user.username, "password": user_pw, "purpose": "user"}).json()
         session.commit()
         r_wrongold = client.post("/api/auth/password", json={
@@ -194,10 +203,10 @@ def main() -> int:
         r_s2 = client.get("/api/auth/me", headers={"Authorization": f"Bearer {s2['token']}"})
         check("其他会话已撤销 401 session_revoked",
               r_s2.status_code == 401 and r_s2.json()["error"]["detail"] == "session_revoked")
-        r_oldlogin = client.post("/api/auth/login", json={
+        r_oldlogin = _post_login(client, json={
             "username": user.username, "password": user_pw, "purpose": "user"})
         check("旧口令不能再登录", r_oldlogin.status_code == 401)
-        r_newlogin = client.post("/api/auth/login", json={
+        r_newlogin = _post_login(client, json={
             "username": user.username, "password": "fresh-pass-456789", "purpose": "user"})
         check("新口令可登录且 must_reset=False",
               r_newlogin.status_code == 200 and r_newlogin.json()["must_reset_password"] is False)
@@ -205,7 +214,7 @@ def main() -> int:
         session.commit()
 
         print("== 7) 管理员重置（服务层）==")
-        live = client.post("/api/auth/login", json={
+        live = _post_login(client, json={
             "username": user.username, "password": "fresh-pass-456789", "purpose": "user"}).json()
         session.commit()
         denied = False
@@ -221,7 +230,7 @@ def main() -> int:
         r_revoked = client.get("/api/auth/me", headers={"Authorization": f"Bearer {live['token']}"})
         check("重置后目标全部会话失效",
               r_revoked.status_code == 401 and r_revoked.json()["error"]["detail"] == "session_revoked")
-        r_reset_login = client.post("/api/auth/login", json={
+        r_reset_login = _post_login(client, json={
             "username": user.username, "password": generated, "purpose": "user"})
         check("一次性口令可登录且必须首登重置",
               r_reset_login.status_code == 200 and r_reset_login.json()["must_reset_password"] is True,

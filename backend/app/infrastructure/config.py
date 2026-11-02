@@ -45,6 +45,25 @@ class Settings:
         self.master_key: str = os.getenv("MASTER_KEY", "")
         self.session_ttl_hours: int = int(os.getenv("SESSION_TTL_HOURS", "24"))
 
+        # 会话 Cookie（P03-03）：用户端与管理台各自名称，正式环境各自主机限定
+        self.user_cookie_name: str = os.getenv("USER_COOKIE_NAME", "work1_user_session")
+        self.admin_cookie_name: str = os.getenv("ADMIN_COOKIE_NAME", "work1_admin_session")
+        # 空 = 不设 Domain（仅当前主机，最严格）；生产填各自主机域
+        self.user_cookie_domain: str = os.getenv("USER_COOKIE_DOMAIN", "")
+        self.admin_cookie_domain: str = os.getenv("ADMIN_COOKIE_DOMAIN", "")
+        self.cookie_secure: bool = _env_bool(os.getenv("COOKIE_SECURE"), False)
+        # 变更操作的来源校验白名单（scheme://host[:port] 精确匹配）
+        self.allowed_origins: set[str] = {
+            o.strip()
+            for o in os.getenv(
+                "ALLOWED_ORIGINS",
+                "http://localhost:5173,http://localhost:5174,"
+                "http://127.0.0.1:5173,http://127.0.0.1:5174,"
+                "http://localhost:8000,http://127.0.0.1:8000",
+            ).split(",")
+            if o.strip()
+        }
+
         # DB2Rest（内部服务）
         self.db2rest_url: str = os.getenv("DB2REST_URL", "http://127.0.0.1:8080")
         self.db2rest_datasource: str = os.getenv("DB2REST_DATASOURCE", "demo-business")

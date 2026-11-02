@@ -5,7 +5,7 @@
 
 ## 当前阶段和任务
 
-P03 身份认证与权限服务 —— 进行中：P03-01、P03-02 已于 2026-11-01 通过；下一项 P03-03（分离用户与管理接口及会话用途、安全 Cookie 与 CSRF）。
+P03 身份认证与权限服务 —— 进行中：P03-01、P03-02、P03-03 已于 2026-11-01 通过；下一项 P03-04（P02 测试身份替换为正式执行上下文、统一对象归属检查）。
 
 ## 已通过阶段
 
@@ -13,9 +13,24 @@ P03 身份认证与权限服务 —— 进行中：P03-01、P03-02 已于 2026-1
 - [x] P01 演示数据与 DB2Rest 查询（2026-11-01 通过，P01-01 ~ P01-09 全部任务 + 阶段验收）
 - [x] P02 Worker 与中断恢复技术验证（2026-11-01 通过，P02-01 ~ P02-08 全部任务 + 阶段验收）
 
-提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P00 基线 2e5ea37。
+提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P03 进行中提交 a5e281f（P03-01 身份表迁移与 identity 模块）、00949e3（P03-02 会话生命周期与凭据重置）。P00 基线 2e5ea37。
 
 ## 本次完成内容
+
+### P03-03（2026-11-01 通过）
+
+- 会话安全基础设施 `backend/app/infrastructure/security.py`：
+  - 用途专属 Cookie：用户端/管理台各一枚（`work1_user_session`/`work1_admin_session`，默认名可经 USER/ADMIN_COOKIE_NAME 配置），HttpOnly + SameSite=lax + Path=/，Max-Age=会话 TTL；COOKIE_SECURE=true（正式环境）加 Secure，USER/ADMIN_COOKIE_DOMAIN 可分别限定各端主机域（空=host-only）。两端不同名的依据：浏览器 Cookie 不区分端口（RFC 6265 host-only 语义），开发环境 5173/5174 同主机的两枚会话必须靠名称隔离。
+  - 变更操作来源检查 `enforce_mutation_origin`：非 GET/HEAD/OPTIONS 且请求携带任一会话 Cookie 时，Origin（缺省回退 Referer 的 scheme://host:port）必须在 ALLOWED_ORIGINS 白名单内，否则 403 permission_denied/detail=csrf_origin_rejected；纯 API 客户端（Bearer、无 Cookie）无可伪造凭据，不做来源检查。
+  - 路由守卫：require_user_session / require_admin_session（purpose 域 + 管理端再校验 role=admin，普通账号的管理台会话 403 admin_role_required）；Cookie 优先、Bearer 兼容（用途由 authenticate 强制，跨域令牌 401 session_purpose_mismatch）。
+  - 管理台路由级 `require_admin_access`：有管理台凭据→双重校验；仅持用户端 Cookie→直接 401（已登录的非管理上下文不得借开发回退进管理台）；完全无凭据→开发环境保留 X-Debug-User 调试回退（P02 既有测试依赖，P03-04 移除），非开发环境一律 401。管理台全路由（含 tools）挂载，变更操作同时做来源检查。
+- HTTP 层：`/api/auth/login` 响应体保留令牌（Bearer 兼容）并按用途下发 Cookie；`/api/auth/logout` 撤销会话并清理两端 Cookie（Bearer 退出无用途信息，两端一并清空）；`/api/auth/me`、`/api/auth/password` 改凭据解析 Cookie 优先/Bearer 回退，登录/退出/改密均过来源检查；新增 `GET /api/user/me`（require_user_session）。`sessions.login` 入口即拒绝普通账号开管理台会话（403 admin_role_required，失败登录不下发 Cookie），资源侧角色校验双保险。
+- 配置 `infrastructure/config.py`：USER/ADMIN_COOKIE_NAME、USER/ADMIN_COOKIE_DOMAIN、COOKIE_SECURE、ALLOWED_ORIGINS（默认白名单 localhost/127.0.0.1 × 5173/5174/8000）。
+- 开发环境本地代理：user-web(5173)/admin-web(5174) 的 Vite `server.proxy /api → http://127.0.0.1:8000` 既有配置即为两端代理方案（浏览器同源发起 /api，代理转发到 API，Origin 为前端自身地址、在白名单内），无需新代码。
+- 回归测试 `backend/tests/test_security.py` 12 passed（Cookie 属性/两端隔离/普通账号拒管理台会话/CSRF 放行与拒绝/登出清理/Bearer 兼容）；后端全套 pytest 65 passed。
+- 在线验收 `backend/tests/p03_03_verify_split.py` RESULT: PASS（22/22，真实 MySQL）：开发进程内 13 项（Cookie 属性与 Max-Age=TTL、两枚 Cookie 名称互不混用、普通账号 403 且失败不下发 Cookie、/api/user/me 三态、管理台四种访问路径、evil Origin 403/白名单 Referer 放行、登出双清理+库中 revoked_reason=logout）+ 正式环境子进程 `p03_03_prod_child.py` 9/9（APP_ENV=production + COOKIE_SECURE=true：开发回退关闭 401、X-Debug-User 不可进管理台、登录 Cookie 带 Secure、用户端会话访问管理台 401、来源白名单仍生效、管理员会话 200）。
+- 首跑发现与修正（重要）：① Secure Cookie 依规范不经明文回放——正式环境子进程的 TestClient 必须用 https 基址，否则会话“消失”（表象：登录 200 但后续全 401）；② p03_02 验收脚本共用一个 TestClient，登录下发 Cookie 后续 POST 自动携带且无 Origin 会被来源检查 403、且 Cookie 优先级覆盖显式 Bearer 会颠倒“当前会话保留/其他撤销”的语义——该脚本改为 `_post_login` 登录后清空客户端 Cookie 保持纯 Bearer 形态回归（重跑 32/32），Cookie 形态验收由 p03_03 脚本承担。
+- 残留检查：p303-vfy/t-sec 等测试前缀用户清零（users=0、auth_sessions=0）。
 
 ### P03-02（2026-11-01 通过）
 
