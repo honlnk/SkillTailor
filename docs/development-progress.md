@@ -5,7 +5,7 @@
 
 ## 当前阶段和任务
 
-P04 Provider 配置与模型用量 —— 已全部完成并于 2026-11-02 通过阶段验收（P04-01 ~ P04-08 全部任务；P04-06 由合入的 codex/usage-billing 内核承担并集成验证，P04-08 页面真实验证记录见 docs/provider-verification-record.md）。下一阶段 P05 对话 Agent 与用户端基础闭环，首项 P05-01（StateGraph agent→tools→agent 循环）。
+P05 对话 Agent 与用户端基础闭环 —— 进行中：P05-01 与 P05-02 已于 2026-11-02 通过（StateGraph agent→tools→agent 循环 + query_database/ask_user 接入与裁剪资源说明，真实网关在线验收 7/7）；下一项 P05-03（持久化会话、消息、对话任务和事件；同会话任务串行；执行中不提交下一轮；草稿不作答案）。
 
 ## 已通过阶段
 
@@ -15,11 +15,26 @@ P04 Provider 配置与模型用量 —— 已全部完成并于 2026-11-02 通�
 - [x] P03 身份认证与权限服务（2026-11-02 通过，P03-01 ~ P03-06 全部任务 + 阶段验收）
 - [x] P04 Provider 配置与模型用量（2026-11-02 通过，P04-01 ~ P04-08 全部任务 + 阶段验收；真实 DeepSeek 兼容验证通过）
 
-提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P03 进行中提交 a5e281f（P03-01 身份表迁移与 identity 模块）、00949e3（P03-02 会话生命周期与凭据重置）、4a50fee（P03-03 会话用途分离、安全 Cookie 与 CSRF 来源检查）、f347df2（P03-04 正式执行上下文与统一对象归属）、4ae1025（P03-05 账号启停与执行上下文复查点）、21a2905（P03-06 两端登录页面与路由状态恢复）、1901ada（P03 阶段验收记录）。P04 进行中提交 86cce50（--no-ff 合并 codex/usage-billing：P04-06/P04-07 纯用量计费内核，合入前审查代码与 11 项内核测试、合入后全套 pytest 86 passed）、cbc1dab（P04-01 Provider 配置修订/价格修订/单行指针与 DeepSeek 模板）、e006204（P04-01 进度记录）、a145eaa（P04-02 Key 服务端加密保存）、855cf4e（P04-02 进度记录）、294a4ad（P04-03 保存/连接测试/明确切换 + 真实 DeepSeek 兼容验证）、49cc883（P04-03 进度记录）、1971855（P04-04 统一模型调用入口 + 真实端点流式/工具/取消验证）、322536a（P04-04 进度记录）、9771ca0（P04-05 model_calls 落库 + 真实调用计量在线验证）、bb0e304（P04-05 进度记录）、aa9e326（P04-07 流式调用落库与归属接线 + 真实网关在线验证）、9c2f344（P04-08 Provider 管理页面/用量接口/页面验证记录与计划勾选）。P00 基线 2e5ea37。另：codex/integrate-workflow 会话已于 2026-11-02 将 P06 流程校验器预集成上主线——f9a2244（合并 codex/workflow-validation@5854f56）、7dc3d83（根依赖 jsonschema==4.25.1）、a92cfec（在该结果上合入 P04-07 主线链 f79aebd）、ab8a24e（集成记录），P04-08 与阶段验收即在含该模块的合并树上通过（全套 260 passed = P04 基线 144 + 校验器 115 + P04-08 新增 1）。
+提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P03 进行中提交 a5e281f（P03-01 身份表迁移与 identity 模块）、00949e3（P03-02 会话生命周期与凭据重置）、4a50fee（P03-03 会话用途分离、安全 Cookie 与 CSRF 来源检查）、f347df2（P03-04 正式执行上下文与统一对象归属）、4ae1025（P03-05 账号启停与执行上下文复查点）、21a2905（P03-06 两端登录页面与路由状态恢复）、1901ada（P03 阶段验收记录）。P04 进行中提交 86cce50（--no-ff 合并 codex/usage-billing：P04-06/P04-07 纯用量计费内核，合入前审查代码与 11 项内核测试、合入后全套 pytest 86 passed）、cbc1dab（P04-01 Provider 配置修订/价格修订/单行指针与 DeepSeek 模板）、e006204（P04-01 进度记录）、a145eaa（P04-02 Key 服务端加密保存）、855cf4e（P04-02 进度记录）、294a4ad（P04-03 保存/连接测试/明确切换 + 真实 DeepSeek 兼容验证）、49cc883（P04-03 进度记录）、1971855（P04-04 统一模型调用入口 + 真实端点流式/工具/取消验证）、322536a（P04-04 进度记录）、9771ca0（P04-05 model_calls 落库 + 真实调用计量在线验证）、bb0e304（P04-05 进度记录）、aa9e326（P04-07 流式调用落库与归属接线 + 真实网关在线验证）、9c2f344（P04-08 Provider 管理页面/用量接口/页面验证记录与计划勾选）、b06c0ba（P04 阶段验收记录与进度更新）、53af6e1（P06 校验器预集成基线登记）。P05 进行中提交 38fd77e（P05-01 agent 循环）、b24fa31（P05-02 工具接入与 GraphInterrupt 穿透修复）。P00 基线 2e5ea37。另：codex/integrate-workflow 会话已于 2026-11-02 将 P06 流程校验器预集成上主线——f9a2244（合并 codex/workflow-validation@5854f56）、7dc3d83（根依赖 jsonschema==4.25.1）、a92cfec（在该结果上合入 P04-07 主线链 f79aebd）、ab8a24e（集成记录），P04-08 与阶段验收即在含该模块的合并树上通过（全套 260 passed = P04 基线 144 + 校验器 115 + P04-08 新增 1）。
 
 ## 本次完成内容
 
-### P04 阶段验收（2026-11-02 通过）
+### P05-02（2026-11-02 通过）
+
+- 工具接入 `backend/app/modules/agent/tools.py`：query_database/ask_user OpenAI function Schema（资源枚举来自服务端目录、additionalProperties=false、不暴露表名/连接串）；build_system_prompt/build_resource_prompt 按 ActorScope 裁剪——受限用户明示 orders/customers/tickets 仅限授权客户、order_details 仅限名下订单、范围外为空结果属正常；字段清单带类型与可筛选运算符。
+- query 执行器：datasource 服务端固定 demo-business；QueryDatabaseInput 强校验（extra=forbid）；QueryValidationError/AppError 转结构化 JSON 回填（错误也是该调用结果，模型据此如实告知，不臆造数据）。
+- ask_user 执行器：langgraph interrupt 暂停图等待回答，Command(resume) 后答案以 ToolMessage 回填；on_question 钩子在暂停前同步调用（重要状态先持久化再等待，P05-03 接入）；重放路径钩子必须幂等（文档明示）。
+- 计量 chat 适配器 make_metered_chat：把 execute_metered_call 包成同步 chat 闭包；首轮 pinned=None 从当前指针固定并记住，后续轮复用同一 pinned（子运行继承，不受指针切换影响）；每轮独立会话、step_ref=agent-round-N，全部 attempt 落 model_calls。
+- 缺陷修复（P05-01 引入）：loop.py 工具节点 except Exception 会吞掉 langgraph GraphInterrupt（同为 Exception 子类）——ask_user 中断被误记为工具失败且图不暂停；现 GraphInterrupt 穿透 re-raise。测试先行复现（中断后图完整跑完）后修复。
+- 验证：pytest test_agent_tools.py 7 项（Schema/裁剪提示/结构化错误不触网/未登记身份 403 前置拦截/中断-恢复往返含 interrupt 载荷核对/参数校验/计量适配器两轮真实 MySQL 落库 step_ref 与 pinned 复用）；在线验收（真实 DB2Rest + 真实受限用户客户 1/3）7/7：不受限 ok、受限结果集 ⊆ 白名单、越权过滤压空、参数非法结构化、裁剪提示生成、Schema 就绪；全套 pytest 278 passed。
+
+### P05-01（2026-11-02 通过）
+
+- `backend/app/modules/agent/loop.py`：单个 StateGraph 的 agent→tools→agent 循环——agent 节点经注入 chat 闭包调用模型，有 tool_calls 路由 tools 节点逐条按 tool_call_id 回填 ToolMessage（未知/失败工具成为该调用结果、循环继续），无工具调用即结束本轮；空 id 规范化保证 assistant/tool 消息配对一致；节点边界检查取消、模型轮数（默认 8）、工具次数（默认 16）、总耗时（默认 300s）预算，触达限制带 stop_reason 结束。
+- 节点同步（与 P02 Worker 线程模型一致），模型边界可注入（生产侧经 P05-02 make_metered_chat 接统一执行入口）；节点返回全量 messages，输入不被原地修改。
+- 验证：pytest test_agent_loop.py 11 项（单轮结束/工具往返配对/并行多工具逐条配对/空 id 规范化/工具异常与未知工具续跑/模型错误停环不追加消息/轮数与工具预算拦截且预算耗尽仍回填配对错误 ToolMessage/节点边界取消/输入不可变）；全套 271 passed。
+
+### P05 之前：P04 阶段验收（2026-11-02 通过）
 
 对照计划 §3 P04 验收清单逐项核验：真实模型流式内容与可执行工具调用（P04-04/P04-05/P04-08 在线验证，工具阶梯 required_string 成功发起 get_weather）；A/B 用户调用分别归属（P04-07 真实用户在线验证）；切换只影响新任务（P04-03 测试 + P04-08 页面：保存不自动切换、显式切换即时生效、运行固定修订）；修改价格不改历史（价格修订不可变 + 调用时逐列快照，P04-01/P04-03 测试）；重复落库去重与实际重试分别计费（model_calls 主键去重 + attempt_no 递增，P04-05 测试）；usage 缺失不补零（P04-07 在线验证 + 内核 11 项测试 + 页面「待确定」行实测）。§7.1 阶段总表已勾选 P04。
 
@@ -437,7 +452,7 @@ P04 已执行并通过（DeepSeek 兼容网关，模型 deepseek-v4.1-flash；Ke
 
 ## 下一项任务与执行入口
 
-P05-01 按计划 §3 P05 执行：单个 StateGraph 的 agent → tools → agent 循环——模型决定调用工具时路由到 tools 节点执行并把结果按匹配的 tool_call_id 回填为 ToolMessage 再回到 agent，无工具调用时结束本轮；正确处理多工具并发调用的 id 配对。工具集首版接入 query_database（P01-05 run_query_database，授权范围在入口内编译）与 ask_user（P02 interrupt 机制）。入口：backend/app/modules/ 新 agent 模块（LangGraph StateGraph），模型调用复用 P04-04 统一入口 chat_runner（任务启动时固定修订），中断/恢复复用 P02 checkpoint；后端测试基线 260 passed。
+P05-03 按计划 §3 P05 执行：持久化会话、消息、对话任务和事件——新表（对话会话/消息/对话任务，事件复用或扩展 run_events 语义，Alembic 迁移）；同一会话任务串行推进（复用 P02 队列语义：执行中不提交下一轮，重复提交拒绝）；普通编辑草稿不作为问题答案（ask_user 答案只经正式回答通道）。对话任务执行 = P05-01/02 图 + make_metered_chat（pinned 随任务持久化，恢复用 build_entry 重建）；ask_user 的 on_question 钩子在此接入问题持久化（UserQuestion 语义按对话任务迁移）。入口：backend/app/modules/agent/（loop.py/tools.py 已就绪）、backend/app/modules/scheduler.py（P02 队列）、backend/app/modules/runtime_models.py（现有表）；后端测试基线 278 passed。
 
 ## 新增或修改的技术决策及原因
 
