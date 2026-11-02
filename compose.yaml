@@ -1,7 +1,7 @@
 name: work1
 
 services:
-  # 业务数据网关：仅连接 northwind 演示库（只读账号），
+  # 业务数据网关：仅连接 northwind 演示库与合成演示 schema work1_demo（只读账号），
   # 对宿主机只绑 127.0.0.1。应用库 work1 不在本服务可达范围内
   # （INCLUDED_SCHEMAS 白名单 + 账号无授权双重限制）。
   db2rest:
@@ -19,7 +19,8 @@ services:
       DB_URL: jdbc:mysql://mysql:3306/${MYSQL_NORTHWIND_DB:-northwind}?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC
       DB_USER: ${MYSQL_NORTHWIND_USER:?Set MYSQL_NORTHWIND_USER in .env}
       DB_PASSWORD: ${MYSQL_NORTHWIND_PASSWORD:?Set MYSQL_NORTHWIND_PASSWORD in .env}
-      INCLUDED_SCHEMAS: ${MYSQL_NORTHWIND_DB:-northwind}
+      # 合成演示 schema work1_demo 由 scripts/demo/init_work1_demo.py 初始化（P01-07）
+      INCLUDED_SCHEMAS: ${MYSQL_NORTHWIND_DB:-northwind},work1_demo
       # 鉴权强制开启：API Key 方式；读角色 northwind-reader，写方法绑定无人持有的角色
       ENABLE_AUTH: "true"
       AUTH_PROVIDER: apiKey

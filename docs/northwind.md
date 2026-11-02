@@ -13,7 +13,7 @@
 | 数据库 | `northwind` |
 | 只读账号 | `northwind_reader` |
 | 密码 | 本地 `.env` 的 `MYSQL_NORTHWIND_PASSWORD` |
-| 权限 | 仅 `northwind.*` 的 SELECT 权限 |
+| 权限 | 仅 `northwind.*` 与演示库 `work1_demo.*` 的 SELECT 权限，无任何写权限 |
 | 字符集 | `utf8mb4` |
 
 应用数据库 `work1` 与样例业务数据库 `northwind` 独立。`work1_app` 只访问 `work1`；业务查询使用 `northwind_reader`。数据保存在原有 Docker 命名卷中。
@@ -53,6 +53,27 @@ ORDER BY od.id;
 结果应为 `Company AA`，包含 Beer（100）和 Dried Plums（30）两条商品明细。
 
 可用自然语言测试：“查询 30 号订单的客户和商品”“查询某客户的所有订单”“查看商品的库存流水”。
+
+## O1001 演示映射与测试身份（P01-08）
+
+PRD 示例订单号 `O1001` 是**合成订单业务编号**，不存在于 northwind 数据中。首版固定映射如下：
+
+| 项 | 值 |
+| --- | --- |
+| 业务编号 O1001 | 固定映射到数字订单 `orders.id = 30` |
+| 查询路径（工具面） | `query_database` 依次查询：`orders`（`id eq 30`）→ `customers`（`id eq orders.customer_id`）→ `order_details`（`order_id eq 30`）→ `products`（`id in 明细 product_id`）；v1 无跨表 join，编号→订单的换算由服务端/Agent 完成，不暴露 SQL |
+| 预期结果 | 客户 `Company AA`（customers.id=27，经 orders.customer_id=27 关联）；明细恰两行：`Northwind Traders Beer` 数量 100、`Northwind Traders Dried Plums` 数量 30（quantity 为 DECIMAL，比对时按数值） |
+| 与数字订单 30 的区别 | `30` 是真实主键，可直接作为 `orders.id` 筛选值；`O1001` 仅是演示用展示编号，数据层不存在 `O` 前缀列；把 `O1001`（任何大小写写法）当作 `orders.id` 的筛选值会被类型校验拒绝（422 `query_validation_failed`） |
+| 授权 | 订单 30 属客户 27，归测试用户 A；B 查询 O1001/30 在 orders 与 order_details 两条路径都得到空结果（不泄露存在性） |
+
+测试身份与演示样例对照（`backend/app/modules/tools/authorization.py` 为唯一权威定义）：
+
+| 测试用户 | 客户范围 | 可见的 O1001/30 | 配套演示样例 |
+| --- | --- | --- | --- |
+| user-a | 1（Company A）、3（Company C）、4（Company D）、27（Company AA） | 是（订单 30、57 均可见） | 工单 T-1001（客户 27/订单 30，open）、T-1003（客户 1，open） |
+| user-b | 6（Company F）、7（Company G）、8（Company H） | 否 | 工单 T-1002（客户 6，closed） |
+
+库存演示（`work1_demo.inventory_snapshot`，快照口径非流水推断）：Beer 充足 240 箱（24 瓶/箱）、Dried Plums 缺货 0 袋（即 O1001 的缺货用例：订单已购 30 袋但当前无可用量）、另有偏低用例 5 盒；快照时间统一 `2026-11-01T00:00:00`。工单为只读资源（网关层写拒绝）。
 
 ## 与 PRD 演示场景的差距及 P01 处理方式
 
