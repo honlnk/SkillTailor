@@ -5,14 +5,90 @@
 
 ## 当前阶段和任务
 
-P01 演示数据与 DB2Rest 查询 —— 已全部通过（2026-11-01）。下一阶段 P02 Worker 与中断恢复技术验证未开始。
+P03 身份认证与权限服务 —— 未开始（P02 Worker 与中断恢复技术验证已于 2026-11-01 全部通过）。
 
 ## 已通过阶段
 
 - [x] P00 工程初始化与接口契约（2026-11-01 通过，全部 7 项任务 + 验收清单）
 - [x] P01 演示数据与 DB2Rest 查询（2026-11-01 通过，P01-01 ~ P01-09 全部任务 + 阶段验收）
+- [x] P02 Worker 与中断恢复技术验证（2026-11-01 通过，P02-01 ~ P02-08 全部任务 + 阶段验收）
+
+提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P00 基线 2e5ea37。
 
 ## 本次完成内容
+
+### P02 阶段验收（2026-11-01 通过）
+
+- 汇总验收 `backend/tests/p02_acceptance.py` RESULT: PASS（4/4），四条验收条款逐项实证：
+  - 同一运行重启后由原用户回答并继续，重复答案只接受一次：执行 Worker（子进程 A）→ waiting_user → 原用户（user-a）回答 → 恢复 Worker（子进程 B）→ succeeded（Company AA + Beer×100/Plums×30）；同答案重复提交 → duplicate 且恢复任务仍恰 1 个；不同答案 → AnswerConflict。
+  - 等待期间无模型请求：waiting 窗口 5 次空转轮询零工具查询、零持有任务；最小流程本身不含模型调用。
+  - 取消和回答竞态只形成一个有效结果：双线程 barrier 真实行锁竞态，恰一个有效结果（本轮取消获胜：运行/问题齐 cancelled、回答被拒）。
+  - 租约失效后恢复：持有人消失 → 租约到期接管（attempt 2）→ 回答 → 恢复 → succeeded。
+- 阶段内回归：p02_03 13/13、p02_04 5/5、p02_05 11/11、p02_06 10/10（竞态改判取消侧后 9/9 条件分支收敛，accept 获胜分支由 B1 确定性用例覆盖）、p02_07 7/7、p02_08 17/17。
+- 交付物对齐计划：最小运行器 `minimal_flow.py`、任务表与队列 `scheduler.py` + `jobs_models.py`、问题恢复机制 `answers.py` + `worker.py`、故障集成用例 `p02_06/p02_07/p02_08_*`、实测记录 `docs/technical-validation.md`。
+- MySQL checkpoint 满足要求（P02-01 子进程重启恢复 + P02-08 三窗口强杀扫描均通过），无需替代方案。
+
+### P02-08（2026-11-01 通过）
+
+- 强杀/重启扫描 `backend/tests/p02_08_verify_kill_windows.py` RESULT: PASS（17/17；执行子进程 `backend/tests/p02_08_worker_proc.py`，父进程按 MARK 行同步后 TerminateProcess 强杀、新进程接管）：
+  - 窗口一 start 执行中强杀（0.2~2.4s 七档，覆盖查询完成前后/问题创建前后/checkpoint 提交前后/waiting 落库前后）：接管后一律 waiting_user、问题恰 1 行 open、user_question 恰 1 条、无未终态任务；随后回答→恢复→succeeded 且 run_finished 恰一次。0.2~1.5s 由接管进程幂等重放完成，1.9s 起原进程杀死前已完成（接管空转）。
+  - 窗口二 答案接受事务中强杀（20~250ms 五档）：原子性成立——要么问题 open 且零恢复任务（父进程重新接受成功），要么问题 answered 且恰 1 个恢复任务，无半提交；两种状态均收敛 succeeded。
+  - 窗口三 resume 执行中强杀（100~900ms 五档，覆盖 interrupt 消费前后/load-details 中途/final 落库前后）：接管对账后一律 succeeded、输出正确、run_finished 与 user_question_resolved 各恰一次。
+- 为支撑窗口扫描加固运行器（全部回归通过）：start_run/resume_run/execute_resume_job 对账化——终态直接回放、interrupt 已挂起则收敛 waiting 不重复执行图、final 已存在则收敛 succeeded、问题已回答则 run_workflow 任务不介入图执行；事件发布幂等守卫（user_question/user_question_resolved/run_finished/error 按 payload 关键字段查重，重放不重复发布）。
+
+### P02-07（2026-11-01 通过）
+
+- Worker 执行循环 `backend/app/modules/worker.py`（enqueue_run / execute_job / run_worker_once）：领取→执行→完成；run_workflow 执行到 interrupt 即任务完成，等待完全持久化在问题行 + checkpoint，Worker 不持租约轮询；resume_run 按 P02-05 语义执行（含 running 崩溃窗口对账：interrupt 未消费→幂等重放、图已完成未落库→收敛 succeeded、图停中途→continue_run 从 checkpoint 续跑）；异常经 release_or_fail 按 attempt 重排队。
+- 在线验收 `backend/tests/p02_07_verify_worker_slot.py` RESULT: PASS（7/7）：任务在 waiting_user 即完成（job succeeded、租约 NULL）；等待窗口 5 次空转轮询工具查询计数 0 且运行保持 waiting_user；持有人消失→租约失效→新 Worker 接管（attempt 2）幂等重放（问题恰 1 行、user_question 恰 1 条）→回答→恢复→succeeded 全链路；确定性构造两个崩溃窗口（running+interrupt 未消费→重放 resume；running+图已完成未落库→收敛 succeeded）均通过。
+
+### P02-06（2026-11-01 通过）
+
+- 取消语义 `cancel_run`（`backend/app/modules/answers.py`）：与 accept_answer 同序加锁（先问题行后运行行）串行化竞态；取消 → open 问题齐 cancelled、Run cancelled+finished_at、queued 恢复任务作废、run_finished{cancelled} 一次；已领取的恢复任务由 Worker 侧状态校验拒绝（execute 返回 cancelled 无事可做）；重复取消幂等 duplicate；终态不可取消/不可 resume；已回答问题阻断取消（答案已形成有效结果）。
+- 在线验收 `backend/tests/p02_06_verify_cancel_race.py` RESULT: PASS（10/10）：取消基础语义 4 项 + 已回答阻断取消 + 双线程 barrier 竞态恰一个有效结果（本轮回答获胜全链路：恢复任务执行至 succeeded）+ 回答已被接受且任务已领取后取消被拒且恢复照常执行 + 已取消运行上的恢复任务 noop。
+- 首跑失败与修复：取消后问题状态为 cancelled，重复取消被"全部非 open 即拒绝"误判为"问题已回答"——改为仅 answered 状态拒绝、cancelled+运行已取消幂等返回 duplicate；同时修复脚本在预期异常路径未回滚会话导致 FOR UPDATE 锁泄漏（表象为清理 DELETE 1205 锁等待超时，隔离探针证明锁模式本身无争用后定位到锁泄漏）。
+
+### P02-05（2026-11-01 通过）
+
+- 答案接受与恢复执行 `backend/app/modules/answers.py`：accept_answer 行锁问题行 → 归属/状态/答案规范校验 → 问题置 answered + resume_run 任务（幂等键 `resume:{question_id}`）同一事务一次提交；同答案重复=duplicate（不产生第二个任务）、不同答案=AnswerConflict；非本人/非 waiting_user 拒绝。
+- execute_resume_job：Run succeeded→already_done（窗口重试不重复推进，run_finished 恰一次）；cancelled→cancelled noop；仅"有效 interrupt"（checkpoint 存在、停在 ask 节点、待恢复项与目标任务一致）才恢复；interrupt 失效 → fail-closed：Run failed + error.invalid_interrupt + error 事件，任务终态失败，不伪造成功。
+- 在线验收 `backend/tests/p02_05_verify_answers.py` RESULT: PASS（11/11，真实 MySQL checkpoint + DB2Rest）：接受+任务同事务；重复/冲突/越权/非等待态拒绝；Worker 领取执行 succeeded（Company AA + Beer×100/Plums×30）；执行后任务重排队再领 → already_done；accept 后 delete_thread 模拟 checkpoint 丢失 → invalid_interrupt fail-closed。
+- 测试要点修正：REPEATABLE READ 下读回断言前必须先结束当前事务快照（session.commit()），仅 expire_all 不足；ORM 实体断言改用列查询避免身份映射旧值。
+
+### P02-04（2026-11-01 通过）
+
+- 问题持久化与幂等（`minimal_flow.ensure_question`）：question_id = `run_id:node_id:sequence_no` 唯一约束；列齐备（node/seq/owner/kind/text/options/response_schema `{"type":"string","enum":["details","summary"]}`/snapshot_hash/interrupt_id `ask-detail:1`/status）；interrupt 载荷与问题行 question_id 对账。
+- 在线验收 `backend/tests/p02_04_verify_questions.py` RESULT: PASS（5/5）：重放（delete_thread 后重跑 start_run，模拟 checkpoint 在 interrupt 提交前丢失）→ 问题行仍恰一条、同 id、状态 open，user_question 事件不重复（run_started 可重复），interrupt_count=1；随后作答 → succeeded、问题 answered 恰一次。
+
+### P02-03（2026-11-01 通过）
+
+- 最小运行器 `backend/app/modules/minimal_flow.py`（minimal-order-flow/v1）：
+  - 图：load-order（orders+customers 真实查询，经 run_query_database 唯一入口，actor 授权在内编译）→ ask-user（ask-detail 节点，interrupt 提问"需要订单明细还是摘要？"）→ 条件路由（details→load-details：order_details+products；summary→直接 build-output）→ build-output。
+  - 状态机与事件名对齐契约：queued→running→waiting_user→running→succeeded；run_started / run_step_updated（步骤行即步骤更新）/ user_question / user_question_resolved / run_finished；run_events 按 task 单调 sequence（唯一约束兜底并发，冲突重算）。
+  - 运行内容快照与步骤结果：Run.inputs（flow 版本+order_id+actor）+ content_hash（sha256 流程版本）；每节点一行 run_steps（同 run+node 的 running 行原地更新——interrupt 后节点重放是同一次执行的延续，不新增行），output_summary/error/起止时间齐全。
+  - 工具调用经 asyncio.run 走异步适配层（Worker 线程模型 + 同步图 + 同步 saver；P05 若转 async Agent 再评估）。
+- 在线验收 `backend/tests/p02_03_verify_flow.py` RESULT: PASS（13/13，真实 MySQL checkpoint + 真实 DB2Rest）：A 查 30 号订单 → waiting_user（interrupt 载荷与问题行 question_id 对账一致，checkpoint 落库）；回答 details → succeeded，输出 Company AA + Beer×100/Dried Plums×30，步骤恰 4 行、事件恰 4 条、问题 answered；回答 summary → 不执行 load-details 直接输出；B 查 30 → 不提问直接 not_found 完成（授权在工具入口强制）、零问题行；无效回答在 resume 入口被拒且运行保持 waiting_user 可重新回答。验收后清理全部运行行与 checkpoint。
+- 首跑发现并修复：步骤记录原按 (run,node,index) 唯一+冲突更新，但 running→succeeded 两次调用各自取新 index 导致重复行、resume 重放 ask 节点又多一行；改为绑定同 (run,node) 的 running 行原地更新后步骤恰每节点一行。
+
+### P02-02（2026-11-01 通过）
+
+- 任务队列实现 `backend/app/modules/scheduler.py`（真实 MySQL，双连接验收）：
+  - 原子领取：`SELECT ... FOR UPDATE SKIP LOCKED` 选行（`status=queued` 或 `running 且 lease_expires_at<=NOW()`，FIFO by created_at）后按领取条件 UPDATE 翻转持有权；时间基准一律 MySQL 服务器时间，避免应用时钟偏差。
+  - 所有权保护：每次领取 `ownership+1`；续租/完成/失败/重排队全部带 `claimed_by+ownership+running` 条件，被接管后旧 Worker 写入 rowcount=0。
+  - 幂等入队：同 idempotency_key 返回既有任务；非重复键冲突（如外键）原样抛出，不误吞。
+  - 失败处置 `release_or_fail`：attempt < max_attempts 回 queued 可重领，否则终态 failed 并记录 last_error。
+- 在线验收 `backend/tests/p02_02_verify_scheduler.py` RESULT: PASS（13/13）：幂等入队单行；a 领取后新鲜租约内 b 领取不到；持有者续租推后租约、非持有者续租被拒；租约过期后 b 接管（ownership/attempt 各 +1）；接管后 a 的 complete/renew/fail 三种写入全被拒而 b 成功（旧 Worker 不能覆盖新 Worker 状态）；FIFO 顺序；双线程重叠事务并发领取 4 任务恰一次（2+2 unique=4）；max_attempts=3 内 requeued/requeued/failed 且 attempt 1/2/3。用后按幂等键前缀清理任务行。
+- 回归 `backend/tests/test_scheduler.py` 4 passed（幂等入队/接管+旧写拒绝/重排队至终态/外键错误不误吞）；后端全套 pytest 36 passed。
+- 附带修复：`jobs_models.py` 导入 `runtime_models` 注册 runs 外键目标表（此前单独使用 Job 模型会 NoReferencedTableError）。
+
+### P02-01（2026-11-01 通过）
+
+- 版本锁定核验：安装版本与 `backend/requirements.txt` 钉死版本逐一一致（langgraph 1.2.19 / langgraph-checkpoint 4.3.1 / langgraph-checkpoint-mysql 3.0.0 / pymysql 1.1.2 / langchain 1.4.7 / langchain-core 1.7.3）；`pip check` 无冲突。
+- 在线验收 `backend/tests/p02_01_verify_checkpointer.py` RESULT: PASS（8/8，真实 MySQL）：
+  - 初始化：`saver.setup()` 连调两次幂等，四张 checkpoint 表齐全（checkpoints/checkpoint_blobs/checkpoint_writes/checkpoint_migrations）。
+  - 保存：真实 LangGraph 运行至 interrupt，checkpoints 表按 thread 落 3 行。
+  - 读取：get_state 读回暂停点（next=('ask',) 且有 tasks）。
+  - 重启恢复：独立子进程（新解释器、新连接、重新编译图）读回同一暂停点并 `Command(resume="summary")` 继续到完成——比 P00 预检（同进程新图实例）更强，模拟真实 Worker 重启。
+  - 清理：`delete_thread` 后该 thread checkpoint 行归零。
 
 ### P01 阶段验收（2026-11-01 通过）
 
@@ -131,6 +207,9 @@ P01 演示数据与 DB2Rest 查询 —— 已全部通过（2026-11-01）。下�
 
 ## 关键文件
 
+- P02 实测记录：`docs/technical-validation.md`
+- P02 验证脚本：`backend/tests/p02_01_verify_checkpointer.py`、`p02_02_verify_scheduler.py`、`p02_03_verify_flow.py`、`p02_04_verify_questions.py`、`p02_05_verify_answers.py`、`p02_06_verify_cancel_race.py`、`p02_07_verify_worker_slot.py`、`p02_08_worker_proc.py`（子进程执行器）、`p02_08_verify_kill_windows.py`（强杀扫描）、`p02_acceptance.py`（阶段验收汇总）、`test_scheduler.py`（单元）
+- P02 运行器与队列：`backend/app/modules/minimal_flow.py`（最小流程/运行器/对账）、`answers.py`（答案接受/取消/恢复执行）、`worker.py`（执行循环）、`scheduler.py`（领取/租约/所有权）、`jobs_models.py`
 - P01 验证脚本：`backend/tests/p01_verify_baseline.py`（P01-01 账号隔离与订单 30 锚点）、`backend/tests/p01_02_verify_gateway.py`（网关鉴权与隔离）、`backend/tests/p01_03_verify_catalog.py`（目录与网关一致性）、`backend/tests/p01_04_verify_query_tool.py`（query_database 全链路）、`backend/tests/p01_05_verify_scopes.py`（A/B 授权隔离）、`backend/tests/p01_06_verify_cases.py`（订单 30 与四类异常案例）、`backend/tests/p01_07_verify_demo_data.py`（合成库存/工单）、`backend/tests/p01_08_verify_mapping.py`（O1001 映射可执行验收）、`backend/tests/p01_09_verify_grants_reset.py`（受限授权与重置）、`backend/tests/test_data_catalog.py`、`backend/tests/test_query_database.py`、`backend/tests/test_authorization.py`（单元）
 - P01-08 映射说明：`docs/northwind.md`《O1001 演示映射与测试身份》章节
 - P01-07/P01-09 演示数据：`scripts/demo/init_work1_demo.py`（幂等初始化 + `--reset` 仅重置自建样例，均只作用于 work1_demo）
@@ -175,11 +254,11 @@ P01 演示数据与 DB2Rest 查询 —— 已全部通过（2026-11-01）。下�
 
 ## 尚未通过或被阻塞的验收项
 
-无（P00、P01 全部通过；真实模型测试按计划在 P04 进行）。
+无（P00–P02 全部通过；真实模型测试按计划在 P04 进行）。
 
 ## 下一项任务与执行入口
 
-P02-01 验证并锁定 MySQL checkpoint 适配器与 LangGraph 兼容版本；核对初始化、保存、读取与重启恢复行为。入口：`backend/tests/p02_01_verify_checkpointer.py`（版本核对 + setup 幂等 + 独立子进程 `--resume-phase` 重启恢复）；适配器基类 `backend/app/infrastructure/checkpointer.py`（P00 已修复排序规则冲突）。
+P03-01 建立 users、auth_sessions 与必要授权表（Alembic 迁移），初始化一个默认管理员；普通用户由管理 API 创建，不开放公开注册。随后 P03-02 登录/退出/密码哈希/会话过期失效/凭据重置（初始化账号不写死可公开使用的默认密码）。入口：`backend/app/modules/`（新建 identity 模块）+ `backend/migrations/`；P02 测试身份（X-Debug-User）在 P03-04 替换为正式执行上下文。
 
 ## 新增或修改的技术决策及原因
 
@@ -194,6 +273,12 @@ P02-01 验证并锁定 MySQL checkpoint 适配器与 LangGraph 兼容版本；�
 - 授权范围编译收敛在 run_query_database 单一入口（而非各调用方自行注入）：P01-05 首版曾在调用方编译，HTTP 端点漏注入导致 A 头请求返回全表 48 行——重构为入口内编译后所有路径（HTTP 端点/服务层/授权层白名单推导）统一强制。
 - order_details 授权用 order_id 白名单而非宽放行：RSQL 无子查询，白名单经 scoped orders 查询推导并进程内缓存（northwind 静态只读）；超 in 上限或推导截断均 fail-closed 403。
 - 演示数据重置采用 `init_work1_demo.py --reset`（仅 DELETE work1_demo 两表后重建固定种子）而非 TRUNCATE/DROP：语句范围显式排除 northwind 与应用库，重置后以表指纹（COUNT+SUM(id)）实测证明未受影响；幂等 upsert 与 reset 两种模式并存，前者修值不删行、后者可清掉测试遗留行。
+- 关键文件补充：P02 队列 `backend/app/modules/scheduler.py`、P02 验证脚本 `backend/tests/p02_01_verify_checkpointer.py`、`backend/tests/p02_02_verify_scheduler.py`、回归 `backend/tests/test_scheduler.py`。
+- P02-02 技术决策：租约判定用 MySQL `NOW()` 而非应用时钟（多进程时钟偏差不可控）；领取用 `FOR UPDATE SKIP LOCKED`（并发领取不互相等待也不重复发任务）；所有权=单调递增整数而非随机 token（接管次数可观测，条件更新可直接比较）；失败重试与终态判定收敛在 `release_or_fail` 一处（attempt 由领取动作递增，避免调用方自行计数）。
+- P02-05 技术决策：答案接受与恢复任务入队同一应用事务（WAL 语义），窗口重试靠任务幂等键 + execute 侧 already_done 对账，而非分布式锁；interrupt 有效性三条件（checkpoint 存在/停在 ask/待恢复项匹配）不满足即 fail-closed 失败，不做"猜测恢复"。
+- P02-06 技术决策：取消与回答同序加锁（先问题行后运行行）串行化竞态，"先到者形成唯一有效结果"由状态校验闭环（取消后问题 cancelled→回答被拒；回答后问题 answered→取消被拒），无需额外仲裁表。
+- P02-07/08 技术决策：等待用户=任务终态完成（不持槽、不轮询、零请求），等待态完全持久化（问题行+checkpoint+Run 状态）；崩溃恢复一律"先对账后执行"（读 checkpoint 实际进度决定回放/收敛/续跑），事件发布按 payload 关键字段幂等去重——比"盲目从头重跑"少副作用，比"仅状态标记"能覆盖更多窗口。
+- 验收脚本读取断言值用列查询（`select(Job.attempt)`）而非 ORM 属性：同会话身份映射在 expire_on_commit=False 下会返回过期对象属性，多次重领同一任务时引用是同一 Python 对象。
 - Node 采用本地 `.tools\nodejs`（v22.23.4）而非系统安装：系统 PATH 无 Node，离线环境从 npmmirror 引导，避免污染系统环境；所有脚本优先使用该目录。
 - pip 使用阿里云镜像、npm 使用 npmmirror：pypi.org 与 registry.npmjs.org 在当前网络不可达（TLS 拦截）。依赖版本全部锁定到 `backend/requirements.txt`。
 - `pytest` 锁定 8.4.1（9.x 与 pytest-asyncio 1.2.0 冲突）；`structlog` 25.5.0（镜像最新）；`langchain` 采用 1.4.7（镜像可用版本）。
