@@ -19,6 +19,7 @@ from typing import Callable
 from sqlalchemy import select
 
 from app.infrastructure.db import session_scope
+from app.infrastructure.errors import PermissionDeniedError
 from app.modules.tools.data_catalog import ResourceSpec
 from app.modules.tools.query_database import (
     IN_LIST_MAX,
@@ -92,6 +93,20 @@ def get_actor_scope(user_id: str) -> ActorScope | None:
             description=f"{row.username}: {len(customers)} 个授权客户",
             registered=True,
         )
+
+
+def require_actor_scope(user_id: str) -> ActorScope:
+    """解析执行上下文，不可解析（不存在/停用/无授权范围）即 403 fail-closed。
+
+    P03-05 起新请求入口与各复查点共用：用户不存在、账号停用或客户范围为空
+    都拿不到执行上下文——授权的失效延迟最长为一次请求。
+    """
+    scope = get_actor_scope(user_id)
+    if scope is None:
+        raise PermissionDeniedError(
+            "用户不存在、已停用或无授权范围", detail="actor_unresolvable"
+        )
+    return scope
 
 
 def _in_condition(column: str, ids: frozenset[int]) -> QueryFilter:

@@ -10,8 +10,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.infrastructure.errors import PermissionDeniedError
-from app.modules.tools.authorization import get_actor_scope, unrestricted_actor
+from app.modules.tools.authorization import require_actor_scope, unrestricted_actor
 from app.modules.tools.query_database import (
     QueryDatabaseInput,
     QueryDatabaseResult,
@@ -30,13 +29,6 @@ class AdminQueryBody(QueryDatabaseInput):
 @router.post("/query-database", response_model=QueryDatabaseResult)
 async def query_database(body: AdminQueryBody) -> QueryDatabaseResult:
     """结构化查询演示业务库（demo-business）。错误统一走 {"error":{code,...}} 信封。"""
-    if body.actor_user_id:
-        actor = get_actor_scope(body.actor_user_id)
-        if actor is None:
-            raise PermissionDeniedError(
-                "目标用户不存在、已停用或无授权范围", detail="actor_unresolvable"
-            )
-    else:
-        actor = unrestricted_actor()
+    actor = require_actor_scope(body.actor_user_id) if body.actor_user_id else unrestricted_actor()
     query = QueryDatabaseInput(**body.model_dump(exclude={"actor_user_id"}))
     return await run_query_database(query, actor=actor)

@@ -3,11 +3,15 @@
 - `accept_answer`：行锁问题行 → 校验归属/状态/答案规范 → 问题置 answered + 写入
   resume_run 恢复任务（幂等键 resume:{question_id}）**同一事务一次提交**；
   同答案重复提交=幂等成功不产生第二个任务；不同答案=冲突拒绝。
+  P03-05：接受/取消前复查执行上下文（get_actor_scope）——账号停用或授权收回
+  即拒绝（AnswerRejected），等待中的运行保持可恢复（冻结而非销毁）。
 - `execute_resume_job`：Worker 侧执行恢复任务。只有"有效 interrupt"才恢复：
   checkpoint 存在、停在 ask 节点、待恢复 interrupt 的问题与目标任务一致；
   Run 已 succeeded=任务效果已达成（重复提交不重复推进，直接完成）；
   interrupt 失效（checkpoint 丢失/无待恢复项/问题不匹配）= fail-closed：
   Run 置 failed + error 事件，任务终态失败，不伪造成功。
+  P03-05：恢复执行前复查执行上下文——停用/授权收回后不能借 checkpoint 继续，
+  Run 置 failed + error=actor_unavailable（同 invalid_interrupt 的 fail-closed 语义）。
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ from app.modules.jobs_models import Job
 from app.modules.ownership import ensure_owned
 from app.modules.runtime_models import Run, RunEvent, UserQuestion
 from app.modules.scheduler import enqueue_job_in_tx
+from app.modules.tools.authorization import get_actor_scope
 
 CHOICES = flow.ASK_CHOICES
 
@@ -60,6 +65,10 @@ def accept_answer(
         owner_user_id=question.owner_user_id, actor_user_id=owner_user_id,
         what="问题", exc_factory=AnswerRejected,
     )
+    # P03-05：提交答案前复查执行上下文——停用/授权收回即拒绝，问题保持 open，
+    # 重新启用后同一运行仍可回答（冻结而非销毁）
+    if get_actor_scope(owner_user_id) is None:
+        raise AnswerRejected("账号已停用或授权已收回，不能提交答案")
     if answer not in CHOICES:
         raise AnswerRejected(f"答案必须是 {CHOICES} 之一")
 
@@ -112,6 +121,9 @@ def cancel_run(session: Session, *, run_id: str, owner_user_id: str) -> dict:
             owner_user_id=q.owner_user_id, actor_user_id=owner_user_id,
             what="运行", exc_factory=AnswerRejected,
         )
+    # P03-05：取消前复查执行上下文（与 accept 同一冻结语义）
+    if get_actor_scope(owner_user_id) is None:
+        raise AnswerRejected("账号已停用或授权已收回，不能取消运行")
     if any(q.status == "answered" for q in questions):
         raise AnswerRejected("问题已回答，取消不再生效")
 
@@ -182,30 +194,22 @@ def execute_resume_job(saver, session: Session, job: Job) -> str:
     if run.status == "failed":
         return "failed_noop"  # 已按 invalid_interrupt 终态失败，不再推进
 
+    # P03-05：恢复执行前复查执行上下文——停用/授权收回后不能借 checkpoint 继续：
+    # 运行终态失败（error=actor_unavailable），绝不伪造成功，也不静默挂起
+    if get_actor_scope(run.owner_user_id) is None:
+        flow.fail_run_with_error(session, run_id, code="actor_unavailable",
+                                 payload={"question_id": question_id})
+        session.commit()
+        return "actor_unavailable"
+
     app = flow.build_flow(saver)
     pending = _pending_interrupt(app, run_id, question_id)
 
     if run.status == "waiting_user":
         if pending is None:
             # fail-closed：checkpoint 丢失/无待恢复项/问题不匹配 —— 不允许恢复
-            seq = (session.execute(
-                select(RunEvent.sequence).where(RunEvent.task_id == run_id)
-                .order_by(RunEvent.sequence.desc()).limit(1)
-            ).scalar() or 0) + 1
-            session.execute(
-                Run.__table__.update().where(Run.id == run_id).values(
-                    status="failed",
-                    error={"code": "invalid_interrupt", "question_id": question_id},
-                    finished_at=dt.datetime.utcnow())
-            )
-            if not flow.event_exists(run_id, "error", code="invalid_interrupt",
-                                     question_id=question_id):
-                session.add(RunEvent(
-                    id=uuid.uuid4().hex, task_id=run_id, run_id=run_id,
-                    sequence=seq,
-                    event_type="error",
-                    payload={"code": "invalid_interrupt", "question_id": question_id},
-                ))
+            flow.fail_run_with_error(session, run_id, code="invalid_interrupt",
+                                     payload={"question_id": question_id})
             session.commit()
             return "invalid_interrupt"
         flow.resume_run(saver, run_id=run_id, answer=answer)

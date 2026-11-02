@@ -435,9 +435,36 @@ def continue_run(saver, *, run_id: str) -> dict:
     return {"run_id": run_id, "status": "succeeded", "output": final}
 
 
+def fail_run_with_error(session: Session, run_id: str, *, code: str,
+                        payload: dict | None = None) -> None:
+    """持锁事务内把运行终态失败并幂等发布 error 事件（不提交，由调用方统一提交）。
+
+    P02-05 invalid_interrupt 与 P03-05 执行上下文复查共用；事件按
+    (task, error, code+关键字段) 查重，崩溃重放不重复发布。
+    """
+    from app.modules.runtime_models import Run, RunEvent
+
+    body = {"code": code, **(payload or {})}
+    seq = (session.execute(
+        select(RunEvent.sequence).where(RunEvent.task_id == run_id)
+        .order_by(RunEvent.sequence.desc()).limit(1)
+    ).scalar() or 0) + 1
+    session.execute(
+        Run.__table__.update().where(Run.id == run_id).values(
+            status="failed", error=body, finished_at=dt.datetime.utcnow())
+    )
+    if not event_exists(run_id, "error", **body):
+        session.add(RunEvent(
+            id=uuid.uuid4().hex, task_id=run_id, run_id=run_id,
+            sequence=seq, event_type="error", payload=body,
+        ))
+
+
 def create_run(*, order_id: int, actor_user: str) -> str:
     from app.modules.runtime_models import Run
+    from app.modules.tools.authorization import require_actor_scope
 
+    require_actor_scope(actor_user)  # P03-05：新请求入口复查（停用/无授权即拒绝建运行）
     run_id = uuid.uuid4().hex
     session = _new_session()
     try:
@@ -500,6 +527,15 @@ def start_run(saver, *, run_id: str) -> dict:
             result = {"run_id": run_id, "status": run.status, "noop": True}
             session.commit()
             return result
+        # P03-05：新执行前复查执行上下文——账号停用或授权收回即终态失败，
+        # 不执行图、不伪造结果（已 waiting 的问题由 accept/resume 侧复查冻结/失败）
+        from app.modules.tools.authorization import get_actor_scope
+
+        if get_actor_scope(inputs["actor_user"]) is None:
+            fail_run_with_error(session, run_id, code="actor_unavailable")
+            session.commit()
+            return {"run_id": run_id, "status": "failed",
+                    "error": {"code": "actor_unavailable"}}
         session.execute(
             update(Run).where(Run.id == run_id).values(status="running")
         )

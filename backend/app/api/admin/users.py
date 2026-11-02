@@ -1,7 +1,8 @@
-"""管理端用户维护 API（P03-04）：创建/查询用户、替换客户范围、重置口令。
+"""管理端用户维护 API（P03-04 创建/查询/范围/重置口令；P03-05 账号启停）。
 
 全部经管理台路由级会话守卫（require_admin_access：管理台用途会话 + 管理员角色；
-变更操作同时做来源白名单校验）。账号启停在 P03-05 落地。
+变更操作同时做来源白名单校验）。停用即撤销目标全部会话并失效授权缓存——
+旧会话、旧执行上下文都不能继续操作。
 """
 
 from __future__ import annotations
@@ -47,6 +48,15 @@ class ReplaceScopesBody(BaseModel):
 
 class ResetPasswordBody(BaseModel):
     password: str | None = Field(default=None, min_length=12, max_length=256)
+
+
+class SetStatusBody(BaseModel):
+    status: str = Field(pattern="^(active|disabled)$")
+
+
+class SetStatusResponse(BaseModel):
+    user: UserView
+    revoked_sessions: int  # 本次停用撤销的会话数（重复停用为 0）
 
 
 def _view(session, user: models.User) -> UserView:
@@ -108,6 +118,23 @@ async def replace_scopes(
         service.replace_customer_scope(db, user_id=user_id, customer_ids=body.customer_ids)
         db.commit()
         return _view(db, user)
+
+
+@router.put("/{user_id}/status", response_model=SetStatusResponse)
+async def set_status(
+    user_id: str, body: SetStatusBody, admin: models.User = Depends(require_admin_session)
+) -> SetStatusResponse:
+    """账号启停（P03-05）：停用撤销全部会话 + 失效授权缓存；不允许停用自己。"""
+    with session_scope() as db:
+        _get_user_or_404(db, user_id)
+        user, revoked = service.set_user_status(
+            db,
+            actor_user_id=admin.id,
+            actor_role=admin.role,
+            target_user_id=user_id,
+            status=body.status,
+        )
+        return SetStatusResponse(user=_view(db, user), revoked_sessions=revoked)
 
 
 @router.post("/{user_id}/reset-password")

@@ -17,7 +17,12 @@ from dataclasses import dataclass
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.infrastructure.errors import ConflictError, PermissionDeniedError, ValidationAppError
+from app.infrastructure.errors import (
+    ConflictError,
+    NotFoundError,
+    PermissionDeniedError,
+    ValidationAppError,
+)
 from app.modules.identity import models
 from app.modules.identity.passwords import generate_password, hash_password, validate_password_strength
 
@@ -143,6 +148,64 @@ def get_customer_scope(session: Session, user_id: str) -> list[int]:
         .order_by(models.UserCustomerScope.customer_id)
     ).scalars().all()
     return list(rows)
+
+
+def set_user_status(
+    session: Session,
+    *,
+    actor_user_id: str,
+    actor_role: str,
+    target_user_id: str,
+    status: str,
+) -> tuple[models.User, int]:
+    """管理员启停账号（P03-05）；返回 (用户, 本次撤销的会话数)。
+
+    停用即撤销该用户全部会话（reason=account_disabled——不能借旧会话继续操作）
+    并失效授权层缓存（ActorScope 解析与订单白名单立即 fail-closed）；
+    重新启用只翻状态，会话需重新登录建立。重复设置同一状态幂等（撤销数为 0）。
+    不允许停用自己：管理台会话随停用被撤销，自停将造成管理台自锁。
+    """
+    from sqlalchemy import update
+
+    from app.modules.identity import sessions as identity_sessions
+    from app.modules.tools.authorization import invalidate_actor_cache
+
+    if actor_role != models.ROLE_ADMIN:
+        raise PermissionDeniedError("仅管理员可启停账号")
+    if status not in models.USER_STATUSES:
+        raise ValidationAppError(f"非法状态 {status}", detail=f"allowed={models.USER_STATUSES}")
+    if status == models.STATUS_DISABLED and target_user_id == actor_user_id:
+        raise ConflictError("不能停用自己的账号", detail="self_disable_forbidden")
+
+    user = session.execute(
+        select(models.User)
+        .where(models.User.id == target_user_id)
+        .with_for_update()
+        # 身份映射里的旧对象属性可能是过期值（expire_on_commit=False 不刷新），
+        # 不刷新会把状态翻转误判成幂等无操作——停用侧读到旧 active 值尤其危险
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if user is None:
+        raise NotFoundError("用户不存在", detail="user_not_found")
+
+    revoked = 0
+    if user.status != status:
+        # 显式列 UPDATE（与 change_own_password 同一写侧纪律）；updated_at 由列级 onupdate 补
+        session.execute(
+            update(models.User)
+            .where(models.User.id == target_user_id)
+            .values(status=status)
+        )
+        if status == models.STATUS_DISABLED:
+            # revoke_user_sessions 内部提交：状态翻转与会话撤销同一原子事务
+            revoked = identity_sessions.revoke_user_sessions(
+                session, user_id=target_user_id, reason="account_disabled"
+            )
+        else:
+            session.commit()
+        invalidate_actor_cache(target_user_id)
+    session.refresh(user)
+    return user, revoked
 
 
 def change_own_password(

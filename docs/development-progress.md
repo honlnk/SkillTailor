@@ -5,7 +5,7 @@
 
 ## 当前阶段和任务
 
-P03 身份认证与权限服务 —— 进行中：P03-01、P03-02、P03-03、P03-04 已于 2026-11-01 通过；下一项 P03-05（账号启停与状态复查）。
+P03 身份认证与权限服务 —— 进行中：P03-01 ~ P03-05 已于 2026-11-01 通过；下一项 P03-06（两端登录页面与路由状态恢复）。
 
 ## 已通过阶段
 
@@ -13,9 +13,23 @@ P03 身份认证与权限服务 —— 进行中：P03-01、P03-02、P03-03、P0
 - [x] P01 演示数据与 DB2Rest 查询（2026-11-01 通过，P01-01 ~ P01-09 全部任务 + 阶段验收）
 - [x] P02 Worker 与中断恢复技术验证（2026-11-01 通过，P02-01 ~ P02-08 全部任务 + 阶段验收）
 
-提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P03 进行中提交 a5e281f（P03-01 身份表迁移与 identity 模块）、00949e3（P03-02 会话生命周期与凭据重置）、4a50fee（P03-03 会话用途分离、安全 Cookie 与 CSRF 来源检查）。P00 基线 2e5ea37。
+提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P03 进行中提交 a5e281f（P03-01 身份表迁移与 identity 模块）、00949e3（P03-02 会话生命周期与凭据重置）、4a50fee（P03-03 会话用途分离、安全 Cookie 与 CSRF 来源检查）、f347df2（P03-04 正式执行上下文与统一对象归属）。P00 基线 2e5ea37。
 
 ## 本次完成内容
+
+### P03-05（2026-11-01 通过）
+
+- 账号启停服务 `identity.service.set_user_status`：仅管理员；停用即撤销目标全部会话（reason=account_disabled，同一事务原子提交）并失效授权层缓存；启用只翻状态、不复活已撤销会话（须重新登录）；重复设置同一状态幂等（撤销数 0）；不允许停用自己（409 self_disable_forbidden——管理台会话随停用被撤销，自停即自锁）。锁定读带 populate_existing（见首跑教训②）。
+- 管理端 API `PUT /api/admin/users/{user_id}/status`（require_admin_session）：返回 UserView + 本次撤销会话数；404/401/409 语义与既有维护 API 一致。
+- 执行上下文复查点（get_actor_scope 每次现查身份表，停用/范围清空都解析为 None=fail-closed）：
+  - 新请求：`minimal_flow.create_run` 入口 require_actor_scope——停用/无授权不能建运行（403 actor_unresolvable）；
+  - 任务执行：`start_run` 对账后在执行图之前复查——停用/授权收回即终态失败（failed + error=actor_unavailable + error 事件恰一次），不执行图、不伪造结果；
+  - 回答/取消：`accept_answer`/`cancel_run` 在归属校验后复查——停用期间拒绝（AnswerRejected），等待中的运行与 open 问题冻结而非销毁，重新启用后同一运行仍可回答并恢复完成；
+  - 恢复：`execute_resume_job` 在终态对账后、读 checkpoint 前复查——已回答的恢复任务在停用后不借 checkpoint 继续（运行 failed + actor_unavailable，重放 failed_noop 幂等）。
+- 共享失败助手 `minimal_flow.fail_run_with_error`（持锁事务内终态失败 + 按 payload 关键字段幂等发布 error 事件，不提交）；P02-05 的 invalid_interrupt 分支重构为同一助手。
+- `authorization.require_actor_scope`：解析执行上下文或 403 fail-closed，管理台代理查询端点改用（语义与 P03-04 一致）。
+- 回归与验收（真实 MySQL + 真实 HTTP + 真实 checkpoint）：新增 `tests/test_account_status.py` 5 passed（启停会话级联与代理查询、守卫矩阵、建/启运行复查、冻结→重新启用→同运行完成、已回答后停用不借 checkpoint）；在线验收 `tests/p03_05_verify_account_status.py` RESULT: PASS（21/21）；全套 pytest 75 passed；受影响回归 p02_03 13/13、p02_04 5/5、p02_05 11/11、p02_06 10/10、p02_07 7/7、p02_08 17/17、p02_acceptance 4/4、p01_05 15/15、p03_02 32/32、p03_04 13/13；残留 users=0、auth_sessions=0、user_customer_scopes=0。
+- 首跑发现与修正（重要）：① 停用后重新启用走 HTTP 仍 403——set_user_status 的 with_for_update 读返回身份映射旧对象（expire_on_commit=False 不刷新属性），旧 active 值把状态翻转误判成幂等无操作；锁定读加 execution_options(populate_existing=True) 强制按锁行刷新（读侧与 P02/P03-02 写侧同一纪律）；② 测试断言运行终态必须用列查询：运行推进由 flow 自己的会话落库，测试会话身份映射里的 Run 对象是旧值。
 
 ### P03-04（2026-11-01 通过）
 
@@ -263,6 +277,7 @@ P03 身份认证与权限服务 —— 进行中：P03-01、P03-02、P03-03、P0
 - P01 验证脚本：`backend/tests/p01_verify_baseline.py`（P01-01 账号隔离与订单 30 锚点）、`backend/tests/p01_02_verify_gateway.py`（网关鉴权与隔离）、`backend/tests/p01_03_verify_catalog.py`（目录与网关一致性）、`backend/tests/p01_04_verify_query_tool.py`（query_database 全链路）、`backend/tests/p01_05_verify_scopes.py`（A/B 授权隔离）、`backend/tests/p01_06_verify_cases.py`（订单 30 与四类异常案例）、`backend/tests/p01_07_verify_demo_data.py`（合成库存/工单）、`backend/tests/p01_08_verify_mapping.py`（O1001 映射可执行验收）、`backend/tests/p01_09_verify_grants_reset.py`（受限授权与重置）、`backend/tests/test_data_catalog.py`、`backend/tests/test_query_database.py`、`backend/tests/test_authorization.py`（单元）
 - P01-08 映射说明：`docs/northwind.md`《O1001 演示映射与测试身份》章节
 - P01-07/P01-09 演示数据：`scripts/demo/init_work1_demo.py`（幂等初始化 + `--reset` 仅重置自建样例，均只作用于 work1_demo）
+- P03-05 账号启停：`backend/app/modules/identity/service.py` set_user_status、`backend/app/api/admin/users.py` PUT /{id}/status、复查点 `minimal_flow.py`（create_run/start_run/fail_run_with_error）与 `answers.py`（accept/cancel/execute_resume_job）、验收 `backend/tests/p03_05_verify_account_status.py`、回归 `backend/tests/test_account_status.py`
 - P03-04 执行上下文：`backend/app/modules/tools/authorization.py`（身份表 ActorScope + 缓存失效）、`backend/app/modules/ownership.py`（统一归属校验）、`backend/app/api/admin/users.py`（用户维护 API）、测试基座 `backend/tests/actor_harness.py`、验收 `backend/tests/p03_04_verify_context.py`、回归 `backend/tests/test_authorization.py` / `test_admin_users.py`
 - P03-02 会话与认证：`backend/app/modules/identity/sessions.py`、`backend/app/api/auth.py`、验收 `backend/tests/p03_02_verify_auth.py`、回归 `backend/tests/test_auth.py`
 - P03-01 身份模块：`backend/app/modules/identity/`（models/passwords/service/bootstrap）、`backend/migrations/versions/5f7632725ca7_p03_identity_tables.py`、验收 `backend/tests/p03_01_verify_identity.py`、回归 `backend/tests/test_identity.py`
@@ -311,10 +326,11 @@ P03 身份认证与权限服务 —— 进行中：P03-01、P03-02、P03-03、P0
 
 ## 下一项任务与执行入口
 
-P03-05 实现账号启停：管理端启停 API；新请求、任务执行与恢复时重新检查账号状态和授权；停用后不能借旧会话或 checkpoint 继续操作。入口：`backend/app/modules/identity/service.py`（status 变更 + 会话撤销）、`backend/app/api/admin/users.py`、`backend/app/modules/tools/authorization.py`（get_actor_scope 已查 status，需在任务执行/恢复路径补复查点）、`backend/app/modules/{worker,answers,minimal_flow}.py`。
+P03-06 两端登录页面及路由状态恢复：user-web(5173) 与 admin-web(5174) 登录页（/api/auth/login + 安全 Cookie 会话）、登录后路由守卫与刷新恢复（/api/user/me、/api/auth/me）、退出与首登强制改密；普通用户请求管理接口必须被服务端拒绝（后端已就绪，补前端证据）。入口：`apps/user-web/src`、`apps/admin-web/src`、`packages/api-client/src/{client,endpoints}.ts`。
 
 ## 新增或修改的技术决策及原因
 
+- P03-05 技术决策：停用=会话级联撤销（reason=account_disabled）+ 授权缓存失效 + 复查点 fail-closed 三层叠加——旧会话被撤销、即使漏撤销 authenticate 仍按账号状态拒绝、执行上下文解析为 None；等待中（未回答）的运行冻结而非销毁（accept/cancel 拒绝、问题保持 open，重新启用后同一运行可继续），已回答待恢复的运行在恢复复查失败时终态 failed（error=actor_unavailable）——绝不伪造成功也不静默挂起，与 P02-05 invalid_interrupt 同一 fail-closed 语义；禁止自停（管理台唯一管理员自停即自锁，恢复需 CLI bootstrap 新管理员）；启停幂等语义=同状态重复设置返回当前状态、撤销数 0。
 - P03-04 技术决策：执行上下文以 user_id 为主键解析（用户名可变、id 不变）；ActorScope 不做长生命周期缓存（每次解析现查身份表，仅 order_id 白名单做进程内缓存并在范围替换时失效）——授权变更的最长生效延迟=一次 HTTP 请求；管理台代理查询用请求体 actor_user_id 而非自定义头（可校验、可审计、进 OpenAPI 契约）；对象归属校验收敛 ensure_owned 单点、异常类型注入，服务层错误契约不因 HTTP 层引入而漂移；测试身份全部走真实用户与授权行（create_user + scopes），彻底删除静态映射，越权用例成为真实行级所有权验证。
 - P03-02 技术决策：会话令牌 256 位 secrets 一次性下发、库中仅 sha256（失窃不可逆推）；登录失败统一 login_failed 且未知用户走哑 argon2（不泄露账号存在性、耗时一致）；本人改密保留当前会话、撤销其余，管理员重置撤销全部（对应"管理员已知凭据变化"更强的语义）；用户端/管理台会话以 purpose 域隔离，跨域令牌一律 401；关键列写更新用显式 UPDATE 而非 ORM 属性赋值（expire_on_commit=False 下身份映射旧对象同值赋值不产生脏标记，会漏写列——实测踩中并回归锁死）。
 - P03-01 技术决策：口令用 argon2id（argon2-cffi 默认参数，自带随机盐）；会话令牌只存 sha256 哈希、原始令牌仅下发客户端（库泄露不可复用会话）；授权范围用独立表 user_customer_scopes 而非 JSON 列（P03-04 可按 user_id 直接 JOIN 出 ActorScope，且授权变更可审计）；bootstrap 幂等语义=「同名已存在即跳过、绝不重置口令」，生成口令仅控制台一次性展示并强制首登重置——满足"不写死可公开使用的默认密码"；MySQL 迁移 downgrade 不先删外键依赖索引（错误 1553），直接 DROP TABLE 由引擎连带清理。
