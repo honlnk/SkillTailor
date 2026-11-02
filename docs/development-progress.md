@@ -5,7 +5,7 @@
 
 ## 当前阶段和任务
 
-P04 Provider 配置与模型用量 —— 进行中：P04-04 已于 2026-11-02 通过（统一模型调用入口，真实 DeepSeek 兼容端点流式/工具调用/取消在线验证）；下一项 P04-05（model_calls 落库）。
+P04 Provider 配置与模型用量 —— 进行中：P04-05 已于 2026-11-02 通过（model_calls 落库：真实流式调用计量入真实 MySQL，精确 Fraction 金额与数据库唯一约束幂等）；下一项 P04-07（流式采集/取消超时处理/归属/不完整金额展示）。
 
 ## 已通过阶段
 
@@ -14,9 +14,17 @@ P04 Provider 配置与模型用量 —— 进行中：P04-04 已于 2026-11-02 �
 - [x] P02 Worker 与中断恢复技术验证（2026-11-01 通过，P02-01 ~ P02-08 全部任务 + 阶段验收）
 - [x] P03 身份认证与权限服务（2026-11-02 通过，P03-01 ~ P03-06 全部任务 + 阶段验收）
 
-提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P03 进行中提交 a5e281f（P03-01 身份表迁移与 identity 模块）、00949e3（P03-02 会话生命周期与凭据重置）、4a50fee（P03-03 会话用途分离、安全 Cookie 与 CSRF 来源检查）、f347df2（P03-04 正式执行上下文与统一对象归属）、4ae1025（P03-05 账号启停与执行上下文复查点）、21a2905（P03-06 两端登录页面与路由状态恢复）、1901ada（P03 阶段验收记录）。P04 进行中提交 86cce50（--no-ff 合并 codex/usage-billing：P04-06/P04-07 纯用量计费内核，合入前审查代码与 11 项内核测试、合入后全套 pytest 86 passed）、cbc1dab（P04-01 Provider 配置修订/价格修订/单行指针与 DeepSeek 模板）、e006204（P04-01 进度记录）、a145eaa（P04-02 Key 服务端加密保存）、855cf4e（P04-02 进度记录）、294a4ad（P04-03 保存/连接测试/明确切换 + 真实 DeepSeek 兼容验证）、49cc883（P04-03 进度记录）、1971855（P04-04 统一模型调用入口 + 真实端点流式/工具/取消验证）。P00 基线 2e5ea37。
+提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P03 进行中提交 a5e281f（P03-01 身份表迁移与 identity 模块）、00949e3（P03-02 会话生命周期与凭据重置）、4a50fee（P03-03 会话用途分离、安全 Cookie 与 CSRF 来源检查）、f347df2（P03-04 正式执行上下文与统一对象归属）、4ae1025（P03-05 账号启停与执行上下文复查点）、21a2905（P03-06 两端登录页面与路由状态恢复）、1901ada（P03 阶段验收记录）。P04 进行中提交 86cce50（--no-ff 合并 codex/usage-billing：P04-06/P04-07 纯用量计费内核，合入前审查代码与 11 项内核测试、合入后全套 pytest 86 passed）、cbc1dab（P04-01 Provider 配置修订/价格修订/单行指针与 DeepSeek 模板）、e006204（P04-01 进度记录）、a145eaa（P04-02 Key 服务端加密保存）、855cf4e（P04-02 进度记录）、294a4ad（P04-03 保存/连接测试/明确切换 + 真实 DeepSeek 兼容验证）、49cc883（P04-03 进度记录）、1971855（P04-04 统一模型调用入口 + 真实端点流式/工具/取消验证）、322536a（P04-04 进度记录）、9771ca0（P04-05 model_calls 落库 + 真实调用计量在线验证）。P00 基线 2e5ea37。
 
 ## 本次完成内容
+
+### P04-05（2026-11-02 通过）
+
+- 迁移 `backend/migrations/versions/7c2f1a90e4d3_p04_model_calls_metering.py`（真实 work1 库已 upgrade，alembic_version=7c2f1a90e4d3）：model_calls 每次实际模型请求一行，id=唯一调用 ID（主键唯一约束即"重复保存同一次请求"去重的最终机制，不用纯函数重复计算代替数据库幂等）；列含尝试序号（CHECK>=1）、用途、归属（普通用户 user_id / 系统 is_system，CHECK 互斥——系统调用不带普通用户）、任务与逻辑步骤标识、Provider 修订（id+修订号）、价格修订来源、实际/响应模型、状态（枚举 CHECK）、错误码、起止时间、首块延迟、usage 归一化五列+完整标志+问题清单+原始 JSON、价格快照逐列（币种/单位/模式/四价 DECIMAL(24,12)）、金额分子/分母整数字符串（内核 Amount 的 Fraction 持久化）、计费问题清单；索引（user_id,created_at）/修订/任务。
+- 服务 `backend/app/modules/models/call_log.py`：build_call_row 经合入内核 normalize_usage（协议 deepseek_chat；attempt 未成功即使带部分 usage 也记 usage_not_final → 不完整）与 calculate_cost；final_amount 仅在用量与价格完整可计时非 NULL，known_amount 恒保留可计部分，价格快照缺失记 price_snapshot_missing——不完整/中断/取消绝不落确定的零（P04-07 展示规则的基础）。record_call_result 逐 attempt 落库（重试是真实新请求，分别计量、独立 call_id）；同 call_id 重复保存复用既有行，并发重复由保存点内主键冲突兜底。附 row_final/known_amount 取值与按币种精确 Fraction 汇总（任一不完整该币种 final 即待确定 NULL）。
+- `model_entry.CallContext` 增加 step_ref（逻辑步骤追踪；不参与计量唯一键，多次实际请求不共用计量键）。
+- 回归 `backend/tests/test_call_log.py` 7 passed（真实 MySQL，临时用户/Provider 用后即删）：完整调用金额与测试内独立 Fraction 重算一致；重试两行独立计量、失败行 final/known 均 NULL；取消行不完整且 known>0（非零）；重复保存单行 + 绕过服务的原始重复插入被主键约束直接拒绝（IntegrityError）；价格缺失待确定；混合归属被 CHECK 拒绝（用真实用户专测 CHECK 而非外键）；USD/CNY 分币种汇总正确（不完整币种 final=NULL）。后端全套 pytest 139 passed；alembic check 无新迁移操作。
+- 在线验收 `.tmp/p04_05_verify_call_log.py` 全部通过（真实 DeepSeek 兼容端点流式调用 → 真实 MySQL 落库，Key 运行时注入临时修订、验收后删除，不回显）：成功行 usage 归一化 in=12/out=17/hit=0/miss=12 完整无 issue、价格快照 USD cache_split 0.30/1.20/0.006、final=known=3/125000 与独立重算一致；真实取消行（首增量后取消）记 usage_missing,usage_not_final 等不完整、final NULL 且 amount_issues 保留待确定原因；重复保存两次后库内仍 2 行；USD 汇总 count=2/incomplete=1/final=NULL/known=3/125000；清理后 model_calls=0、providers 仅模板。
 
 ### P04-04（2026-11-02 通过）
 
@@ -340,6 +348,7 @@ P04 Provider 配置与模型用量 —— 进行中：P04-04 已于 2026-11-02 �
 
 ## 关键文件
 
+- P04-05 model_calls 落库：`backend/app/modules/models/call_log.py`（build_call_row/record_call_result/币种汇总）、`backend/migrations/versions/7c2f1a90e4d3_p04_model_calls_metering.py`、回归 `backend/tests/test_call_log.py`
 - P04-04 统一模型调用入口：`backend/app/modules/models/model_entry.py`（PinnedModelConfig/CallContext/ModelEntry.chat/AttemptRecord/build_entry/pin_current_config）、回归 `backend/tests/test_model_entry.py` / `test_model_entry_pinning.py`
 - P04-03 连接测试与管理 API：`backend/app/modules/models/connection_test.py`、`backend/app/api/admin/providers.py`、回归 `backend/tests/test_connection_test.py` / `test_provider_admin_api.py`
 - P04-02 Key 加密：`backend/app/modules/models/keycrypto.py`（Fernet v1 信封 + sha256 指纹 + fail-closed）、回归 `backend/tests/test_provider_keys.py`
@@ -396,11 +405,11 @@ P04 Provider 配置与模型用量 —— 进行中：P04-04 已于 2026-11-02 �
 
 ## 尚未通过或被阻塞的验收项
 
-无（P00–P03 全部通过；P04 已通过 P04-01 ~ P04-04，真实模型测试在线验证通过）。
+无（P00–P03 全部通过；P04 已通过 P04-01 ~ P04-05，真实模型测试在线验证通过）。
 
 ## 下一项任务与执行入口
 
-P04-05 按计划 §3 P04 执行：model_calls 落库——每次实际模型请求（含重试的每个 attempt，P04-04 已在 AttemptRecord 提供 call_id/尝试序号/状态/usage/时间戳）记录唯一调用 ID、尝试序号、普通用户与用途（CallContext）、任务、模型、Provider 修订、状态、usage 与价格快照；金额用内核 Amount 的 Fraction 分子/分母整数字符串持久化；重复保存同一次请求以数据库唯一约束去重（不能用纯函数重复计算代替数据库幂等）。Key 仍从 zcode Provider 配置（`C:\Users\Administrator\.zcode\v2\provider_config.json`，new-provider/deepseek-v4.1-flash；注意 modelOrder 首位不是 DeepSeek 模型）运行时读取，不回显不落盘。入口：`backend/app/modules/models/model_entry.py`（AttemptRecord/ModelCallResult）、`provider_models.py`（model_calls 表已在 P04-01 建表，需核对列与快照形态）、`usage_billing/`（normalize_usage/calculate_cost）。
+P04-07 按计划 §3 P04 执行（zcode 侧）：流式采集、取消/超时处理、调用落库与归属接线——聊天/流程运行经统一入口时把 ModelCallResult 落 model_calls（P04-05 的 record_call_result），usage 缺失/中断/取消/价格不完整时标记不完整与待确定金额（列与内核规则已就绪，不得展示确定零）；连接测试归属系统管理（CallContext(is_system=True, purpose="connection_test")），不混入普通用户。随后 P04-08 管理台 Provider 页面（含用量展示与不含密钥的测试记录）。Key 仍从 zcode Provider 配置（`C:\Users\Administrator\.zcode\v2\provider_config.json`，new-provider/deepseek-v4.1-flash；modelOrder 首位不是 DeepSeek 模型）运行时读取，不回显不落盘。入口：`backend/app/modules/models/model_entry.py`、`call_log.py`、`connection_test.py`、`backend/app/api/admin/providers.py`。
 
 ## 新增或修改的技术决策及原因
 
