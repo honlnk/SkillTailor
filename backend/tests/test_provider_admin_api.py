@@ -167,6 +167,117 @@ def test_explicit_switch_and_invariants(env):
     assert r.status_code == 401
 
 
+def test_model_calls_usage_view(env):
+    """P04-08 用量视图：完整计价行有精确金额、不完整/无价行为待确定（final NULL），
+    归属用户名与系统标识可见，响应不携带内容类字段。"""
+    import uuid as uuid_mod
+    from dataclasses import replace
+    from datetime import datetime, timedelta, timezone
+    from decimal import Decimal as D
+
+    from app.modules.models import call_log
+    from app.modules.models import provider_service as svc
+    from app.modules.models.model_entry import (
+        AttemptRecord,
+        CallContext,
+        ModelCallResult,
+        PinnedModelConfig,
+    )
+
+    session, prefix, client, headers = env
+    provider = _create_provider(client, headers, f"{prefix}-prov")
+    pid = provider["provider_id"]
+    r = client.post(f"/api/admin/providers/{pid}/config-revisions", headers=headers, json={
+        "base_url": "https://model.invalid.example", "model": "deepseek-v4.1-flash",
+        "timeout_ms": 15000, "max_retries": 1,
+    })
+    rev_id = r.json()["revision"]["revision_id"]
+    r = client.post(f"/api/admin/providers/{pid}/price-revisions", headers=headers, json={
+        "model": "deepseek-v4.1-flash", "currency": "USD", "unit_tokens": 1000000,
+        "input_mode": "cache_split", "cache_hit_price": "0.006",
+        "cache_miss_price": "0.30", "output_price": "1.20",
+    })
+    price_id = r.json()["price_revision"]["price_revision_id"]
+
+    revision = session.get(pmodels.ProviderRevision, rev_id)
+    price_row = session.get(pmodels.PriceRevision, price_id)
+    snapshot = svc.snapshot_from_row(price_row)
+    pinned = PinnedModelConfig(
+        provider_id=pid, provider_name=provider["name"], revision_id=rev_id,
+        revision_no=revision.revision_no, base_url=revision.base_url,
+        model=revision.model, timeout_ms=revision.timeout_ms,
+        max_retries=revision.max_retries, price_revision_id=price_id)
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    usage = {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150,
+             "prompt_cache_hit_tokens": 10, "prompt_cache_miss_tokens": 90}
+    ok_call = ModelCallResult(
+        pinned=pinned, context=CallContext(purpose="chat", user_id=session_user_id(session, prefix)),
+        attempts=[AttemptRecord(call_id=str(uuid_mod.uuid4()), attempt_no=1, status="succeeded",
+                                responded_model="deepseek-v4.1-flash", finish_reason="stop",
+                                started_at=now, finished_at=now + timedelta(seconds=2),
+                                usage=usage, request_id="chatcmpl-1")])
+    cancelled_call = ModelCallResult(
+        pinned=pinned, context=CallContext(purpose="chat", user_id=session_user_id(session, prefix)),
+        attempts=[AttemptRecord(call_id=str(uuid_mod.uuid4()), attempt_no=1, status="cancelled",
+                                error_code="cancelled", started_at=now,
+                                finished_at=now + timedelta(seconds=1), usage=None)])
+    system_call = ModelCallResult(
+        pinned=replace(pinned, price_revision_id=None),
+        context=CallContext(purpose="connection_test", is_system=True),
+        attempts=[AttemptRecord(call_id=str(uuid_mod.uuid4()), attempt_no=1, status="succeeded",
+                                responded_model="deepseek-v4.1-flash", finish_reason="stop",
+                                started_at=now, finished_at=now + timedelta(seconds=2),
+                                usage=usage, request_id="chatcmpl-2", step_ref="basic")])
+    for result, snap in ((ok_call, snapshot), (cancelled_call, snapshot), (system_call, None)):
+        call_log.record_call_result(session, result, price_snapshot=snap)
+    session.commit()
+
+    r = client.get("/api/admin/model-calls", headers=headers, params={"limit": 200})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    rows = [c for c in body["calls"] if c["provider_id"] == pid]
+    assert len(rows) == 3
+    # 响应不含内容类字段（业务内容不出现在计量视图）
+    assert all("content" not in c and "tool_calls" not in c and "usage_raw" not in c
+               for c in body["calls"])
+    by_purpose = {}
+    for c in rows:
+        by_purpose.setdefault(c["purpose"], []).append(c)
+    chat_rows = by_purpose["chat"]
+    ok_row = next(c for c in chat_rows if c["status"] == "succeeded")
+    cancelled_row = next(c for c in chat_rows if c["status"] == "cancelled")
+    # 完整计价行：精确小数金额（0.30*90 + 1.20*50 + 0.006*10)/1e6 = 0.08706/1000... 精确值
+    assert ok_row["amount"]["final"] == "0.00008706"
+    assert ok_row["amount"]["currency"] == "USD" and ok_row["usage"]["complete"] is True
+    assert ok_row["username"] and ok_row["is_system"] is False
+    # 取消行：待确定（final None），usage 不完整
+    assert cancelled_row["amount"]["final"] is None
+    assert cancelled_row["usage"]["complete"] is False
+    # 系统行：用户名空、金额待确定且带原因
+    sys_row = by_purpose["connection_test"][0]
+    assert sys_row["is_system"] is True and sys_row["username"] is None and sys_row["user_id"] is None
+    assert sys_row["amount"]["final"] is None and sys_row["amount"]["issues"]
+    # 汇总：USD 组含不完整 → final None；未知币种组（无价系统行）也存在
+    assert body["summary"]["USD"]["incomplete"] >= 1 and body["summary"]["USD"]["final"] is None
+    assert body["summary"]["USD"]["count"] >= 2
+    assert "未知币种" in body["summary"]
+    # limit 参数生效
+    r = client.get("/api/admin/model-calls", headers=headers, params={"limit": 1})
+    assert len(r.json()["calls"]) == 1
+    # 无凭据拒绝
+    r = client.get("/api/admin/model-calls")
+    assert r.status_code == 401
+
+
+def session_user_id(session, prefix: str) -> str:
+    """env fixture 的临时管理员也是计量归属可用的真实用户（用户行已存在）。"""
+    row = session.execute(
+        select(models.User.id).where(models.User.username.like(f"{prefix}%"))
+        .order_by(models.User.username)).scalars().first()
+    assert row
+    return row
+
+
 def test_connection_test_endpoint(env, monkeypatch):
     session, prefix, client, headers = env
     provider = _create_provider(client, headers, f"{prefix}-prov")

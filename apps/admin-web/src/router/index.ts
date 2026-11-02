@@ -24,6 +24,12 @@ export const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
+      path: '/providers',
+      name: 'admin-providers',
+      component: () => import('../views/ProvidersView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/:pathMatch(.*)*',
       name: 'not-found',
       component: () => import('../views/NotFoundView.vue'),

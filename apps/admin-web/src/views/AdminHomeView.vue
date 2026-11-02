@@ -45,6 +45,9 @@ async function logout() {
       <AppButton @click="logout">退出登录</AppButton>
     </template>
     <PageHeader title="管理台" description="用户、Provider 与用量管理（P03 起逐阶段开放）" />
+    <p class="admin-home__nav">
+      <RouterLink :to="{ name: 'admin-providers' }">Provider 管理与用量费用 →</RouterLink>
+    </p>
     <section class="admin-home__panel">
       <h2 class="admin-home__section">用户列表（GET /api/admin/users）</h2>
       <p v-if="loading" class="admin-home__hint">加载中…</p>
@@ -76,6 +79,14 @@ async function logout() {
 </template>
 
 <style scoped>
+.admin-home__nav {
+  margin: 0 0 14px;
+  font-size: 14px;
+}
+.admin-home__nav a {
+  color: #2563eb;
+  text-decoration: none;
+}
 .admin-home__who {
   font-size: 13px;
   color: #111827;
