@@ -1,10 +1,12 @@
-"""用户端会话路由（P05-03 写入 / P05-04 读取、事件流与快照）。
+"""用户端会话路由（P05-03 写入 / P05-04 读取、事件流与快照 / P05-07 停止）。
 
 写路径的完整语义在 app.modules.conversations.service：
 - 同一会话任务串行：进行中（queued/running/waiting_user）提交下一轮 → 409
   conversation_busy；
 - 答案只能经 questions/{id}/answers 提交——普通消息提交（输入框草稿）不构成
   答案；
+- 停止：POST /conversations/{id}/stop——waiting_user/queued 直接终态取消，
+  running 返回 stopping（停止中，节点边界收敛），取消传播未终态子运行；
 
 读取侧（P05-04）：会话列表/快照、运行详情、事件游标补发与 SSE 流
 （Last-Event-ID 即 sequence；重要状态先持久化再通知——流只发布已落库事件）。
@@ -71,6 +73,17 @@ async def submit_answer(
         return service.accept_conversation_answer(
             session, conversation_id=conversation_id,
             question_id=question_id, owner_user_id=user.id, answer=body.answer)
+
+
+@router.post("/conversations/{conversation_id}/stop")
+async def stop_conversation(
+    conversation_id: str,
+    user: models.User = Depends(require_user_session),
+) -> dict:
+    """停止当前任务：queued/waiting_user 即时取消，running 返回 stopping。"""
+    with session_scope() as session:
+        return service.stop_conversation(
+            session, conversation_id=conversation_id, owner_user_id=user.id)
 
 
 @router.get("/conversations")

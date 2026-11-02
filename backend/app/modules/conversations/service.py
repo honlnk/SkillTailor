@@ -1,4 +1,4 @@
-"""P05-03 会话服务：建会话、提交消息（同会话任务串行）、接受问题答案。
+"""P05-03 会话服务：建会话、提交消息（同会话任务串行）、接受问题答案、停止任务。
 
 - 提交在会话行锁内完成四件事（同一事务一次提交）：写 user 消息、建
   kind=conversation_task 的 Run（queued）、首条消息命名会话、入队
@@ -9,6 +9,11 @@
 - 答案接受与 P02-05 同语义：行锁问题行 → 归属/状态/choices 校验 → 问题置
   answered + conversation_resume 任务入队，同一事务提交；同答案重复=幂等成功，
   不同答案=冲突。P03-05：提交答案前复查执行上下文（停用/授权收回即拒绝）。
+- 停止（P05-07）：与答案接受以相同顺序加锁（先问题行、后运行行），竞态串行化
+  后恰有一方生效。waiting_user/queued 直接终态 cancelled（开放问题失效、
+  未领取任务作废）；running 只落取消请求（cancel_requested_at），由执行器在
+  节点边界收敛 cancelled——返回 stopping。取消传播：未终态子运行
+  （parent_task_id 指向本任务）一并按同规则处理。
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.infrastructure.errors import AppError, NotFoundError, ValidationAppError
 from app.modules.conversations.models import Conversation, ConversationMessage
+from app.modules.jobs_models import Job
 from app.modules.ownership import ensure_owned
 from app.modules.runtime_models import Run, RunEvent, UserQuestion
 from app.modules.scheduler import enqueue_job_in_tx
@@ -32,6 +38,7 @@ CONVERSATION_RUN_JOB = "conversation_run"
 CONVERSATION_RESUME_JOB = "conversation_resume"
 
 ACTIVE_RUN_STATUSES = ("queued", "running", "waiting_user")
+TERMINAL_RUN_STATUSES = ("succeeded", "cancelled", "failed")
 
 
 class ConversationBusy(AppError):
@@ -53,6 +60,13 @@ class AnswerConflict(AppError):
 
     status_code = 409
     code = "answer_conflict"
+
+
+class StopRejected(AppError):
+    """运行状态不允许停止（已以其他方式结束）。"""
+
+    status_code = 400
+    code = "stop_rejected"
 
 
 def create_conversation(session: Session, *, owner_user_id: str,
@@ -230,6 +244,131 @@ def _accept_conversation_answer(session: Session, *, conversation_id: str,
     )
     session.commit()
     return {"status": "accepted", "question_id": question_id, "job_id": job.id}
+
+
+# ---------------------------------------------------------------- 停止（P05-07）
+
+
+def _next_sequence(session: Session, task_id: str) -> int:
+    return (session.execute(
+        select(func.max(RunEvent.sequence)).where(RunEvent.task_id == task_id)
+    ).scalar_one() or 0) + 1
+
+
+def _cancel_locked_run(session: Session, run: Run) -> str:
+    """取消已持行锁的非终态运行：按状态直接终态或落取消请求。
+
+    返回 cancelled（已终态取消）或 stopping（running 已落请求，等节点边界收敛）。
+    等待问题失效、未领取任务作废、run_finished(cancelled) 先落库再返回——
+    对外推送一律以已落库事件为源。
+    """
+    if run.status == "cancelled":
+        return "cancelled"  # 重复停止幂等
+    if run.status in ("succeeded", "failed"):
+        raise StopRejected(f"运行已结束（{run.status}），不能停止")
+    if run.status == "running":
+        # 执行器持有图执行权：只落请求，节点边界（含恢复点）收敛 cancelled。
+        # 竞态关闭：若执行器正要转入 waiting_user，_after_invoke 会复查本列。
+        run.cancel_requested_at = dt.datetime.utcnow()
+        session.commit()
+        return "stopping"
+    # queued / waiting_user：无执行器持权，事务内直接终态
+    session.execute(
+        UserQuestion.__table__.update()
+        .where(UserQuestion.run_id == run.id, UserQuestion.status == "open")
+        .values(status="cancelled")
+    )
+    session.execute(
+        Job.__table__.update()
+        .where(Job.run_id == run.id, Job.status == "queued")
+        .values(status="cancelled", lease_expires_at=None)
+    )
+    session.execute(
+        Run.__table__.update().where(Run.id == run.id).values(
+            status="cancelled", cancel_requested_at=dt.datetime.utcnow(),
+            finished_at=dt.datetime.utcnow())
+    )
+    session.add(RunEvent(
+        id=uuid.uuid4().hex, task_id=run.id, run_id=run.id,
+        sequence=_next_sequence(session, run.id),
+        event_type="run_finished", payload={"status": "cancelled"},
+    ))
+    session.commit()
+    return "cancelled"
+
+
+def _cancel_child_runs(session: Session, parent_run: Run) -> dict[str, str]:
+    """取消传播：parent_task_id 指向本任务的未终态子运行一并处理。
+
+    返回 {run_id: cancelled|stopping}。子运行按同规则处理：waiting_user/queued
+    直接终态，running 落请求。深度优先（子运行不会再有子运行的环——
+    建链时校验，此处只做终止传播不做环检测）。
+    """
+    outcomes: dict[str, str] = {}
+    children = session.execute(
+        select(Run).where(
+            Run.parent_task_id == parent_run.id,
+            Run.status.in_(ACTIVE_RUN_STATUSES),
+        ).order_by(Run.created_at)
+    ).scalars().all()
+    for child in children:
+        locked = session.execute(
+            select(Run).where(Run.id == child.id).with_for_update()
+        ).scalar_one()
+        if locked.status in TERMINAL_RUN_STATUSES:
+            continue  # 与查询间竞态：以持锁读到的状态为准
+        outcomes[locked.id] = _cancel_locked_run(session, locked)
+    return outcomes
+
+
+def stop_conversation(session: Session, *, conversation_id: str,
+                      owner_user_id: str) -> dict:
+    """停止会话当前任务：取消传播至未终态子运行。
+
+    与 accept_conversation_answer 以相同顺序加锁（先问题行、后运行行），
+    取消与回答竞态串行化后恰有一方生效（P02-06 语义在会话层的对应）。
+    """
+    try:
+        return _stop_conversation(session, conversation_id=conversation_id,
+                                  owner_user_id=owner_user_id)
+    except AppError:
+        session.rollback()
+        raise
+
+
+def _stop_conversation(session: Session, *, conversation_id: str,
+                       owner_user_id: str) -> dict:
+    conversation = load_conversation(session, conversation_id,
+                                     owner_user_id=owner_user_id)
+    active = _active_run(session, conversation_id)
+    if active is None:
+        raise StopRejected("会话没有进行中的任务")
+
+    # 锁序与答案接受一致：先该运行的问题行，后运行行。
+    # populate_existing：锁定的行状态必须以数据库为准（另一请求可能刚提交
+    # 答案），identity map 里的旧对象不可作为判定依据。
+    questions = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == active.id)
+        .with_for_update().execution_options(populate_existing=True)
+    ).scalars().all()
+    for q in questions:
+        ensure_owned(owner_user_id=q.owner_user_id, actor_user_id=owner_user_id,
+                     what="问题", exc_factory=AnswerRejected)
+    run = session.execute(
+        select(Run).where(Run.id == active.id)
+        .with_for_update().execution_options(populate_existing=True)
+    ).scalar_one()
+    ensure_owned(owner_user_id=run.owner_user_id, actor_user_id=owner_user_id,
+                 what="运行", exc_factory=AnswerRejected)
+    # 已回答的问题持有有效结果，取消不再生效（先回答者获胜）
+    if run.status == "waiting_user" and any(
+            q.status == "answered" for q in questions):
+        raise StopRejected("答案已提交，运行正在继续，稍后可再停止")
+
+    outcome = _cancel_locked_run(session, run)
+    children = _cancel_child_runs(session, run)
+    return {"conversation_id": conversation_id, "run_id": run.id,
+            "status": outcome, "child_runs": children}
 
 
 # ---------------------------------------------------------------- 读取与快照（P05-04）

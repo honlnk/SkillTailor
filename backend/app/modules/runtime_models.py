@@ -47,6 +47,8 @@ class Run(Base):
     provider_revision_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
     finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    """取消请求时间（P05-07）：running 先落请求，节点边界收敛 cancelled。"""
+    cancel_requested_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
 
     __table_args__ = (
         Index("ix_runs_status_owner", "status", "owner_user_id"),

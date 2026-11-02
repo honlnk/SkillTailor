@@ -31,9 +31,11 @@ from app.modules.conversations.service import (
     AnswerConflict,
     AnswerRejected,
     ConversationBusy,
+    StopRejected,
     accept_conversation_answer,
     create_conversation,
     list_messages,
+    stop_conversation,
     submit_message,
 )
 from app.modules.identity import models as identity_models
@@ -693,3 +695,290 @@ def test_worker_job_exhaustion_converges_orphaned_run(env, saver, monkeypatch):
     second = submit_message(session, conversation_id=cid,
                             owner_user_id=user.id, content="再来一轮")
     assert second["run_id"] != run_id
+
+
+# ---------------------------------------------------------------- 停止（P05-07）
+
+
+def _request_cancel(session, run_id: str) -> None:
+    """测试辅助：直接落取消请求（等价停止端点对 running 运行的处理）。"""
+    import datetime as _dt
+
+    session.execute(Run.__table__.update().where(Run.id == run_id).values(
+        cancel_requested_at=_dt.datetime.utcnow()))
+    session.commit()
+
+
+def test_stop_waiting_user_cancels_question_and_releases_serial(env, saver, monkeypatch):
+    """等待回答时停止：问题失效、运行终态取消、终态后拒绝再停、串行放行。"""
+    session, user = env["session"], env["user"]
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask1", name="ask_user", arguments=json.dumps({
+                "question": "要明细还是摘要？", "choices": ["明细", "摘要"]}))]),
+    ]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="看订单")
+    _drain_jobs(saver, session)
+    run_id = result["run_id"]
+    assert _run(session, run_id).status == "waiting_user"
+    question = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run_id)).scalar_one()
+
+    stopped = stop_conversation(session, conversation_id=cid, owner_user_id=user.id)
+    assert stopped == {"conversation_id": cid, "run_id": run_id,
+                       "status": "cancelled", "child_runs": {}}
+    session.expire_all()
+    assert _run(session, run_id).status == "cancelled"
+    assert session.get(UserQuestion, question.id).status == "cancelled"  # 旧问题失效
+    assert any(e.event_type == "run_finished" and e.payload["status"] == "cancelled"
+               for e in _events(session, run_id))
+    # 运行已终态取消：不再是进行中的任务，停止被明确拒绝
+    # （_cancel_locked_run 的幂等分支服务于并发持锁窗口）
+    with pytest.raises(StopRejected):
+        stop_conversation(session, conversation_id=cid, owner_user_id=user.id)
+    # 取消后旧问题不能再被回答（A09：先取消者获胜）
+    with pytest.raises(AnswerRejected):
+        accept_conversation_answer(session, conversation_id=cid,
+                                   question_id=question.id,
+                                   owner_user_id=user.id, answer="明细")
+    # 会话串行窗口放行
+    assert submit_message(session, conversation_id=cid,
+                          owner_user_id=user.id, content="下一轮")["run_id"] != run_id
+
+
+def test_stop_queued_run_cancels_job_before_worker(env, saver, monkeypatch):
+    """排队中停止：任务作废不被领取，运行终态取消。"""
+    session, user = env["session"], env["user"]
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="不应执行")]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="跑一下")
+
+    assert stop_conversation(session, conversation_id=cid,
+                             owner_user_id=user.id)["status"] == "cancelled"
+    session.expire_all()
+    job = session.execute(
+        select(Job).where(Job.run_id == result["run_id"])).scalar_one()
+    assert job.status == "cancelled"  # 未领取任务作废
+    assert _run(session, result["run_id"]).status == "cancelled"
+    _drain_jobs(saver, session)  # Worker 不领取已取消任务
+    assert _run(session, result["run_id"]).status == "cancelled"
+    assert not any(e.event_type == "run_started"
+                   for e in _events(session, result["run_id"]))  # 从未执行
+
+
+def test_stop_running_converges_at_node_boundary(env, saver, monkeypatch):
+    """执行中停止：取消请求落在模型调用期间 → 下一节点边界收敛，不再调用模型。"""
+    session, user = env["session"], env["user"]
+    holder: dict = {}
+    calls: list[list[dict]] = []
+
+    def factory(*, actor, run, tools):
+        def chat(messages):
+            calls.append(list(messages))
+            if len(calls) == 1:
+                _request_cancel(session, holder["run_id"])  # 停止落在模型调用中
+                return AgentTurnResult(ok=True, content="", tool_calls=[
+                    ToolCallAggregated(id="q1", name="query_database", arguments=json.dumps(
+                        {"resource": "orders", "query": {}}))])
+            raise AssertionError("取消后不应再次调用模型")
+        return chat
+
+    monkeypatch.setattr(agent_runner, "chat_factory", factory)
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="查询订单")
+    holder["run_id"] = result["run_id"]
+    _drain_jobs(saver, session)
+
+    run = _run(session, result["run_id"])
+    assert run.status == "cancelled"
+    assert len(calls) == 1  # 第二轮模型调用未发生（节点边界先取消）
+    assert any(e.event_type == "run_finished" and e.payload["status"] == "cancelled"
+               for e in _events(session, run.id))
+
+
+def test_stop_landing_during_interrupt_closes_at_waiting_transition(env, saver, monkeypatch):
+    """停止落在中断抛出期间：转等待前复查取消，不留开放问题（竞态关闭）。"""
+    from langgraph.errors import GraphInterrupt
+
+    session, user = env["session"], env["user"]
+    holder: dict = {}
+    real_executor = agent_runner.make_ask_user_executor()
+
+    def executor_with_cancel(name, arguments):
+        _request_cancel(session, holder["run_id"])  # 停止落在 interrupt 抛出前
+        try:
+            return real_executor(name, arguments)  # 正常路径：抛 GraphInterrupt
+        except GraphInterrupt:
+            raise
+
+    monkeypatch.setattr(agent_runner, "make_ask_user_executor",
+                        lambda: executor_with_cancel)
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask1", name="ask_user", arguments=json.dumps({
+                "question": "要明细还是摘要？", "choices": ["明细", "摘要"]}))]),
+    ]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="看订单")
+    holder["run_id"] = result["run_id"]
+    _drain_jobs(saver, session)
+
+    run = _run(session, result["run_id"])
+    assert run.status == "cancelled"
+    # 不留下开放问题（等待转换被取消请求关闭）
+    questions = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run.id)).scalars().all()
+    assert questions == []
+    assert any(e.event_type == "run_finished" and e.payload["status"] == "cancelled"
+               for e in _events(session, run.id))
+
+
+def test_stop_propagates_to_child_runs(env, saver, monkeypatch):
+    """停止传播：未终态子运行（waiting_user/queued）一并取消，子问题失效。"""
+    session, user = env["session"], env["user"]
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask1", name="ask_user", arguments=json.dumps({
+                "question": "要明细还是摘要？", "choices": ["明细", "摘要"]}))]),
+    ]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="看订单")
+    _drain_jobs(saver, session)
+    parent_id = result["run_id"]
+
+    # 合成两个未终态子运行（P06/P07 技能运行形态）：waiting_user（带开放问题）与 queued
+    child_waiting = Run(id=f"{parent_id[:20]}cw", kind="workflow_run",
+                        status="waiting_user", mode="formal",
+                        owner_user_id=user.id, parent_task_id=parent_id)
+    child_queued = Run(id=f"{parent_id[:20]}cq", kind="workflow_run",
+                       status="queued", mode="formal",
+                       owner_user_id=user.id, parent_task_id=parent_id)
+    session.add_all([child_waiting, child_queued])
+    session.flush()
+    session.add(UserQuestion(
+        id=f"{child_waiting.id}:ask:1", run_id=child_waiting.id,
+        task_id=child_waiting.id, node_id="ask", sequence_no=1,
+        owner_user_id=user.id, kind="text", question_text="子运行问题？",
+        status="open", interrupt_id="ask:1"))
+    session.commit()
+
+    stopped = stop_conversation(session, conversation_id=cid, owner_user_id=user.id)
+    assert stopped["status"] == "cancelled"
+    assert stopped["child_runs"] == {child_waiting.id: "cancelled",
+                                     child_queued.id: "cancelled"}
+    session.expire_all()
+    assert _run(session, child_waiting.id).status == "cancelled"
+    assert _run(session, child_queued.id).status == "cancelled"
+    child_question = session.execute(select(UserQuestion).where(
+        UserQuestion.run_id == child_waiting.id)).scalar_one()
+    assert child_question.status == "cancelled"  # 子问题一并失效
+    assert any(e.event_type == "run_finished" and e.payload["status"] == "cancelled"
+               for e in _events(session, child_waiting.id))
+
+
+def test_stop_rejected_after_answer_submitted(env, saver, monkeypatch):
+    """答案已提交（恢复任务排队中）：取消不再生效，先回答者获胜。"""
+    session, user = env["session"], env["user"]
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask1", name="ask_user", arguments=json.dumps({
+                "question": "要明细还是摘要？", "choices": ["明细", "摘要"]}))]),
+        AgentTurnResult(ok=True, content="已按明细处理。"),
+    ]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="看订单")
+    _drain_jobs(saver, session)
+    run_id = result["run_id"]
+    question = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run_id)).scalar_one()
+    assert accept_conversation_answer(session, conversation_id=cid,
+                                      question_id=question.id,
+                                      owner_user_id=user.id,
+                                      answer="明细")["status"] == "accepted"
+
+    with pytest.raises(StopRejected):
+        stop_conversation(session, conversation_id=cid, owner_user_id=user.id)
+    assert _run(session, run_id).status == "waiting_user"  # 未被停止破坏
+
+    _drain_jobs(saver, session)
+    assert _run(session, run_id).status == "succeeded"  # 答案路径照常完成
+
+
+def test_stop_without_active_run_rejected(env):
+    """没有进行中的任务：停止被明确拒绝。"""
+    session, user = env["session"], env["user"]
+    cid = env["new_conversation"]()
+    with pytest.raises(StopRejected):
+        stop_conversation(session, conversation_id=cid, owner_user_id=user.id)
+
+
+def test_stop_terminal_run_rejected(env, saver, monkeypatch):
+    """已成功的运行不能再停止（终态不可取消）。"""
+    session, user = env["session"], env["user"]
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="完成。")]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="跑完")
+    _drain_jobs(saver, session)
+    assert _run(session, result["run_id"]).status == "succeeded"
+    with pytest.raises(StopRejected):
+        stop_conversation(session, conversation_id=cid, owner_user_id=user.id)
+
+
+def test_empty_final_answer_fails_with_empty_result(env, saver, monkeypatch):
+    """空结果区分（P05-07）：无工具调用且空内容 → failed(empty_result)，不落空 assistant 消息。"""
+    session, user = env["session"], env["user"]
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="   ")]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="空跑")
+    _drain_jobs(saver, session)
+
+    run = _run(session, result["run_id"])
+    assert run.status == "failed" and run.error["code"] == "empty_result"
+    assistant = [m for m in list_messages(session, cid, owner_user_id=user.id)
+                 if m.role == "assistant"]
+    assert assistant == []  # 不以成功/空消息伪造结果
+    assert any(e.event_type == "error" and e.payload["code"] == "empty_result"
+               for e in _events(session, run.id))
+
+
+def test_resume_job_rechecks_cancel_request(env, saver, monkeypatch):
+    """恢复点取消复查：答案已接受但停止先到 → 恢复任务不调度新节点，直接收敛取消。"""
+    session, user = env["session"], env["user"]
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask1", name="ask_user", arguments=json.dumps({
+                "question": "要明细还是摘要？", "choices": ["明细", "摘要"]}))]),
+        AgentTurnResult(ok=True, content="不应执行"),
+    ]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="看订单")
+    _drain_jobs(saver, session)
+    run_id = result["run_id"]
+    question = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run_id)).scalar_one()
+    assert accept_conversation_answer(session, conversation_id=cid,
+                                      question_id=question.id,
+                                      owner_user_id=user.id,
+                                      answer="明细")["status"] == "accepted"
+
+    # 恢复任务仍在队列、运行已回 waiting_user：先落取消请求再让 Worker 领取
+    _request_cancel(session, run_id)
+    _drain_jobs(saver, session)
+    run = _run(session, run_id)
+    assert run.status == "cancelled"  # 恢复点复查取消 → 不再执行图
+    assert any(e.event_type == "run_finished" and e.payload["status"] == "cancelled"
+               for e in _events(session, run.id))
+

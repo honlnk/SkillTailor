@@ -436,3 +436,50 @@ def test_sse_reconnect_last_event_id_no_duplicates(env, monkeypatch):
     assert [f["event"] for f in frames] == ["user_question_resolved",
                                             "run_finished"]
     assert frames[0]["data"]["payload"]["answer"] == {"value": "摘要"}
+
+
+# ---------------------------------------------------------------- 停止端点（P05-07）
+
+
+def test_stop_endpoint_waiting_user(env, monkeypatch):
+    """POST /stop：等待回答时停止 → cancelled；问题失效；他人会话 404。"""
+    monkeypatch.setattr(agent_runner, "chat_factory", _fake_chat(
+        _ask_then_done_script()))
+    cid = _new_conversation(env)
+    result = _submit(env, cid, "看订单")
+    _drain(env)  # → waiting_user
+
+    # 他人会话：与提交/回答一致的写路径归属拒绝（answer_rejected），不泄露细节
+    other = env["client"].post(
+        f"/api/user/conversations/{cid}/stop", headers=env["other_headers"])
+    assert other.status_code == 400
+    assert other.json()["error"]["code"] == "answer_rejected"
+
+    response = env["client"].post(
+        f"/api/user/conversations/{cid}/stop", headers=env["headers"])
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "cancelled"
+    assert body["run_id"] == result["run_id"]
+    assert body["child_runs"] == {}
+
+    snapshot = env["client"].get(
+        f"/api/user/conversations/{cid}", headers=env["headers"]).json()
+    assert snapshot["active_run"] is None  # 无进行中任务
+    assert snapshot["open_questions"] == []  # 问题已失效
+
+    # 终态后再次停止：400 明确拒绝
+    again = env["client"].post(
+        f"/api/user/conversations/{cid}/stop", headers=env["headers"])
+    assert again.status_code == 400
+
+
+def test_stop_endpoint_no_active_run(env, monkeypatch):
+    """空闲会话停止：400 + stop_rejected 错误码。"""
+    monkeypatch.setattr(agent_runner, "chat_factory", _fake_chat(
+        _ask_then_done_script()))
+    cid = _new_conversation(env)
+    response = env["client"].post(
+        f"/api/user/conversations/{cid}/stop", headers=env["headers"])
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "stop_rejected"

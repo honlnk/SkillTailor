@@ -11,7 +11,11 @@
   复用，否则按序号新建 run:agent-ask:N）并发布 user_question 事件——工具执行器
   零数据库副作用，任何重放路径都不产生重复问题行；
 - 完成：final_answer 落 assistant 消息 + Run succeeded + run_finished 事件；
-  触达限制/模型错误 → Run failed + error 事件；取消（P05-07 接入）→ cancelled。
+  触达限制/模型错误 → Run failed + error 事件；空 final_answer → failed
+  （empty_result，不允许以成功状态携带空结果，P05-07）；
+  取消（P05-07）：图构建注入 cancel_check（读 runs.cancel_requested_at，
+  节点边界检查），STOP_CANCELLED → cancelled；任务执行入口（start/resume）
+  与 waiting_user 转换前复查取消请求——停止与提问/恢复竞态时以先落库者为准。
 - 已知取舍：多工具并行 ask_user 一次产生多个待回答问题不在本期范围（工具说明
   已约束一次只问一件事）；计量 step_ref=agent-round-N 以单次任务执行为周期计数，
   start/resume 任务的轮次各自从 1 起，task_ref=run_id 保证计量行归属不混淆。
@@ -200,6 +204,38 @@ def _pending_interrupt_for_question(app, run_id: str,
     return None
 
 
+# ---------------------------------------------------------------- 取消检查（P05-07）
+
+
+def _cancel_requested(run_id: str) -> bool:
+    """节点边界取消检查：cancel_requested_at 已落库即要求停止。
+
+    一次性闩锁语义：请求一旦落库不回清，终态后残留标志无副作用。
+    """
+    session = _session_factory()
+    try:
+        value = session.execute(
+            select(Run.cancel_requested_at).where(Run.id == run_id)
+        ).scalar_one_or_none()
+        return value is not None
+    finally:
+        session.close()
+
+
+def _cancel_open_questions(run_id: str) -> None:
+    """取消运行的开放问题（停止与提问竞态时，旧问题失效）。"""
+    session = _session_factory()
+    try:
+        session.execute(
+            UserQuestion.__table__.update()
+            .where(UserQuestion.run_id == run_id, UserQuestion.status == "open")
+            .values(status="cancelled")
+        )
+        session.commit()
+    finally:
+        session.close()
+
+
 # ---------------------------------------------------------------- 图构建
 
 
@@ -213,6 +249,7 @@ def _build_app(saver, *, run: Run, actor: ActorScope):
             ASK_TOOL: make_ask_user_executor(),  # 执行器零数据库副作用
         },
         saver=saver,
+        cancel_check=lambda: _cancel_requested(run.id),  # P05-07 节点边界
     )
 
 
@@ -273,17 +310,38 @@ def _finalize_success(run_id: str, answer: str) -> None:
                    payload={"status": "succeeded"})
 
 
+def _finalize_cancelled(run_id: str) -> None:
+    """终态取消（幂等）：Run cancelled + 开放问题失效 + run_finished 事件。"""
+    set_run(run_id, status="cancelled", finished=True)
+    _cancel_open_questions(run_id)  # 竞态窗口内遗留的开放问题一并失效
+    if not event_exists(run_id, "run_finished", status="cancelled"):
+        emit_event(run_id, "run_finished", run_id=run_id,
+                   payload={"status": "cancelled"})
+
+
 def _consume_finished(run_id: str, values: dict) -> dict:
-    """图已结束：按 stop_reason 收敛终态（幂等）。"""
+    """图已结束：按 stop_reason 收敛终态（幂等）。
+
+    空 final_answer（模型无工具调用且返回空内容）→ failed(empty_result)：
+    失败必须携带错误信封，不允许以成功状态携带空结果（P05-07）。
+    """
     stop = values.get("stop_reason")
     if stop == STOP_COMPLETED:
-        _finalize_success(run_id, values.get("final_answer") or "")
+        answer = (values.get("final_answer") or "").strip()
+        if not answer:
+            session = _session_factory()
+            try:
+                fail_run_with_error(session, run_id, code="empty_result",
+                                    payload={"stop_reason": stop})
+                session.commit()
+            finally:
+                session.close()
+            return {"run_id": run_id, "status": "failed",
+                    "error": {"code": "empty_result"}}
+        _finalize_success(run_id, answer)
         return {"run_id": run_id, "status": "succeeded"}
     if stop == STOP_CANCELLED:
-        set_run(run_id, status="cancelled", finished=True)
-        if not event_exists(run_id, "run_finished", status="cancelled"):
-            emit_event(run_id, "run_finished", run_id=run_id,
-                       payload={"status": "cancelled"})
+        _finalize_cancelled(run_id)
         return {"run_id": run_id, "status": "cancelled"}
     code = _error_code_for(stop, values.get("last_error"))
     session = _session_factory()
@@ -297,9 +355,17 @@ def _consume_finished(run_id: str, values: dict) -> dict:
 
 
 def _after_invoke(app, config, run_id: str, owner_user_id: str) -> dict:
-    """invoke 之后：再停 interrupt → 问题落库 + waiting_user；否则按终态收敛。"""
+    """invoke 之后：再停 interrupt → 问题落库 + waiting_user；否则按终态收敛。
+
+    停止竞态关闭（P05-07）：停止请求可能落在最后一次模型调用期间（节点边界
+    检查已过）——转入 waiting_user 前复查取消请求，命中则不留下开放问题，
+    直接终态取消。
+    """
     snapshot = app.get_state(config)
     if snapshot.next:
+        if _cancel_requested(run_id):
+            _finalize_cancelled(run_id)
+            return {"run_id": run_id, "status": "cancelled"}
         pending = _pending_interrupts(app, config)
         if not pending:
             raise RuntimeError("停在 interrupt 但缺少问题载荷")
@@ -320,6 +386,12 @@ def start_conversation_run(saver, session: Session, run_id: str) -> dict:
     if run.status in TERMINAL_STATUSES:
         session.commit()
         return {"run_id": run_id, "status": run.status, "replayed": True}
+
+    # P05-07：停止请求在恢复点重新校验——取消后不再调度新节点（A09）
+    if run.cancel_requested_at is not None:
+        session.commit()
+        _finalize_cancelled(run_id)
+        return {"run_id": run_id, "status": "cancelled"}
 
     # P03-05：新执行前复查执行上下文——停用/授权收回即终态失败，不执行图
     actor = get_actor_scope(run.owner_user_id)
@@ -380,6 +452,11 @@ def execute_conversation_resume_job(saver, session: Session, job) -> str:
         return "cancelled"
     if run.status == "failed":
         return "failed_noop"
+
+    # P05-07：停止请求在恢复点重新校验——取消后不再调度新节点（A09）
+    if run.cancel_requested_at is not None:
+        _finalize_cancelled(run_id)
+        return "cancelled"
 
     # P03-05：恢复执行前复查执行上下文——停用/授权收回后不能借 checkpoint 继续
     actor = get_actor_scope(run.owner_user_id)
