@@ -1,14 +1,30 @@
 /** 首版端点封装：与后端 API 路由一一对应。 */
 import { ApiClient } from './client'
 import type { ApiError } from './client'
+import { CLOSING_EVENT_TYPES } from './contracts'
 import type {
   EventEnvelope,
+  EventType,
   QueryDatabaseInput,
   QueryDatabaseResult,
-  RunMode,
   RunStatus,
   UserQuestion,
 } from './contracts'
+
+/** 流上可能出现的具名事件类型（与 docs/contracts/runtime.md 事件集一致）。 */
+export const EVENT_LISTENER_TYPES: readonly EventType[] = [
+  'message_delta',
+  'message_completed',
+  'tool_started',
+  'tool_completed',
+  'run_started',
+  'run_step_updated',
+  'user_question',
+  'user_question_resolved',
+  'run_finished',
+  'task_finished',
+  'error',
+]
 
 export interface SessionView {
   session_id: string
@@ -73,184 +89,134 @@ export interface LoginRequest {
   password: string
 }
 
-export interface ConversationSummary {
-  id: string
-  title: string
-  created_at: string
-  updated_at: string
-  has_pending_question: boolean
+/** 会话列表项（GET /api/user/conversations）。 */
+export interface ConversationListItem {
+  conversation_id: string
+  title: string | null
+  updated_at: string | null
+  /** 当前活动运行（queued/running/waiting_user）摘要；无则为 null。 */
+  active_run: { run_id: string; status: RunStatus } | null
+  pending_question_count: number
 }
 
-export interface MessageView {
+/** 会话消息（仅 user/assistant；过程细节在运行事件中）。 */
+export interface ConversationMessageView {
   id: string
-  conversation_id: string
-  role: 'user' | 'assistant' | 'tool'
+  role: 'user' | 'assistant'
   content: string
-  created_at: string
-  /** 工具消息展示所需元数据。 */
-  tool_name?: string
-  tool_status?: 'ok' | 'failed'
-  tool_input_summary?: string
-  tool_result_summary?: string
+  run_id: string | null
+  created_at: string | null
 }
 
-export interface AgentTaskView {
-  id: string
-  conversation_id: string
-  status: RunStatus
-  current_run_id?: string
-  created_at: string
-}
-
-export interface RunStepView {
-  id: string
+/** 运行摘要（GET /api/user/runs/{id} 与快照 active_run 共用）。 */
+export interface RunSummaryView {
   run_id: string
-  node_id: string
-  node_type: string
+  conversation_id: string
+  kind: string
   status: RunStatus
-  started_at?: string
-  finished_at?: string
-  input_summary?: string
-  output_summary?: string
+  error: { code: string; message?: string; [key: string]: unknown } | null
+  output: Record<string, unknown> | null
+  created_at: string | null
+  finished_at: string | null
 }
 
-export interface RunView {
-  id: string
-  task_id?: string
-  skill_revision_id?: string
-  installed_version_id?: string
-  mode: RunMode
-  status: RunStatus
-  inputs: Record<string, unknown>
-  output?: unknown
-  error?: { code: string; message: string; node_id?: string }
-  created_at: string
-  finished_at?: string
-  steps: RunStepView[]
-  pending_question?: UserQuestion
+/** 快照（GET /api/user/conversations/{id}）：刷新/重连的恢复基线。 */
+export interface ConversationSnapshot {
+  conversation_id: string
+  title: string | null
+  updated_at: string | null
+  messages: ConversationMessageView[]
+  /** 活动运行（含事件游标）；无活动运行时后续事件经它接续。 */
+  active_run: (RunSummaryView & { last_sequence: number }) | null
+  open_questions: UserQuestion[]
 }
 
-export interface SkillRevisionView {
-  id: string
-  skill_id: string
-  version: string
-  created_at: string
-  summary?: string
-}
-
-export interface SkillView {
-  id: string
-  name: string
-  description?: string
-  source: 'personal' | 'repository_install'
-  enabled: boolean
-  current_revision?: SkillRevisionView
-  installed_repository_version_id?: string
-  updated_at: string
+/** 事件游标页（GET /api/user/runs/{id}/events）。 */
+export interface RunEventsPage {
+  run: RunSummaryView
+  events: EventEnvelope[]
+  last_sequence: number
+  has_more: boolean
 }
 
 export class UserApi {
   constructor(private readonly api: ApiClient) {}
 
-  // 会话与消息
-  listConversations(): Promise<{ items: ConversationSummary[] }> {
+  // 会话与消息（P05-03/04：写路径经幂等任务串行；读取以快照为基线）
+  listConversations(): Promise<ConversationListItem[]> {
     return this.api.get('/api/user/conversations')
   }
 
-  createConversation(title: string): Promise<ConversationSummary> {
-    return this.api.post('/api/user/conversations', { title })
+  createConversation(title?: string): Promise<{ conversation_id: string; title: string | null }> {
+    return this.api.post('/api/user/conversations', title === undefined ? {} : { title })
   }
 
-  listMessages(conversationId: string): Promise<{ items: MessageView[] }> {
-    return this.api.get(`/api/user/conversations/${conversationId}/messages`)
+  conversationSnapshot(conversationId: string): Promise<ConversationSnapshot> {
+    return this.api.get(`/api/user/conversations/${conversationId}`)
   }
 
-  sendMessage(conversationId: string, content: string, options?: { skill_revision_id?: string; idempotencyKey?: string }) {
-    return this.api.post<{ message: MessageView; task: AgentTaskView }>(
+  /** 提交一轮对话；进行中（queued/running/waiting_user）提交下一轮 → 409 conversation_busy。 */
+  submitMessage(conversationId: string, content: string, options?: { idempotencyKey?: string }): Promise<{ run_id: string; status: RunStatus }> {
+    return this.api.post(
       `/api/user/conversations/${conversationId}/messages`,
-      { content, skill_revision_id: options?.skill_revision_id },
+      { content },
       { idempotencyKey: options?.idempotencyKey },
     )
   }
 
-  getTask(taskId: string): Promise<AgentTaskView> {
-    return this.api.get(`/api/user/tasks/${taskId}`)
+  /** 答案只能经此端点提交；重复同答案 → duplicate，冲突答案 → 409。 */
+  submitAnswer(conversationId: string, questionId: string, answer: string): Promise<{ status: 'accepted' | 'duplicate'; question_id: string; job_id?: string }> {
+    return this.api.post(`/api/user/conversations/${conversationId}/questions/${questionId}/answers`, { answer })
   }
 
-  cancelTask(taskId: string): Promise<AgentTaskView> {
-    return this.api.post(`/api/user/tasks/${taskId}/cancel`, {})
-  }
-
-  /** SSE 订阅；重连时携带 lastEventId。 */
-  subscribeEvents(taskId: string, onEvent: (event: EventEnvelope) => void, lastEventId?: string): EventSource {
-    const base = this.api['config'].baseUrl.replace(/\/$/, '')
-    const suffix = lastEventId ? `?after=${encodeURIComponent(lastEventId)}` : ''
-    const source = new EventSource(`${base}/api/user/tasks/${taskId}/events${suffix}`, { withCredentials: true })
-    source.onmessage = (ev) => {
-      try {
-        onEvent(JSON.parse(ev.data) as EventEnvelope)
-      } catch {
-        // 忽略无法解析的心跳帧
-      }
-    }
-    return source
-  }
-
-  // 问题回答
-  getQuestion(questionId: string): Promise<UserQuestion> {
-    return this.api.get(`/api/user/questions/${questionId}`)
-  }
-
-  answerQuestion(questionId: string, answer: unknown, idempotencyKey?: string): Promise<{ accepted: boolean; reason?: string }> {
-    return this.api.post(`/api/user/questions/${questionId}/responses`, { answer }, { idempotencyKey })
-  }
-
-  // 运行
-  createRun(input: {
-    skill_revision_id?: string
-    installed_version_id?: string
-    mode: RunMode
-    inputs: Record<string, unknown>
-  }, idempotencyKey?: string): Promise<RunView> {
-    return this.api.post('/api/user/runs', input, { idempotencyKey })
-  }
-
-  getRun(runId: string): Promise<RunView> {
+  // 运行与事件
+  getRun(runId: string): Promise<RunSummaryView> {
     return this.api.get(`/api/user/runs/${runId}`)
   }
 
-  listRuns(query?: { status?: RunStatus; conversation_id?: string }): Promise<{ items: RunView[] }> {
-    return this.api.get('/api/user/runs', query)
+  runEvents(runId: string, after = 0, limit = 500): Promise<RunEventsPage> {
+    return this.api.get(`/api/user/runs/${runId}/events`, { after, limit })
   }
 
-  cancelRun(runId: string): Promise<RunView> {
-    return this.api.post(`/api/user/runs/${runId}/cancel`, {})
-  }
-
-  // 技能
-  listSkills(query?: { search?: string; source?: SkillView['source'] }): Promise<{ items: SkillView[] }> {
-    return this.api.get('/api/user/skills', query)
-  }
-
-  getSkill(skillId: string): Promise<SkillView & { revisions: SkillRevisionView[] }> {
-    return this.api.get(`/api/user/skills/${skillId}`)
-  }
-
-  setSkillEnabled(skillId: string, enabled: boolean): Promise<SkillView> {
-    return this.api.post(`/api/user/skills/${skillId}/enabled`, { enabled })
-  }
-
-  deleteSkill(skillId: string): Promise<void> {
-    return this.api.delete(`/api/user/skills/${skillId}`)
-  }
-
-  // 仓库
-  searchRepository(query?: { search?: string }): Promise<{ items: Array<{ skill_id: string; name: string; author: string; description?: string }> }> {
-    return this.api.get('/api/user/repository', query)
-  }
-
-  installSkill(versionId: string): Promise<SkillView> {
-    return this.api.post('/api/user/repository/install', { version_id: versionId })
+  /**
+   * 运行事件流（SSE）：先按 after 补发再跟随。
+   *
+   * 事件为具名 event（type 即事件名），需按类型 addEventListener；
+   * 浏览器断线自动重连并携带 Last-Event-ID（服务端按 sequence 续发）。
+   * 服务端在 waiting_user/终态且排空后收线——收到 user_question 或收线事件
+   * （run_finished/error/task_finished）后应主动 close()，避免无谓重连。
+   */
+  streamRunEvents(
+    runId: string,
+    onEvent: (event: EventEnvelope) => void,
+    options?: { after?: number; onOpen?: () => void; onServerClose?: () => void },
+  ): EventSource {
+    const base = this.api['config'].baseUrl.replace(/\/$/, '')
+    const after = options?.after ?? 0
+    const source = new EventSource(`${base}/api/user/runs/${runId}/events/stream?after=${after}`, { withCredentials: true })
+    let settled = false // 已见到收线事件（服务端即将断开）
+    for (const type of EVENT_LISTENER_TYPES) {
+      source.addEventListener(type, (ev) => {
+        try {
+          const envelope = JSON.parse((ev as MessageEvent<string>).data) as EventEnvelope
+          if (envelope.type === 'user_question' || CLOSING_EVENT_TYPES.includes(envelope.type)) {
+            settled = true
+          }
+          onEvent(envelope)
+        } catch {
+          // 心跳/注释帧不会进具名监听；坏帧忽略
+        }
+      })
+    }
+    source.onopen = () => options?.onOpen?.()
+    source.onerror = () => {
+      if (settled) {
+        source.close()
+        options?.onServerClose?.()
+      }
+      // 未收线的断线：浏览器按 retry 自动重连（Last-Event-ID 续发），无需处理
+    }
+    return source
   }
 }
 

@@ -1,0 +1,229 @@
+<script setup lang="ts">
+/**
+ * 轻量过程行：一次运行为一组，运行中显示当前动作，完成后收起为一行摘要，
+ * 可重新展开。只回答“做了什么”——工具动作用业务名称 + 输入/结果摘要，
+ * 技术名与参数细节放详情；不展示模型内部思维（首版无此类事件）。
+ */
+import { computed, ref, watch } from 'vue'
+import type { EventEnvelope, RunStatus } from '@agent-platform/api-client'
+
+const props = defineProps<{
+  events: EventEnvelope[]
+  /** 当前已知状态：进行中（queued/running/waiting_user）或终态。 */
+  status: RunStatus | null
+}>()
+
+const collapsed = ref(false)
+const userToggled = ref(false)
+
+const terminal = computed(() =>
+  props.status === 'succeeded' || props.status === 'failed' || props.status === 'cancelled')
+
+watch(terminal, (done) => {
+  if (done && !userToggled.value) collapsed.value = true
+}, { immediate: true })
+
+function toggle(): void {
+  userToggled.value = true
+  collapsed.value = !collapsed.value
+}
+
+const toolCount = computed(
+  () => props.events.filter((e) => e.type === 'tool_started').length)
+
+const failedToolCount = computed(
+  () => props.events.filter((e) => e.type === 'tool_completed'
+    && (e.payload as { status?: string }).status === 'failed').length)
+
+const summary = computed(() => {
+  if (props.status === null) return '已提交'
+  switch (props.status) {
+    case 'queued':
+      return '排队中…'
+    case 'running':
+      return '正在执行…'
+    case 'waiting_user':
+      return '等待你回答'
+    case 'succeeded':
+      return toolCount.value > 0 ? `${toolCount.value} 次工具调用 · 已完成` : '已完成'
+    case 'cancelled':
+      return '已取消'
+    case 'failed':
+      return '执行失败'
+    default:
+      return '执行结束'
+  }
+})
+
+/** 工具标识 → 业务名称（技术名仍保留在 title 提示中）。 */
+const TOOL_LABELS: Record<string, string> = {
+  query_database: '查询数据',
+  ask_user: '向你提问',
+}
+
+interface DetailRow {
+  key: string
+  text: string
+  hint?: string
+  state: 'run' | 'ok' | 'fail' | 'ask' | 'info'
+}
+
+const details = computed<DetailRow[]>(() => {
+  const rows: DetailRow[] = []
+  for (const event of props.events) {
+    const payload = event.payload as Record<string, unknown>
+    switch (event.type) {
+      case 'run_started':
+        rows.push({ key: event.event_id, text: '开始执行', state: 'info' })
+        break
+      case 'tool_started': {
+        const name = String(payload.tool_name ?? '')
+        const label = TOOL_LABELS[name] ?? name
+        const input = payload.input_summary ? ` · ${String(payload.input_summary)}` : ''
+        rows.push({ key: event.event_id, text: `${label}${input}`, hint: name, state: 'run' })
+        break
+      }
+      case 'tool_completed': {
+        const name = String(payload.tool_name ?? '')
+        const label = TOOL_LABELS[name] ?? name
+        const state = payload.status === 'failed' ? 'fail' : 'ok'
+        const tail = payload.result_summary
+          ? ` · ${String(payload.result_summary)}`
+          : payload.status === 'failed' ? ' · 失败' : ' · 完成'
+        rows.push({ key: event.event_id, text: `${label}${tail}`, hint: name, state })
+        break
+      }
+      case 'user_question':
+        rows.push({ key: event.event_id, text: '提出问题，等待回答', state: 'ask' })
+        break
+      case 'user_question_resolved':
+        rows.push({ key: event.event_id, text: '问题已回答，继续执行', state: 'ok' })
+        break
+      case 'error': {
+        const code = String(payload.code ?? 'error')
+        const message = payload.message ? `：${String(payload.message)}` : ''
+        rows.push({ key: event.event_id, text: `${code}${message}`, state: 'fail' })
+        break
+      }
+      case 'run_finished':
+      case 'task_finished':
+      case 'message_delta':
+      case 'message_completed':
+      case 'run_step_updated':
+      default:
+        break
+    }
+  }
+  return rows
+})
+</script>
+
+<template>
+  <section class="process" :class="{ 'process--failed': status === 'failed' }">
+    <button type="button" class="process__head" :aria-expanded="!collapsed" @click="toggle">
+      <svg
+        class="process__chevron"
+        :class="{ 'process__chevron--open': !collapsed }"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2.2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="m9 6 6 6-6 6" />
+      </svg>
+      <span v-if="status === 'running' || status === 'queued'" class="process__pulse" aria-hidden="true"></span>
+      <span class="process__summary">{{ summary }}</span>
+      <span v-if="terminal && failedToolCount > 0" class="process__warn">有失败步骤</span>
+    </button>
+    <div v-if="!collapsed && details.length > 0" class="process__details">
+      <div v-for="row in details" :key="row.key" class="process__row" :title="row.hint">
+        <span class="process__dot" :class="`process__dot--${row.state}`" aria-hidden="true"></span>
+        <span class="process__text">{{ row.text }}</span>
+      </div>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.process {
+  margin: 10px 0;
+}
+.process__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 5px 8px;
+  margin-left: -8px;
+  border-radius: 8px;
+  cursor: pointer;
+  color: #6b7280;
+  font-size: 13px;
+}
+.process__head:hover {
+  background: #f4f4f5;
+}
+.process__chevron {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  transition: transform 0.12s ease;
+}
+.process__chevron--open {
+  transform: rotate(90deg);
+}
+.process__pulse {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: #2563eb;
+  animation: process-pulse 1.2s ease-in-out infinite;
+}
+@keyframes process-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+.process__summary {
+  flex: none;
+}
+.process__warn {
+  font-size: 12px;
+  color: #b91c1c;
+}
+.process--failed .process__summary {
+  color: #b91c1c;
+}
+.process__details {
+  margin: 4px 0 4px 12px;
+  padding-left: 10px;
+  border-left: 1px solid #ececee;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.process__row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12.5px;
+  color: #6b7280;
+}
+.process__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  transform: translateY(-1px);
+}
+.process__dot--info { background: #d1d5db; }
+.process__dot--run { background: #2563eb; }
+.process__dot--ok { background: #16a34a; }
+.process__dot--ask { background: #d97706; }
+.process__dot--fail { background: #dc2626; }
+</style>

@@ -32,16 +32,22 @@ export interface ApiErrorEnvelope {
   }
 }
 
-/** 统一事件信封（SSE 与游标重放共用）。 */
+/**
+ * 统一事件信封（SSE 与游标重放共用；docs/contracts/runtime.md）。
+ *
+ * 对话运行（task_id = run_id）按 run 维度发布：sequence 为运行内单调序号，
+ * 即重连游标（Last-Event-ID）。payload 具体字段按 type 解释，见下方
+ * 各 payload 接口；后端保证“先落库再发布”，流上事件都已持久化。
+ */
 export interface EventEnvelope {
   event_id: string
-  /** 任务内单调递增序号；重连按此游标补发。 */
+  /** 运行内单调递增序号；重连按此游标补发。 */
   sequence: number
   task_id: string
-  run_id?: string
+  run_id: string
   type: EventType
   occurred_at: string
-  payload: EventPayload
+  payload: Record<string, unknown>
 }
 
 export type EventType =
@@ -57,28 +63,48 @@ export type EventType =
   | 'task_finished'
   | 'error'
 
-export type EventPayload =
-  | { kind: 'message_delta'; text: string }
-  | { kind: 'message_completed'; message_id: string }
-  | { kind: 'tool'; tool_name: string; input_summary: string; result_summary?: string; status: 'ok' | 'failed' }
-  | { kind: 'user_question'; question_id: string }
-  | { kind: 'run'; status: RunStatus }
-  | { kind: 'error'; code: string; message: string }
+/** run_finished payload：运行收敛的终态。 */
+export interface RunFinishedPayload {
+  status: 'succeeded' | 'cancelled' | 'failed'
+}
 
-/** 用户问题（ask_user 产物）。 */
+/** user_question payload：问题详情（与快照 open_questions 同源）。 */
+export interface UserQuestionEventPayload {
+  question_id: string
+  node_id?: string | null
+  question: string
+  options?: { choices?: string[] } | null
+}
+
+/** error payload。 */
+export interface ErrorEventPayload {
+  code: string
+  message?: string
+}
+
+/** 服务端在以下事件后收线（waiting_user/终态且排空）：客户端主动关闭免重连。 */
+export const CLOSING_EVENT_TYPES: readonly EventType[] = [
+  'run_finished',
+  'error',
+  'task_finished',
+]
+
+/**
+ * 用户问题（ask_user 产物；user_questions 表视图）。
+ *
+ * question_id 稳定幂等（运行 + 节点 + 序号）；同一答案并发只接受一次；
+ * 冲突答案返回冲突；取消后问题失效。
+ */
 export interface UserQuestion {
   question_id: string
-  task_id: string
-  run_id?: string
-  node_id?: string
+  run_id: string
+  node_id?: string | null
   kind: AskUserKind
   question: string
-  /** 选项，selection 必填。 */
-  options?: Array<{ value: string; label: string }>
+  /** selection 时的选项（当前为 { choices: string[] }）。 */
+  options?: { choices?: string[] } | Record<string, unknown> | null
   /** 答案规范，服务端校验提交内容。 */
-  response_schema: Record<string, unknown>
-  /** 动作确认时展示的具体动作与参数。 */
-  action?: { name: string; params: Record<string, unknown> }
+  response_schema?: Record<string, unknown> | null
   status: 'open' | 'answered' | 'cancelled' | 'invalidated'
 }
 

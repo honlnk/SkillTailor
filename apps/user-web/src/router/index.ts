@@ -1,8 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useSessionStore } from '../stores/session'
 
-// P03-06：登录页 + 受保护路由 + 刷新恢复（/api/user/me 用途正确）；
-// must_reset_password 强制先改密。
+// P03-06 登录页 + 受保护路由 + 刷新恢复（/api/user/me 用途正确）；
+// P05-05 首页进入对话工作区；must_reset_password 强制先改密。
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
@@ -19,8 +19,13 @@ export const router = createRouter({
     },
     {
       path: '/',
-      name: 'home',
-      component: () => import('../views/HomeView.vue'),
+      redirect: { name: 'chat' },
+    },
+    {
+      // P05-05：对话工作区（四区布局）；会话 id 进路由，刷新/分享可恢复
+      path: '/chat/:conversationId?',
+      name: 'chat',
+      component: () => import('../views/ChatView.vue'),
       meta: { requiresAuth: true },
     },
     {
