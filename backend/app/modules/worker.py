@@ -1,0 +1,79 @@
+"""P02-07 Worker 执行循环：领取 → 执行 → 完成；等待用户时不占用执行槽。
+
+- run_workflow：执行到 ask-user 的 interrupt 即任务完成（Run=waiting_user 已落库），
+  等待完全持久化在问题行 + checkpoint 里，Worker 不持租约轮询、不发起任何模型/工具
+  请求；恢复时由 accept_answer 产生新的 resume_run 任务；
+- resume_run：按 P02-05 语义执行恢复（含 running 崩溃窗口的 checkpoint 对账）；
+- 执行异常：release_or_fail 按 attempt 重排队；Worker 进程崩溃后任务随租约失效被
+  其他 Worker 接管（P02-02），图执行与问题/事件写入均幂等（P02-03/04）。
+"""
+
+from __future__ import annotations
+
+import json
+
+from sqlalchemy.orm import Session
+
+from app.infrastructure.db import get_session_factory
+from app.modules import minimal_flow as flow
+from app.modules.answers import execute_resume_job
+from app.modules.scheduler import (
+    claim_next_job,
+    complete_job,
+    enqueue_job,
+    release_or_fail,
+)
+
+
+def enqueue_run(*, order_id: int, actor_user: str) -> str:
+    """创建运行并入队执行任务（幂等键 run:{run_id}）。"""
+    run_id = flow.create_run(order_id=order_id, actor_user=actor_user)
+    session = get_session_factory()()
+    try:
+        enqueue_job(
+            session,
+            kind="run_workflow",
+            payload=json.dumps(
+                {"run_id": run_id, "order_id": order_id, "actor_user": actor_user},
+                ensure_ascii=False),
+            run_id=run_id,
+            idempotency_key=f"run:{run_id}",
+        )
+    finally:
+        session.close()
+    return run_id
+
+
+def execute_job(saver, session: Session, job) -> dict:
+    """按任务类型分发执行。"""
+    payload = json.loads(job.payload)
+    if job.kind == "run_workflow":
+        return flow.start_run(saver, run_id=payload["run_id"])
+    if job.kind == "resume_run":
+        outcome = execute_resume_job(saver, session, job)
+        return {"resume_outcome": outcome, "run_id": payload["run_id"]}
+    raise ValueError(f"未知任务类型: {job.kind}")
+
+
+def run_worker_once(saver, worker_id: str, *, lease_seconds: int = 60,
+                    session: Session | None = None) -> dict:
+    """领取并执行一个任务；无任务返回 idle。等待用户的运行不阻塞本函数。"""
+    own = session is None
+    session = session or get_session_factory()()
+    try:
+        job = claim_next_job(session, worker_id, lease_seconds=lease_seconds)
+        if job is None:
+            return {"status": "idle"}
+        try:
+            outcome = execute_job(saver, session, job)
+        except Exception as exc:
+            disposition = release_or_fail(session, job.id, worker_id, job.ownership,
+                                          error=repr(exc))
+            return {"status": "error", "job_id": job.id, "kind": job.kind,
+                    "disposition": disposition, "error": repr(exc)}
+        done = complete_job(session, job.id, worker_id, job.ownership)
+        return {"status": "done" if done else "lost", "job_id": job.id,
+                "kind": job.kind, "outcome": outcome}
+    finally:
+        if own:
+            session.close()
