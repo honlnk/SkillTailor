@@ -1,0 +1,306 @@
+"""P05-02 agent 工具接入：query_database / ask_user 与当前用户裁剪的资源说明。
+
+- query_database：模型只控制结构化参数（资源/字段/过滤/排序/分页），datasource
+  服务端固定；执行走 P01-04 唯一入口（授权条件在入口内编译，越权即压空）。
+  校验/越权/网关错误转成结构化 JSON 结果回给模型——错误也是该调用的结果，
+  模型据此如实告知用户，不臆造数据。
+- ask_user：缺参/需要用户选择时经 langgraph interrupt 暂停图，等待用户回答；
+  on_question 钩子在 interrupt 前调用（重要状态先持久化再通知，P05-03 接入）。
+- 资源说明按 ActorScope 裁剪：受限用户明确哪些资源/字段可查、范围外查询返回
+  空结果；说明只含目录登记内容，不含表名/连接串。
+- 计量 chat 适配器把统一执行入口包成 agent 循环的同步 chat 闭包：首轮固定
+  配置修订，后续轮复用同一 pinned（子运行继承，不受指针切换影响）；每轮
+  step_ref=agent-round-N，全部 attempt 照常落 model_calls。
+- 节点均为同步函数，在 Worker 线程（无事件循环）中执行；适配器内部用
+  asyncio.run 驱动异步入口——不要在已运行的事件循环线程里调用本模块图。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Callable
+
+from langgraph.types import interrupt
+from pydantic import ValidationError
+
+from app.infrastructure.errors import AppError
+from app.modules.agent.loop import AgentTurnResult, ToolExecutor
+from app.modules.models.chat_runner import execute_metered_call
+from app.modules.models.model_entry import CallContext, PinnedModelConfig
+from app.modules.tools.authorization import ActorScope
+from app.modules.tools.data_catalog import FilterOp, get_datasource
+from app.modules.tools.query_database import (
+    QueryDatabaseInput,
+    run_query_database,
+)
+
+QUERY_TOOL = "query_database"
+ASK_TOOL = "ask_user"
+DEFAULT_DATASOURCE = "demo-business"
+
+INVALID_ARGUMENTS = "invalid_arguments"
+MISSING_QUESTION = "missing_question"
+INVALID_CHOICES = "invalid_choices"
+
+
+def _out(payload: dict) -> str:
+    return json.dumps(payload, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------- 工具 Schema
+
+
+def _query_tool_schema() -> dict:
+    datasource = get_datasource(DEFAULT_DATASOURCE)
+    available = [r for r in datasource.resources if r.available]
+    return {
+        "type": "function",
+        "function": {
+            "name": QUERY_TOOL,
+            "description": (
+                "查询业务数据库并返回行数据。资源、字段、过滤条件必须来自系统说明"
+                "列出的目录；超出授权范围的行不会返回（可能得到空结果）。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "resource": {
+                        "type": "string",
+                        "enum": [r.name for r in available],
+                        "description": "要查询的资源名（见系统说明）",
+                    },
+                    "filters": {
+                        "type": "array",
+                        "description": "过滤条件，字段与运算符以系统说明为准",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "field": {"type": "string"},
+                                "op": {
+                                    "type": "string",
+                                    "enum": [op.value for op in FilterOp],
+                                },
+                                "value": {
+                                    "description": "op 的比较值；is_null/is_not_null 可省略"
+                                },
+                            },
+                            "required": ["field", "op"],
+                            "additionalProperties": False,
+                        },
+                    },
+                    "fields": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "返回的字段，省略则返回全部",
+                    },
+                    "order_by": {"type": "string"},
+                    "order_dir": {"type": "string", "enum": ["asc", "desc"]},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+                "required": ["resource"],
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
+def _ask_user_tool_schema() -> dict:
+    return {
+        "type": "function",
+        "function": {
+            "name": ASK_TOOL,
+            "description": (
+                "向用户提问以补齐缺失参数或在方案间做选择。问题必须具体、一次只问"
+                "一件事；提供 choices 时用户只能从中选择。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string", "description": "要问用户的问题"},
+                    "choices": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "可选答案列表；开放性问题省略",
+                    },
+                },
+                "required": ["question"],
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
+def build_tool_schemas() -> list[dict]:
+    """agent 可用的工具 Schema（OpenAI function 格式，传给模型入口）。"""
+    return [_query_tool_schema(), _ask_user_tool_schema()]
+
+
+# ---------------------------------------------------------------- 资源说明
+
+
+def build_resource_prompt(actor: ActorScope) -> str:
+    """当前用户裁剪后的资源说明（进系统提示；只含目录登记内容）。"""
+    datasource = get_datasource(DEFAULT_DATASOURCE)
+    lines = [f"数据源 {datasource.title}（{datasource.description}）可用资源："]
+    for resource in datasource.resources:
+        if not resource.available:
+            continue
+        fields = ", ".join(
+            f"{f.name}({f.type.value}:"
+            + (",".join(op.value for op in f.allowed_ops()) if f.filterable else "不可筛选")
+            + ")"
+            for f in resource.fields
+        )
+        lines.append(f"- {resource.name}：{resource.title}。{resource.description}")
+        lines.append(f"  字段：{fields}")
+    if actor.unrestricted:
+        lines.append("你的数据访问不受范围限制（管理员）。")
+    else:
+        lines.append(
+            "你的查询按授权范围裁剪：orders/customers/tickets 仅限授权客户，"
+            "order_details 仅限名下订单；范围外的行不会返回（查询可能为空结果，"
+            "这是正常现象，如实告知即可）。products/inventory_snapshot 为全局只读。"
+        )
+    return "\n".join(lines)
+
+
+def build_system_prompt(actor: ActorScope) -> str:
+    return (
+        "你是业务数据助手。回答必须基于 query_database 的真实查询结果："
+        "查不到就说查不到，绝不编造数据或字段值。用户请求缺少必要参数（如订单号）、"
+        "或在多种做法之间需要用户选择时，用 ask_user 提问，不要假设。"
+        "查询结果为空时如实说明可能是无数据或超出授权范围。\n\n"
+        + build_resource_prompt(actor)
+    )
+
+
+# ---------------------------------------------------------------- 执行器
+
+
+def make_query_executor(actor: ActorScope) -> ToolExecutor:
+    """query_database 执行器：结构化错误回填为该调用的结果，不抛出终止循环。"""
+
+    def executor(name: str, arguments: str) -> str:
+        try:
+            args = json.loads(arguments or "{}")
+        except json.JSONDecodeError:
+            return _out({"error": INVALID_ARGUMENTS, "detail": "参数不是合法 JSON"})
+        if not isinstance(args, dict):
+            return _out({"error": INVALID_ARGUMENTS, "detail": "参数必须是对象"})
+        args.setdefault("datasource", DEFAULT_DATASOURCE)
+        try:
+            inp = QueryDatabaseInput(**args)
+        except ValidationError as exc:
+            issues = [
+                f"{'.'.join(str(p) for p in e.get('loc', ()))}: {e.get('msg')}"
+                for e in exc.errors()[:5]
+            ]
+            return _out({"error": "query_validation_failed", "issues": issues})
+        try:
+            result = asyncio.run(run_query_database(inp, actor=actor))
+        except AppError as exc:
+            return _out({"error": exc.code, "message": exc.message})
+        return result.model_dump_json()
+
+    return executor
+
+
+def make_ask_user_executor(
+    *,
+    on_question: Callable[[dict], None] | None = None,
+) -> ToolExecutor:
+    """ask_user 执行器：interrupt 暂停等待回答，恢复后答案作为调用结果。
+
+    on_question(payload) 在暂停前同步调用（持久化钩子：重要状态先落库再等回答，
+    P05-03 的对话任务接入时传入）。恢复时 langgraph 重放本节点并再次执行到
+    interrupt()，框架按 interrupt 顺序匹配、直接返回已提交的答案——因此
+    on_question 在重放路径会再次被调用，钩子必须幂等（先查后写，同题不重复落库）。
+    """
+
+    def executor(name: str, arguments: str) -> str:
+        try:
+            args = json.loads(arguments or "{}")
+        except json.JSONDecodeError:
+            return _out({"error": INVALID_ARGUMENTS, "detail": "参数不是合法 JSON"})
+        if not isinstance(args, dict):
+            return _out({"error": INVALID_ARGUMENTS, "detail": "参数必须是对象"})
+        question = str(args.get("question") or "").strip()
+        if not question:
+            return _out({"error": MISSING_QUESTION, "detail": "缺少 question"})
+        choices = args.get("choices")
+        if choices is not None and (
+            not isinstance(choices, list)
+            or not choices
+            or not all(isinstance(c, str) and c.strip() for c in choices)
+        ):
+            return _out({"error": INVALID_CHOICES, "detail": "choices 必须是非空字符串列表"})
+        payload = {"question": question, "choices": choices if choices else None}
+        if on_question is not None:
+            on_question(payload)
+        answer = interrupt(payload)
+        return _out({"answer": answer})
+
+    return executor
+
+
+# ---------------------------------------------------------------- 计量 chat 适配器
+
+
+def make_metered_chat(
+    session_factory,
+    *,
+    context: CallContext,
+    pinned: PinnedModelConfig | None = None,
+    tools: list[dict] | None = None,
+    on_chunk: Callable[[dict], None] | None = None,
+    cancel_event: asyncio.Event | None = None,
+    transport=None,
+) -> Callable[[list[dict]], AgentTurnResult]:
+    """把统一执行入口包成 agent 循环的同步 chat 闭包。
+
+    首轮 pinned=None 时从当前指针固定配置并记住；后续轮复用同一 pinned
+    （子运行继承父任务配置）。每轮独立会话与 step_ref（agent-round-N），
+    全部 attempt 经 execute_metered_call 落 model_calls。
+    """
+    state = {"pinned": pinned, "round": 0}
+
+    def chat(messages: list[dict]) -> AgentTurnResult:
+        state["round"] += 1
+        round_context = CallContext(
+            purpose=context.purpose,
+            user_id=context.user_id,
+            is_system=context.is_system,
+            task_ref=context.task_ref,
+            step_ref=f"agent-round-{state['round']}",
+        )
+        session = session_factory()
+        try:
+            used_pinned, result, _rows = asyncio.run(execute_metered_call(
+                session,
+                messages=messages,
+                context=round_context,
+                pinned=state["pinned"],
+                tools=tools,
+                on_chunk=on_chunk,
+                cancel_event=cancel_event,
+                transport=transport,
+            ))
+            session.commit()
+            state["pinned"] = used_pinned
+        finally:
+            session.close()
+        final = result.final
+        if final is None:
+            return AgentTurnResult(
+                ok=False, error_code="no_attempt", error_message="未产生任何模型请求")
+        return AgentTurnResult(
+            ok=result.ok,
+            content=final.content,
+            tool_calls=list(final.tool_calls),
+            error_code=final.error_code,
+            error_message=final.error_message,
+        )
+
+    return chat

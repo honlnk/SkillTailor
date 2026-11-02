@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, TypedDict
 
+from langgraph.errors import GraphInterrupt
 from langgraph.graph import END, START, StateGraph
 
 from app.modules.models.model_entry import ToolCallAggregated
@@ -166,6 +167,8 @@ def _tools_node(
             else:
                 try:
                     content = executor(name, arguments)
+                except GraphInterrupt:
+                    raise  # ask_user 等控制流中断必须穿透，不能记为工具失败
                 except Exception as exc:  # 工具失败成为该调用的结果，循环继续
                     content = json.dumps(
                         {"error": TOOL_FAILED_CODE, "detail": str(exc)}, ensure_ascii=False)
