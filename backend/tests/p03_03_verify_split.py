@@ -5,8 +5,8 @@
      开发环境无 Secure；两端 Cookie 名称互不混用；
   2) 普通账号不得取得管理台会话（403 admin_role_required，失败不下发 Cookie）；
   3) /api/user/me 仅认用户端会话；管理台 Cookie/匿名均 401；
-  4) /api/admin/*：用户端会话 401；管理员会话 200；开发环境无凭据保留
-     X-Debug-User 调试回退；Bearer 令牌同样受用途隔离；
+  4) /api/admin/*：用户端会话 401；管理员会话 200；无凭据 401（P03-04 起调试回退
+     移除，开发环境同样强制管理台会话）；Bearer 令牌同样受用途隔离；
   5) CSRF：携带会话 Cookie 的变更操作，白名单外 Origin 403、白名单内放行；
      无 Cookie 的 API 客户端不受影响；
   6) 登出清理两端 Cookie 并撤销会话（库中 revoked_reason=logout）；
@@ -129,8 +129,8 @@ def main() -> int:
         admin_client.post("/api/auth/login", json={
             "username": admin.username, "password": ADMIN_PW, "purpose": "admin"})
         check("管理员会话访问管理台 200", admin_client.get("/api/admin/ping").status_code == 200)
-        check("无凭据保留开发回退（P02 兼容）",
-              TestClient(create_app(process="api")).get("/api/admin/ping").status_code == 200)
+        check("无凭据访问管理台 401（P03-04 移除调试回退）",
+              TestClient(create_app(process="api")).get("/api/admin/ping").status_code == 401)
         bearer_client = TestClient(create_app(process="api"))
         token = bearer_client.post("/api/auth/login", json={
             "username": user.username, "password": USER_PW, "purpose": "user"}).json()["token"]

@@ -13,6 +13,17 @@ sys.path.insert(0, str(ROOT / "backend"))
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import create_app  # noqa: E402
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import atexit  # noqa: E402
+
+from actor_harness import ensure_actor_pair, ensure_admin  # noqa: E402
+
+ADMIN, _cleanup_admin = ensure_admin("p0105adm")
+ID_A, ID_B, _cleanup_actors = ensure_actor_pair("p0105v")
+atexit.register(_cleanup_admin)
+atexit.register(_cleanup_actors)
+
 from app.modules.tools.authorization import ActorScope, get_actor_scope  # noqa: E402
 from app.modules.tools.query_database import (  # noqa: E402
     QueryDatabaseInput,
@@ -21,8 +32,8 @@ from app.modules.tools.query_database import (  # noqa: E402
     run_query_database,
 )
 
-A = get_actor_scope("user-a")
-B = get_actor_scope("user-b")
+A = get_actor_scope(ID_A)
+B = get_actor_scope(ID_B)
 assert A is not None and B is not None
 
 results: list[tuple[str, bool, str]] = []
@@ -90,37 +101,37 @@ def main() -> int:
     except QueryPermissionDenied:
         record("unknown_actor:denied", True, "403 query_permission_denied")
 
-    # ---------- HTTP 层：调试头模拟 A/B ----------
+    # ---------- HTTP 层：管理员会话 + actor_user_id 正式上下文（P03-04） ----------
     app = create_app(process="api")
     url = "/api/admin/tools/query-database"
     with TestClient(app) as client:
-        resp = client.post(url, headers={"X-Debug-User": "user-a"},
-                           json={"datasource": "demo-business", "resource": "orders",
+        resp = client.post(url, headers=ADMIN,
+                           json={"actor_user_id": ID_A, "datasource": "demo-business", "resource": "orders",
                                  "limit": 200, "fields": ["id", "customer_id"]})
         body = resp.json()
         ids = {row["customer_id"] for row in body.get("data", [])}
-        record("http:A_header_scoped",
+        record("http:A_actor_scoped",
                resp.status_code == 200 and ids <= {1, 3, 4, 27} and any(row["id"] == 30 for row in body["data"]),
                f"HTTP {resp.status_code} rows={len(body.get('data', []))}")
 
-        resp = client.post(url, headers={"X-Debug-User": "user-b"},
-                           json={"datasource": "demo-business", "resource": "orders",
+        resp = client.post(url, headers=ADMIN,
+                           json={"actor_user_id": ID_B, "datasource": "demo-business", "resource": "orders",
                                  "filters": [{"field": "id", "op": "eq", "value": 30}]})
-        record("http:B_header_order30_empty",
+        record("http:B_actor_order30_empty",
                resp.status_code == 200 and resp.json().get("status") == "empty",
                f"HTTP {resp.status_code}")
 
-        resp = client.post(url,
+        resp = client.post(url, headers=ADMIN,
                            json={"datasource": "demo-business", "resource": "orders", "limit": 1})
-        record("http:no_header_unrestricted",
+        record("http:admin_unrestricted",
                resp.status_code == 200 and resp.json().get("page", {}).get("limit") == 1,
                f"HTTP {resp.status_code}")
 
-        resp = client.post(url, headers={"X-Debug-User": "mallory"},
-                           json={"datasource": "demo-business", "resource": "orders"})
+        resp = client.post(url, headers=ADMIN,
+                           json={"datasource": "demo-business", "resource": "orders", "actor_user_id": "no-such-user"})
         code = resp.json().get("error", {}).get("code")
-        record("http:unknown_header_403",
-               resp.status_code == 403 and code == "query_permission_denied",
+        record("http:unknown_actor_403",
+               resp.status_code == 403 and code == "permission_denied",
                f"HTTP {resp.status_code} code={code}")
 
     passed = sum(1 for _, ok, _ in results if ok)

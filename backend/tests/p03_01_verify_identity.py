@@ -8,7 +8,8 @@
      一次并标记必须首登重置；重复执行幂等跳过、不重置口令；
      BOOTSTRAP_ADMIN_PASSWORD 显式设置 → 不生成、不强制重置；
   4) 数据库中只有哈希，无明文口令列/值；
-  5) 无公开注册面：OpenAPI 路径不含 register/signup，也没有匿名建用户端点；
+  5) 无公开注册面：OpenAPI 路径不含 register/signup，POST 用户端点（P03-04 起
+     /api/admin/users）均须凭管理台会话、匿名访问 401/403；
   6) auth_sessions 约束：token_hash 唯一、user_id 外键强制。
 
 运行：backend 下 `.venv\\Scripts\\python.exe tests\\p03_01_verify_identity.py`
@@ -227,15 +228,27 @@ def main() -> int:
 
         print("== 5) 无公开注册面 ==")
         from app.main import create_app
-        openapi = create_app(process="api").openapi()
+        app = create_app(process="api")
+        openapi = app.openapi()
         paths = list(openapi["paths"])
         public_registration = [p for p in paths if any(k in p.lower() for k in ("register", "signup", "sign-up"))]
-        anonymous_user_post = [
+        user_post_paths = [
             p for p in paths
             if p.rstrip("/").endswith("/users") and "post" in openapi["paths"][p]
         ]
         check("OpenAPI 无 register/signup 路径", not public_registration, str(public_registration))
-        check("无匿名 POST 用户端点", not anonymous_user_post, str(anonymous_user_post))
+        # P03-04 起 /api/admin/users 存在，但必须凭管理台会话：匿名 POST 必须 401
+        from fastapi.testclient import TestClient
+        anon_accessible = []
+        with TestClient(app) as client:
+            for p in user_post_paths:
+                if client.post(p, json={}).status_code not in (401, 403):
+                    anon_accessible.append(p)
+        check(
+            "POST 用户端点均拒绝匿名访问",
+            not anon_accessible,
+            f"paths={user_post_paths} 匿名可访问={anon_accessible}",
+        )
 
         print("== 6) auth_sessions 约束 ==")
         tomorrow = session.execute(text("SELECT NOW() + INTERVAL 1 DAY")).scalar_one()

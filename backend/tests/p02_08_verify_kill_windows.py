@@ -20,6 +20,14 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
+sys.path.insert(0, str(ROOT / "backend" / "tests"))
+import atexit  # noqa: E402
+
+from actor_harness import ensure_actor_pair  # noqa: E402
+
+ID_A, ID_B, _cleanup_actors = ensure_actor_pair("p0208v")
+atexit.register(_cleanup_actors)
+
 
 from sqlalchemy import delete, func, select  # noqa: E402
 
@@ -169,7 +177,7 @@ def main() -> int:
     try:
         # ================= 窗口一：start 执行中强杀 =================
         for offset in (0.2, 0.5, 0.8, 1.1, 1.5, 1.9, 2.4):
-            rid = enqueue_run(order_id=30, actor_user="user-a")
+            rid = enqueue_run(order_id=30, actor_user=ID_A)
             try:
                 victim = spawn_harness("job", "--run", rid, "--lease", "2")
                 kill_lines = kill_at(victim, offset)
@@ -189,7 +197,7 @@ def main() -> int:
                 qid = flow.question_id_for(rid)
                 s = factory()
                 accepted = accept_answer(s, run_id=rid, question_id=qid,
-                                         owner_user_id="user-a", answer="details")
+                                         owner_user_id=ID_A, answer="details")
                 s.close()
                 resumer = spawn_harness("job", "--run", rid, "--lease", "30",
                                         "--wait-for", "10")
@@ -210,7 +218,7 @@ def main() -> int:
 
         # ================= 窗口二：答案接受事务中强杀 =================
         for offset in (0.02, 0.05, 0.08, 0.15, 0.25):
-            rid = enqueue_run(order_id=30, actor_user="user-a")
+            rid = enqueue_run(order_id=30, actor_user=ID_A)
             try:
                 detail: dict = {}
                 if not drive_to_waiting(factory, saver, rid, detail):
@@ -231,7 +239,7 @@ def main() -> int:
                 if st["q_status"] == "open":
                     s = factory()
                     accepted = accept_answer(s, run_id=rid, question_id=qid,
-                                             owner_user_id="user-a", answer="details")
+                                             owner_user_id=ID_A, answer="details")
                     s.close()
                     reacc = accepted["status"]
                 else:
@@ -254,7 +262,7 @@ def main() -> int:
 
         # ================= 窗口三：resume 执行中强杀 =================
         for offset in (0.1, 0.3, 0.5, 0.7, 0.9):
-            rid = enqueue_run(order_id=30, actor_user="user-a")
+            rid = enqueue_run(order_id=30, actor_user=ID_A)
             try:
                 detail = {}
                 if not drive_to_waiting(factory, saver, rid, detail):
@@ -263,7 +271,7 @@ def main() -> int:
                 qid = flow.question_id_for(rid)
                 s = factory()
                 accepted = accept_answer(s, run_id=rid, question_id=qid,
-                                         owner_user_id="user-a", answer="details")
+                                         owner_user_id=ID_A, answer="details")
                 s.close()
                 if accepted["status"] != "accepted":
                     record(f"killresume:{offset}s", False,

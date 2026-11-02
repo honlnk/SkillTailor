@@ -22,6 +22,17 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.infrastructure.config import Settings  # noqa: E402
 from app.main import create_app  # noqa: E402
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import atexit  # noqa: E402
+
+from actor_harness import ensure_actor_pair, ensure_admin  # noqa: E402
+
+ADMIN, _cleanup_admin = ensure_admin("p0106adm")
+ID_A, ID_B, _cleanup_actors = ensure_actor_pair("p0106v")
+atexit.register(_cleanup_admin)
+atexit.register(_cleanup_actors)
+
 from app.modules.tools.authorization import get_actor_scope, unrestricted_actor  # noqa: E402
 from app.modules.tools.query_database import (  # noqa: E402
     QueryDatabaseInput,
@@ -52,8 +63,8 @@ def main() -> int:
 
     with TestClient(app) as client:
         # ---------- 正常：30 号订单完整结果（以 A 身份走真实 HTTP 栈） ----------
-        resp = client.post(url, headers={"X-Debug-User": "user-a"},
-                           json={"datasource": "demo-business", "resource": "orders",
+        resp = client.post(url, headers=ADMIN,
+                           json={"actor_user_id": ID_A, "datasource": "demo-business", "resource": "orders",
                                  "filters": [{"field": "id", "op": "eq", "value": 30}],
                                  "fields": ["id", "customer_id", "order_date"]})
         order = resp.json()
@@ -61,24 +72,24 @@ def main() -> int:
             and order["data"][0]["customer_id"] == 27
         record("case:normal_order30_header", ok, f"HTTP {resp.status_code} customer_id={order['data'][0]['customer_id'] if ok else '-'}")
 
-        resp = client.post(url, headers={"X-Debug-User": "user-a"},
-                           json={"datasource": "demo-business", "resource": "customers",
+        resp = client.post(url, headers=ADMIN,
+                           json={"actor_user_id": ID_A, "datasource": "demo-business", "resource": "customers",
                                  "filters": [{"field": "id", "op": "eq", "value": 27}],
                                  "fields": ["id", "company"]})
         cust = resp.json()
         ok = resp.status_code == 200 and cust["status"] == "ok" and cust["data"][0]["company"] == "Company AA"
         record("case:order30_customer_is_company_aa", ok, f"company={cust['data'][0]['company'] if ok else '-'}")
 
-        resp = client.post(url, headers={"X-Debug-User": "user-a"},
-                           json={"datasource": "demo-business", "resource": "order_details",
+        resp = client.post(url, headers=ADMIN,
+                           json={"actor_user_id": ID_A, "datasource": "demo-business", "resource": "order_details",
                                  "filters": [{"field": "order_id", "op": "eq", "value": 30}],
                                  "fields": ["product_id", "quantity"]})
         details = resp.json()
         rows = {(row["product_id"], int(row["quantity"])) for row in details.get("data", [])}
         product_ids = [pid for pid, _ in rows]
 
-        resp = client.post(url, headers={"X-Debug-User": "user-a"},
-                           json={"datasource": "demo-business", "resource": "products",
+        resp = client.post(url, headers=ADMIN,
+                           json={"actor_user_id": ID_A, "datasource": "demo-business", "resource": "products",
                                  "filters": [{"field": "id", "op": "in", "value": product_ids}],
                                  "fields": ["id", "product_name"]})
         name_by_id = {row["id"]: row["product_name"] for row in resp.json().get("data", [])}
@@ -90,7 +101,7 @@ def main() -> int:
                f"items={{{', '.join(f'{k}x{v}' for k, v in sorted(got.items()))}}}" if ok else f"raw={got}")
 
         # ---------- 不存在订单：空结果与失败严格区分 ----------
-        resp = client.post(url,
+        resp = client.post(url, headers=ADMIN,
                            json={"datasource": "demo-business", "resource": "orders",
                                  "filters": [{"field": "id", "op": "eq", "value": 99999}]})
         body = resp.json()
@@ -99,14 +110,14 @@ def main() -> int:
                f"HTTP {resp.status_code} status={body.get('status')}")
 
         # ---------- 未授权订单：B 两路径都拿到空（不泄露存在性） ----------
-        resp = client.post(url, headers={"X-Debug-User": "user-b"},
-                           json={"datasource": "demo-business", "resource": "orders",
+        resp = client.post(url, headers=ADMIN,
+                           json={"actor_user_id": ID_B, "datasource": "demo-business", "resource": "orders",
                                  "filters": [{"field": "id", "op": "eq", "value": 30}]})
         record("case:unauth_order_b_orders_empty",
                resp.status_code == 200 and resp.json().get("status") == "empty",
                f"HTTP {resp.status_code} status={resp.json().get('status')}")
-        resp = client.post(url, headers={"X-Debug-User": "user-b"},
-                           json={"datasource": "demo-business", "resource": "order_details",
+        resp = client.post(url, headers=ADMIN,
+                           json={"actor_user_id": ID_B, "datasource": "demo-business", "resource": "order_details",
                                  "filters": [{"field": "order_id", "op": "eq", "value": 30}]})
         record("case:unauth_order_b_details_empty",
                resp.status_code == 200 and resp.json().get("status") == "empty",
@@ -156,7 +167,7 @@ def main() -> int:
     # 对照：真实网关正常时延量级
     r = asyncio.run(run_query_database(
         QueryDatabaseInput(datasource="demo-business", resource="orders", limit=1),
-        actor=get_actor_scope("user-a")))
+        actor=get_actor_scope(ID_A)))
     record("case:real_gateway_contrast_ok", r.status == "ok", f"rows={len(r.data)}")
 
     passed = sum(1 for _, ok, _ in results if ok)

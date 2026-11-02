@@ -17,6 +17,14 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
+sys.path.insert(0, str(ROOT / "backend" / "tests"))
+import atexit  # noqa: E402
+
+from actor_harness import ensure_actor_pair  # noqa: E402
+
+ID_A, ID_B, _cleanup_actors = ensure_actor_pair("p0207v")
+atexit.register(_cleanup_actors)
+
 
 from sqlalchemy import delete, func, select  # noqa: E402
 
@@ -56,7 +64,7 @@ def main() -> int:
 
     try:
         # ---------- 等待用户：任务完成即释放执行槽 ----------
-        rid = enqueue_run(order_id=30, actor_user="user-a")
+        rid = enqueue_run(order_id=30, actor_user=ID_A)
         run_ids.append(rid)
         res1 = run_worker_once(saver, "worker-a", lease_seconds=60)
         s = factory()
@@ -91,7 +99,7 @@ def main() -> int:
                f"run={still_waiting}")
 
         # ---------- Worker 异常退出（持有人消失）→ 租约失效后接管 ----------
-        rid2 = enqueue_run(order_id=30, actor_user="user-a")
+        rid2 = enqueue_run(order_id=30, actor_user=ID_A)
         run_ids.append(rid2)
         s = factory()
         abandoned = None
@@ -128,7 +136,7 @@ def main() -> int:
         qid2 = flow.question_id_for(rid2)
         s = factory()
         accepted = accept_answer(s, run_id=rid2, question_id=qid2,
-                                 owner_user_id="user-a", answer="details")
+                                 owner_user_id=ID_A, answer="details")
         s.close()
         res3 = run_worker_once(saver, "worker-b", lease_seconds=60)
         s = factory()
@@ -157,13 +165,13 @@ def main() -> int:
                f"run_finished={rf_events}")
 
         # ---------- 对账窗口 A：running + interrupt 未消费 → 幂等重放 ----------
-        ridA = enqueue_run(order_id=30, actor_user="user-a")
+        ridA = enqueue_run(order_id=30, actor_user=ID_A)
         run_ids.append(ridA)
         run_worker_once(saver, "worker-a", lease_seconds=60)
         qidA = flow.question_id_for(ridA)
         s = factory()
         accept_answer(s, run_id=ridA, question_id=qidA,
-                      owner_user_id="user-a", answer="summary")
+                      owner_user_id=ID_A, answer="summary")
         s.close()
         flow.set_run(ridA, status="running")  # 模拟恢复执行置 running 后即崩溃
         resA = run_worker_once(saver, "worker-c", lease_seconds=60)
@@ -182,13 +190,13 @@ def main() -> int:
                f"run_finished={rfA}")
 
         # ---------- 对账窗口 B：running + 图已完成未落库 → 收敛 succeeded ----------
-        ridB = enqueue_run(order_id=30, actor_user="user-a")
+        ridB = enqueue_run(order_id=30, actor_user=ID_A)
         run_ids.append(ridB)
         run_worker_once(saver, "worker-a", lease_seconds=60)
         qidB = flow.question_id_for(ridB)
         s = factory()
         accept_answer(s, run_id=ridB, question_id=qidB,
-                      owner_user_id="user-a", answer="summary")
+                      owner_user_id=ID_A, answer="summary")
         s.close()
         # 直接用图 API 消费 interrupt 并跑完（绕过 resume_run 的状态落库），
         # 模拟"图已完成、崩溃于状态落库前"的窗口

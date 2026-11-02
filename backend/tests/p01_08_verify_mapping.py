@@ -19,6 +19,17 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import create_app  # noqa: E402
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import atexit  # noqa: E402
+
+from actor_harness import ensure_actor_pair, ensure_admin  # noqa: E402
+
+ADMIN, _cleanup_admin = ensure_admin("p0108adm")
+ID_A, ID_B, _cleanup_actors = ensure_actor_pair("p0108v")
+atexit.register(_cleanup_admin)
+atexit.register(_cleanup_actors)
+
+
 results: list[tuple[str, bool, str]] = []
 
 
@@ -29,8 +40,8 @@ def record(name: str, ok: bool, detail: str) -> None:
 def query(client: TestClient, user: str, resource: str, filters: dict, fields: list[str]):
     resp = client.post(
         "/api/admin/tools/query-database",
-        headers={"X-Debug-User": user},
-        json={"datasource": "demo-business", "resource": resource,
+        headers=ADMIN,
+        json={"datasource": "demo-business", "resource": resource, "actor_user_id": user,
               "filters": [filters], "fields": fields},
     )
     return resp
@@ -42,7 +53,7 @@ def main() -> int:
     with TestClient(app) as client:
         # ---------- O1001 是合成编号：字符串值进入数字主键筛选被类型校验拒绝 ----------
         for spelling in ("O1001", "o1001"):
-            resp = query(client, "user-a", "orders",
+            resp = query(client, ID_A, "orders",
                          {"field": "id", "op": "eq", "value": spelling}, ["id"])
             body = resp.json()
             record(f"map:{spelling}_as_id_rejected_422",
@@ -50,14 +61,14 @@ def main() -> int:
                    f"HTTP {resp.status_code} code={body.get('error', {}).get('code')}")
 
         # ---------- 文档查询路径：orders → customers ----------
-        resp = query(client, "user-a", "orders", {"field": "id", "op": "eq", "value": 30},
+        resp = query(client, ID_A, "orders", {"field": "id", "op": "eq", "value": 30},
                      ["id", "customer_id"])
         rows = resp.json().get("data", [])
         ok = resp.status_code == 200 and len(rows) == 1 and rows[0]["customer_id"] == 27
         record("map:orders30_customer_id_27", ok,
                f"HTTP {resp.status_code} customer_id={rows[0]['customer_id'] if ok else '-'}")
 
-        resp = query(client, "user-a", "customers", {"field": "id", "op": "eq", "value": 27},
+        resp = query(client, ID_A, "customers", {"field": "id", "op": "eq", "value": 27},
                      ["id", "company"])
         rows = resp.json().get("data", [])
         record("map:customer27_company_aa",
@@ -65,10 +76,10 @@ def main() -> int:
                f"company={rows[0]['company'] if rows else '-'}")
 
         # ---------- order_details → products：Beer×100 / Dried Plums×30 ----------
-        resp = query(client, "user-a", "order_details", {"field": "order_id", "op": "eq", "value": 30},
+        resp = query(client, ID_A, "order_details", {"field": "order_id", "op": "eq", "value": 30},
                      ["product_id", "quantity"])
         pairs = {(r["product_id"], int(r["quantity"])) for r in resp.json().get("data", [])}
-        resp = query(client, "user-a", "products",
+        resp = query(client, ID_A, "products",
                      {"field": "id", "op": "in", "value": [pid for pid, _ in pairs]},
                      ["id", "product_name"])
         name_by_id = {r["id"]: r["product_name"] for r in resp.json().get("data", [])}
@@ -79,7 +90,7 @@ def main() -> int:
                f"items={{{', '.join(f'{k}x{v}' for k, v in sorted(got.items()))}}}")
 
         # ---------- 授权对照：A 可见 30 与 57；B 两条路径空 ----------
-        resp = query(client, "user-a", "orders", {"field": "id", "op": "eq", "value": 57},
+        resp = query(client, ID_A, "orders", {"field": "id", "op": "eq", "value": 57},
                      ["id", "customer_id"])
         rows = resp.json().get("data", [])
         record("map:a_sees_order57_customer27",
@@ -88,18 +99,18 @@ def main() -> int:
 
         for resource, f in (("orders", {"field": "id", "op": "eq", "value": 30}),
                             ("order_details", {"field": "order_id", "op": "eq", "value": 30})):
-            resp = query(client, "user-b", resource, f, ["id"])
+            resp = query(client, ID_B, resource, f, ["id"])
             record(f"map:b_{resource}_30_empty",
                    resp.status_code == 200 and resp.json().get("status") == "empty",
                    f"HTTP {resp.status_code} status={resp.json().get('status')}")
 
         # ---------- 库存样例：240 / 0（O1001 缺货用例）/ 5 ----------
-        resp = query(client, "user-a", "products",
+        resp = query(client, ID_A, "products",
                      {"field": "product_name", "op": "in",
                       "value": ["Northwind Traders Beer", "Northwind Traders Dried Plums"]},
                      ["id", "product_name"])
         ids = {r["product_name"]: r["id"] for r in resp.json().get("data", [])}
-        resp = query(client, "user-a", "inventory_snapshot",
+        resp = query(client, ID_A, "inventory_snapshot",
                      {"field": "product_id", "op": "in", "value": sorted(ids.values())},
                      ["product_id", "available_quantity", "unit"])
         qty = {r["product_id"]: float(r["available_quantity"]) for r in resp.json().get("data", [])}
@@ -108,7 +119,7 @@ def main() -> int:
                and qty.get(ids["Northwind Traders Dried Plums"]) == 0.0,
                f"beer={qty.get(ids['Northwind Traders Beer'])} plums={qty.get(ids['Northwind Traders Dried Plums'])}")
 
-        resp = query(client, "user-a", "inventory_snapshot",
+        resp = query(client, ID_A, "inventory_snapshot",
                      {"field": "available_quantity", "op": "lte", "value": 10},
                      ["product_id", "available_quantity"])
         rows = resp.json().get("data", [])
@@ -119,9 +130,9 @@ def main() -> int:
 
         # ---------- 工单样例归属 ----------
         expect = {
-            "T-1001": ("user-a", 27, 30, "open"),
-            "T-1003": ("user-a", 1, None, "open"),
-            "T-1002": ("user-b", 6, None, "closed"),
+            "T-1001": (ID_A, 27, 30, "open"),
+            "T-1003": (ID_A, 1, None, "open"),
+            "T-1002": (ID_B, 6, None, "closed"),
         }
         for code, (user, cust, order, status) in expect.items():
             resp = query(client, user, "tickets", {"field": "code", "op": "eq", "value": code},

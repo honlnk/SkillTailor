@@ -15,6 +15,14 @@ import threading
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
+sys.path.insert(0, str(ROOT / "backend" / "tests"))
+import atexit  # noqa: E402
+
+from actor_harness import ensure_actor_pair  # noqa: E402
+
+ID_A, ID_B, _cleanup_actors = ensure_actor_pair("p0206v")
+atexit.register(_cleanup_actors)
+
 
 from sqlalchemy import delete, select  # noqa: E402
 
@@ -67,12 +75,12 @@ def main() -> int:
 
     try:
         # ---------- 取消基础语义 ----------
-        rid = flow.create_run(order_id=30, actor_user="user-a")
+        rid = flow.create_run(order_id=30, actor_user=ID_A)
         run_ids.append(rid)
         flow.start_run(saver, run_id=rid)
         qid = flow.question_id_for(rid)
         session = new_session()
-        cancelled = cancel_run(session, run_id=rid, owner_user_id="user-a")
+        cancelled = cancel_run(session, run_id=rid, owner_user_id=ID_A)
         q = session.execute(select(UserQuestion).where(UserQuestion.id == qid)).scalar_one()
         run = session.execute(select(Run).where(Run.id == rid)).scalar_one()
         record("cancel:run_and_question_invalidated",
@@ -82,13 +90,13 @@ def main() -> int:
 
         try:
             accept_answer(session, run_id=rid, question_id=qid,
-                          owner_user_id="user-a", answer="details")
+                          owner_user_id=ID_A, answer="details")
             record("cancel:old_question_answer_rejected", False, "未拒绝")
         except AnswerRejected:
             record("cancel:old_question_answer_rejected", True, "AnswerRejected")
         session.rollback()
 
-        dup_cancel = cancel_run(session, run_id=rid, owner_user_id="user-a")
+        dup_cancel = cancel_run(session, run_id=rid, owner_user_id=ID_A)
         record("cancel:duplicate_idempotent", dup_cancel["status"] == "duplicate",
                f"status={dup_cancel['status']}")
 
@@ -100,13 +108,13 @@ def main() -> int:
         session.rollback()
 
         # ---------- 已成功运行：不可取消（问题已 answered 也阻断取消）----------
-        rid_ok = flow.create_run(order_id=30, actor_user="user-a")
+        rid_ok = flow.create_run(order_id=30, actor_user=ID_A)
         run_ids.append(rid_ok)
         flow.start_run(saver, run_id=rid_ok)
         qid_ok = flow.question_id_for(rid_ok)
         session = new_session()
         accept_answer(session, run_id=rid_ok, question_id=qid_ok,
-                      owner_user_id="user-a", answer="summary")
+                      owner_user_id=ID_A, answer="summary")
         job_ok = scheduler.claim_next_job(session, "worker-1", lease_seconds=120)
         assert job_ok.run_id == rid_ok, f"领取到了其他运行的任务: {job_ok.run_id}"
         execute_resume_job(saver, session, job_ok)
@@ -117,14 +125,14 @@ def main() -> int:
         record("cancel:resume_executed_before_cancel_check",
                run_ok_status == "succeeded", f"run={run_ok_status}")
         try:
-            cancel_run(session, run_id=rid_ok, owner_user_id="user-a")
+            cancel_run(session, run_id=rid_ok, owner_user_id=ID_A)
             record("cancel:answered_question_blocks_cancel", False, "未拒绝")
         except AnswerRejected:
             record("cancel:answered_question_blocks_cancel", True, "AnswerRejected")
         session.rollback()
 
         # ---------- 竞态 A：取消与回答同时（真实行锁）----------
-        ridc = flow.create_run(order_id=30, actor_user="user-a")
+        ridc = flow.create_run(order_id=30, actor_user=ID_A)
         run_ids.append(ridc)
         flow.start_run(saver, run_id=ridc)
         qidc = flow.question_id_for(ridc)
@@ -137,7 +145,7 @@ def main() -> int:
             try:
                 barrier.wait(timeout=5)
                 r = accept_answer(sa, run_id=ridc, question_id=qidc,
-                                  owner_user_id="user-a", answer="details")
+                                  owner_user_id=ID_A, answer="details")
                 outcome["accept"] = r["status"]
             except AnswerRejected:
                 outcome["accept"] = "rejected"
@@ -147,7 +155,7 @@ def main() -> int:
         def do_cancel():
             try:
                 barrier.wait(timeout=5)
-                r = cancel_run(sb, run_id=ridc, owner_user_id="user-a")
+                r = cancel_run(sb, run_id=ridc, owner_user_id=ID_A)
                 outcome["cancel"] = r["status"]
             except AnswerRejected:
                 outcome["cancel"] = "rejected"
@@ -187,18 +195,18 @@ def main() -> int:
         session.rollback()
 
         # ---------- 竞态 B1：回答已被接受、任务已领取，取消到达 ----------
-        ridb = flow.create_run(order_id=30, actor_user="user-a")
+        ridb = flow.create_run(order_id=30, actor_user=ID_A)
         run_ids.append(ridb)
         flow.start_run(saver, run_id=ridb)
         qidb = flow.question_id_for(ridb)
         session = new_session()
         accepted_b = accept_answer(session, run_id=ridb, question_id=qidb,
-                                   owner_user_id="user-a", answer="details")
+                                   owner_user_id=ID_A, answer="details")
         job_b = scheduler.claim_next_job(session, "worker-1", lease_seconds=120)
         assert job_b.run_id == ridb, f"领取到了其他运行的任务: {job_b.run_id}"
         cancel_rejected = False
         try:
-            cancel_run(session, run_id=ridb, owner_user_id="user-a")
+            cancel_run(session, run_id=ridb, owner_user_id=ID_A)
         except AnswerRejected:
             cancel_rejected = True
         session.rollback()
@@ -214,12 +222,12 @@ def main() -> int:
                f"execute={outcome_b} run={run_b_status}")
 
         # ---------- 竞态 B2：已取消运行上的（已领取）恢复任务 → 无事可做 ----------
-        ridb2 = flow.create_run(order_id=30, actor_user="user-a")
+        ridb2 = flow.create_run(order_id=30, actor_user=ID_A)
         run_ids.append(ridb2)
         flow.start_run(saver, run_id=ridb2)
         qidb2 = flow.question_id_for(ridb2)
         session = new_session()
-        cancel_b2 = cancel_run(session, run_id=ridb2, owner_user_id="user-a")
+        cancel_b2 = cancel_run(session, run_id=ridb2, owner_user_id=ID_A)
         session.rollback()
         # 模拟"取消前已被领取"的恢复任务：直接入队一个指向已取消运行的 resume 任务
         scheduler.enqueue_job(

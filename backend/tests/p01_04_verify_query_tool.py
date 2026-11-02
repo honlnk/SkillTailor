@@ -15,6 +15,17 @@ sys.path.insert(0, str(ROOT / "backend"))
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import create_app  # noqa: E402
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import atexit  # noqa: E402
+
+from actor_harness import ensure_actor_pair, ensure_admin  # noqa: E402
+
+ADMIN, _cleanup_admin = ensure_admin("p0104adm")
+ID_A, ID_B, _cleanup_actors = ensure_actor_pair("p0104v")
+atexit.register(_cleanup_admin)
+atexit.register(_cleanup_actors)
+
 from app.modules.tools.authorization import unrestricted_actor  # noqa: E402
 from app.modules.tools.query_database import (  # noqa: E402
     QueryDatabaseInput,
@@ -84,7 +95,7 @@ def main() -> int:
     app = create_app(process="api")
     with TestClient(app) as client:
         resp = client.post(
-            "/api/admin/tools/query-database",
+            "/api/admin/tools/query-database", headers=ADMIN,
             json={"datasource": "demo-business", "resource": "orders",
                   "filters": [{"field": "id", "op": "eq", "value": 30}],
                   "fields": ["id", "customer_id"]},
@@ -97,7 +108,7 @@ def main() -> int:
                f"HTTP {resp.status_code}")
 
         resp = client.post(
-            "/api/admin/tools/query-database",
+            "/api/admin/tools/query-database", headers=ADMIN,
             json={"datasource": "demo-business", "resource": "orders",
                   "filters": [{"field": "id", "op": "eq", "value": -1}]},
         )
@@ -107,7 +118,7 @@ def main() -> int:
                f"HTTP {resp.status_code}")
 
         resp = client.post(
-            "/api/admin/tools/query-database",
+            "/api/admin/tools/query-database", headers=ADMIN,
             json={"datasource": "demo-business", "resource": "users"},  # 应用库表名
         )
         body = resp.json()
@@ -116,7 +127,7 @@ def main() -> int:
                f"HTTP {resp.status_code} code={body.get('error', {}).get('code')}")
 
         resp = client.post(
-            "/api/admin/tools/query-database",
+            "/api/admin/tools/query-database", headers=ADMIN,
             json={"datasource": "demo-business", "resource": "orders",
                   "filters": [{"field": "id", "op": "eq", "value": "30 OR 1=1"}],  # 类型不符+注入串
                   },
@@ -127,7 +138,7 @@ def main() -> int:
                f"HTTP {resp.status_code}")
 
         resp = client.post(
-            "/api/admin/tools/query-database",
+            "/api/admin/tools/query-database", headers=ADMIN,
             json={"datasource": "demo-business", "resource": "orders",
                   "sql": "SELECT * FROM work1.users"},  # 原始 SQL 无承载位置
         )

@@ -13,6 +13,14 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
+sys.path.insert(0, str(ROOT / "backend" / "tests"))
+import atexit  # noqa: E402
+
+from actor_harness import ensure_actor_pair  # noqa: E402
+
+ID_A, ID_B, _cleanup_actors = ensure_actor_pair("p0204v")
+atexit.register(_cleanup_actors)
+
 
 from sqlalchemy import delete, select  # noqa: E402
 
@@ -33,7 +41,7 @@ def main() -> int:
     factory = get_session_factory()
     rid = None
     try:
-        rid = flow.create_run(order_id=30, actor_user="user-a")
+        rid = flow.create_run(order_id=30, actor_user=ID_A)
         first = flow.start_run(saver, run_id=rid)
         qid = flow.question_id_for(rid)
 
@@ -42,7 +50,7 @@ def main() -> int:
             q = session.execute(select(UserQuestion).where(UserQuestion.id == qid)).scalar_one()
             record("q:columns_complete",
                    q.node_id == flow.ASK_NODE and q.sequence_no == 1
-                   and q.owner_user_id == "user-a" and q.kind == "choice"
+                   and q.owner_user_id == ID_A and q.kind == "choice"
                    and q.question_text == "需要订单明细还是摘要？"
                    and q.options == {"choices": ["details", "summary"]}
                    and q.response_schema == {"type": "string", "enum": ["details", "summary"]}

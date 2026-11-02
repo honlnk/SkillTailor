@@ -17,6 +17,17 @@ import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import create_app  # noqa: E402
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import atexit  # noqa: E402
+
+from actor_harness import ensure_actor_pair, ensure_admin  # noqa: E402
+
+ADMIN, _cleanup_admin = ensure_admin("p0107adm")
+ID_A, ID_B, _cleanup_actors = ensure_actor_pair("p0107v")
+atexit.register(_cleanup_admin)
+atexit.register(_cleanup_actors)
+
 from app.modules.tools.authorization import get_actor_scope, unrestricted_actor  # noqa: E402
 from app.modules.tools.query_database import QueryDatabaseInput, QueryFilter, run_query_database  # noqa: E402
 
@@ -34,8 +45,8 @@ def q(actor, **kw):
 
 
 def main() -> int:
-    A = get_actor_scope("user-a")
-    B = get_actor_scope("user-b")
+    A = get_actor_scope(ID_A)
+    B = get_actor_scope(ID_B)
     admin = unrestricted_actor()
 
     # ---------- 库存快照：口径与用例 ----------
@@ -111,8 +122,8 @@ def main() -> int:
     app = create_app(process="api")
     with TestClient(app) as client:
         resp = client.post("/api/admin/tools/query-database",
-                           headers={"X-Debug-User": "user-b"},
-                           json={"datasource": "demo-business", "resource": "tickets",
+                           headers=ADMIN,
+                           json={"actor_user_id": ID_B, "datasource": "demo-business", "resource": "tickets",
                                  "fields": ["code"]})
         visible = {row["code"] for row in resp.json().get("data", [])}
         record("http:B_tickets_scoped", resp.status_code == 200 and visible == {"T-1002"},

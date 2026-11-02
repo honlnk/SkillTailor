@@ -15,6 +15,14 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
+sys.path.insert(0, str(ROOT / "backend" / "tests"))
+import atexit  # noqa: E402
+
+from actor_harness import ensure_actor_pair  # noqa: E402
+
+ID_A, ID_B, _cleanup_actors = ensure_actor_pair("p0205v")
+atexit.register(_cleanup_actors)
+
 
 from sqlalchemy import delete, select  # noqa: E402
 
@@ -46,13 +54,13 @@ def main() -> int:
         session = factory()
 
         # ---------- 正常窗口：接受 → Worker 执行 ----------
-        rid = flow.create_run(order_id=30, actor_user="user-a")
+        rid = flow.create_run(order_id=30, actor_user=ID_A)
         run_ids.append(rid)
         flow.start_run(saver, run_id=rid)
         qid = flow.question_id_for(rid)
 
         accepted = accept_answer(session, run_id=rid, question_id=qid,
-                                 owner_user_id="user-a", answer="details")
+                                 owner_user_id=ID_A, answer="details")
         jobs = session.execute(
             select(Job).where(Job.run_id == rid)
         ).scalars().all()
@@ -68,29 +76,29 @@ def main() -> int:
 
         # ---------- 重复/冲突/越权/非法 ----------
         dup = accept_answer(session, run_id=rid, question_id=qid,
-                            owner_user_id="user-a", answer="details")
+                            owner_user_id=ID_A, answer="details")
         jobs = session.execute(select(Job).where(Job.run_id == rid)).scalars().all()
         record("accept:duplicate_idempotent",
                dup["status"] == "duplicate" and len(jobs) == 1,
                f"status={dup['status']} jobs={len(jobs)}")
         try:
             accept_answer(session, run_id=rid, question_id=qid,
-                          owner_user_id="user-a", answer="summary")
+                          owner_user_id=ID_A, answer="summary")
             record("accept:conflict_rejected", False, "未拒绝")
         except AnswerConflict:
             record("accept:conflict_rejected", True, "AnswerConflict")
         try:
             accept_answer(session, run_id=rid, question_id=qid,
-                          owner_user_id="user-b", answer="summary")
+                          owner_user_id=ID_B, answer="summary")
             record("accept:foreign_owner_rejected", False, "未拒绝")
         except AnswerRejected:
             record("accept:foreign_owner_rejected", True, "AnswerRejected")
 
-        rid_queued = flow.create_run(order_id=30, actor_user="user-a")
+        rid_queued = flow.create_run(order_id=30, actor_user=ID_A)
         run_ids.append(rid_queued)
         try:
             accept_answer(session, run_id=rid_queued, question_id=qid,
-                          owner_user_id="user-a", answer="summary")
+                          owner_user_id=ID_A, answer="summary")
             record("accept:non_waiting_run_rejected", False, "未拒绝")
         except AnswerRejected:
             record("accept:non_waiting_run_rejected", True, "AnswerRejected")
@@ -112,12 +120,12 @@ def main() -> int:
                "complete ok")
 
         # ---------- 窗口重试：运行已成功但任务未 complete（模拟崩溃）----------
-        rid2 = flow.create_run(order_id=30, actor_user="user-a")
+        rid2 = flow.create_run(order_id=30, actor_user=ID_A)
         run_ids.append(rid2)
         flow.start_run(saver, run_id=rid2)
         qid2 = flow.question_id_for(rid2)
         accept_answer(session, run_id=rid2, question_id=qid2,
-                      owner_user_id="user-a", answer="summary")
+                      owner_user_id=ID_A, answer="summary")
         job2 = scheduler.claim_next_job(session, "worker-1", lease_seconds=120)
         out2 = execute_resume_job(saver, session, job2)  # 运行推进到 succeeded
         # 崩溃：不 complete，直接失败处置（attempt=1 < 3 → 重排队）
@@ -136,12 +144,12 @@ def main() -> int:
                f"outcomes={out2}/{requeued}/{out2b} run={run2.status} finished_events={len(finished_events)}")
 
         # ---------- fail-closed：checkpoint 丢失 → invalid_interrupt ----------
-        rid3 = flow.create_run(order_id=30, actor_user="user-a")
+        rid3 = flow.create_run(order_id=30, actor_user=ID_A)
         run_ids.append(rid3)
         flow.start_run(saver, run_id=rid3)
         qid3 = flow.question_id_for(rid3)
         accept_answer(session, run_id=rid3, question_id=qid3,
-                      owner_user_id="user-a", answer="details")
+                      owner_user_id=ID_A, answer="details")
         saver.delete_thread(f"run-{rid3}")  # 模拟 checkpoint 丢失（答案已接受的窗口）
         job3 = scheduler.claim_next_job(session, "worker-1", lease_seconds=120)
         out3 = execute_resume_job(saver, session, job3)

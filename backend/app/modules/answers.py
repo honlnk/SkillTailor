@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.modules import minimal_flow as flow
 from app.modules.jobs_models import Job
+from app.modules.ownership import ensure_owned
 from app.modules.runtime_models import Run, RunEvent, UserQuestion
 from app.modules.scheduler import enqueue_job_in_tx
 
@@ -55,8 +56,10 @@ def accept_answer(
         raise AnswerRejected("问题不存在")
     if question.run_id != run_id:
         raise AnswerRejected("问题不属于该运行")
-    if question.owner_user_id != owner_user_id:
-        raise AnswerRejected("只能回答本人的问题")
+    ensure_owned(
+        owner_user_id=question.owner_user_id, actor_user_id=owner_user_id,
+        what="问题", exc_factory=AnswerRejected,
+    )
     if answer not in CHOICES:
         raise AnswerRejected(f"答案必须是 {CHOICES} 之一")
 
@@ -66,6 +69,10 @@ def accept_answer(
         raise AnswerConflict("该问题已用不同答案回答")
 
     run = session.execute(select(Run).where(Run.id == run_id).with_for_update()).scalar_one()
+    ensure_owned(
+        owner_user_id=run.owner_user_id, actor_user_id=owner_user_id,
+        what="运行", exc_factory=AnswerRejected,
+    )
     if run.status != "waiting_user":
         raise AnswerRejected(f"运行状态 {run.status} 不可接受答案")
 
@@ -100,12 +107,19 @@ def cancel_run(session: Session, *, run_id: str, owner_user_id: str) -> dict:
     ).scalars().all()
     if not questions:
         raise AnswerRejected("运行没有可取消的等待问题")
-    if any(q.owner_user_id != owner_user_id for q in questions):
-        raise AnswerRejected("只能取消本人的运行")
+    for q in questions:
+        ensure_owned(
+            owner_user_id=q.owner_user_id, actor_user_id=owner_user_id,
+            what="运行", exc_factory=AnswerRejected,
+        )
     if any(q.status == "answered" for q in questions):
         raise AnswerRejected("问题已回答，取消不再生效")
 
     run = session.execute(select(Run).where(Run.id == run_id).with_for_update()).scalar_one()
+    ensure_owned(
+        owner_user_id=run.owner_user_id, actor_user_id=owner_user_id,
+        what="运行", exc_factory=AnswerRejected,
+    )
     if run.status == "cancelled":
         # 首次取消已生效（问题已 cancelled），重复取消幂等返回。
         return {"status": "duplicate"}

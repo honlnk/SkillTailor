@@ -14,6 +14,14 @@ import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
+sys.path.insert(0, str(ROOT / "backend" / "tests"))
+import atexit  # noqa: E402
+
+from actor_harness import ensure_actor_pair  # noqa: E402
+
+ID_A, ID_B, _cleanup_actors = ensure_actor_pair("p0203v")
+atexit.register(_cleanup_actors)
+
 
 from sqlalchemy import delete, select  # noqa: E402
 
@@ -37,7 +45,7 @@ def main() -> int:
 
     try:
         # ---------- A：30 号订单 → waiting_user ----------
-        rid = flow.create_run(order_id=30, actor_user="user-a")
+        rid = flow.create_run(order_id=30, actor_user=ID_A)
         run_ids.append(rid)
         started = flow.start_run(saver, run_id=rid)
         ok = (started["status"] == "waiting_user"
@@ -53,14 +61,14 @@ def main() -> int:
             record("flow:run_row_waiting_user_snapshot",
                    run.status == "waiting_user" and run.content_hash == flow.FLOW_CONTENT_HASH
                    and run.inputs == {"flow": flow.FLOW_VERSION, "order_id": 30,
-                                      "actor_user": "user-a"},
+                                      "actor_user": ID_A},
                    f"status={run.status} content_hash={'ok' if run.content_hash == flow.FLOW_CONTENT_HASH else 'mismatch'}")
 
             question = session.execute(
                 select(UserQuestion).where(UserQuestion.id == flow.question_id_for(rid))
             ).scalar_one()
             record("flow:question_row_open",
-                   question.status == "open" and question.owner_user_id == "user-a"
+                   question.status == "open" and question.owner_user_id == ID_A
                    and question.node_id == flow.ASK_NODE and question.sequence_no == 1,
                    f"status={question.status} node={question.node_id}")
 
@@ -123,7 +131,7 @@ def main() -> int:
             session.close()
 
         # ---------- A：summary 模式不查明细 ----------
-        rid2 = flow.create_run(order_id=30, actor_user="user-a")
+        rid2 = flow.create_run(order_id=30, actor_user=ID_A)
         run_ids.append(rid2)
         flow.start_run(saver, run_id=rid2)
         done2 = flow.resume_run(saver, run_id=rid2, answer="summary")
@@ -141,7 +149,7 @@ def main() -> int:
                f"mode={done2['output'].get('mode')} steps={steps2}")
 
         # ---------- B：30 号订单 → 授权在工具入口拦截 → not_found ----------
-        rid3 = flow.create_run(order_id=30, actor_user="user-b")
+        rid3 = flow.create_run(order_id=30, actor_user=ID_B)
         run_ids.append(rid3)
         done3 = flow.start_run(saver, run_id=rid3)
         record("flow:b_order30_not_found_no_question",
@@ -157,7 +165,7 @@ def main() -> int:
         record("flow:b_no_question_created", qcount == 0, f"questions={qcount}")
 
         # ---------- 无效回答被拒（P02-06 展开竞态，此处校验入口） ----------
-        rid4 = flow.create_run(order_id=30, actor_user="user-a")
+        rid4 = flow.create_run(order_id=30, actor_user=ID_A)
         run_ids.append(rid4)
         flow.start_run(saver, run_id=rid4)
         try:

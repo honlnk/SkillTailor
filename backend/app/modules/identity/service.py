@@ -117,7 +117,12 @@ def create_user(
 def replace_customer_scope(
     session: Session, *, user_id: str, customer_ids: tuple[int, ...] | list[int]
 ) -> list[int]:
-    """整体替换用户客户白名单（幂等）；返回排序后的客户 id 列表。"""
+    """整体替换用户客户白名单（幂等）；返回排序后的客户 id 列表。
+
+    替换后同步失效授权层的订单白名单缓存（P03-04）。
+    """
+    from app.modules.tools.authorization import invalidate_actor_cache
+
     ids = sorted({int(c) for c in customer_ids})
     session.execute(
         delete(models.UserCustomerScope).where(models.UserCustomerScope.user_id == user_id)
@@ -127,6 +132,7 @@ def replace_customer_scope(
             models.UserCustomerScope(id=uuid.uuid4().hex, user_id=user_id, customer_id=cid)
         )
     session.flush()
+    invalidate_actor_cache(user_id)
     return ids
 
 

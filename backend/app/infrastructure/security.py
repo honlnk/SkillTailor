@@ -151,21 +151,23 @@ def require_admin_session(request: Request) -> models.User:
 
 
 def require_admin_access(request: Request) -> None:
-    """管理台路由级访问控制（P03-03）。
+    """管理台路由级访问控制（P03-03 建立；P03-04 起无凭据一律 401）。
 
     - 管理台会话凭据（admin Cookie / Bearer）→ 用途 + 角色双重校验；
-    - 仅用户端会话 Cookie（已登录的非管理上下文）→ 直接 401，不走调试回退；
-    - 完全无凭据：开发环境保留 X-Debug-User 调试回退（P02 既有测试依赖，
-      P03-04 替换为正式执行上下文），非开发环境一律 401。
+    - 仅用户端会话 Cookie（已登录的非管理上下文）→ 直接 401；
+    - 完全无凭据 → 401（P01/P02 的 X-Debug-User 调试回退已随正式执行上下文移除）。
     """
     enforce_mutation_origin(request)
     token = read_session_token(request, models.SESSION_PURPOSE_ADMIN)
-    if token or request.headers.get("Authorization"):
-        require_admin_session(request)
-        return
-    if read_session_token(request, models.SESSION_PURPOSE_USER):
-        # 已持用户端会话的客户端不得借开发回退进管理台
-        raise UnauthorizedError("用户端会话不能访问管理台接口", detail="session_purpose_mismatch")
-    if get_settings().env != "development":
+    if not token:
+        auth = request.headers.get("Authorization")
+        if auth:
+            scheme, param = get_authorization_scheme_param(auth)
+            if scheme.lower() == "bearer" and param:
+                token = param
+    if not token:
+        if read_session_token(request, models.SESSION_PURPOSE_USER):
+            # 已持用户端会话的客户端同样拒绝（且不泄露可登录性差异）
+            raise UnauthorizedError("用户端会话不能访问管理台接口", detail="session_purpose_mismatch")
         raise UnauthorizedError("缺少管理台会话凭据", detail="session_invalid")
-    # 开发环境调试回退：X-Debug-User 由端点自行解析
+    require_admin_session(request)

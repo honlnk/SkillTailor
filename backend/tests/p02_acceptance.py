@@ -16,6 +16,14 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
+sys.path.insert(0, str(ROOT / "backend" / "tests"))
+import atexit  # noqa: E402
+
+from actor_harness import ensure_actor_pair  # noqa: E402
+
+ID_A, ID_B, _cleanup_actors = ensure_actor_pair("p02accv")
+atexit.register(_cleanup_actors)
+
 
 from sqlalchemy import delete, func, select  # noqa: E402
 
@@ -86,7 +94,7 @@ def main() -> int:
     flow._query = counting_query
     try:
         # ============ 1. 重启后原用户回答并继续；重复答案只接受一次 ============
-        rid = enqueue_run(order_id=30, actor_user="user-a")
+        rid = enqueue_run(order_id=30, actor_user=ID_A)
         run_ids.append(rid)
         # 执行 Worker = 子进程 A（进程边界）
         lines_a = run_harness("job", "--run", rid, "--lease", "30", "--wait-for", "10")
@@ -98,7 +106,7 @@ def main() -> int:
         qid = flow.question_id_for(rid)
         s = factory()
         accepted = accept_answer(s, run_id=rid, question_id=qid,
-                                 owner_user_id="user-a", answer="details")
+                                 owner_user_id=ID_A, answer="details")
         s.close()
         # 恢复 Worker = 子进程 B（又一进程边界）
         lines_b = run_harness("job", "--run", rid, "--lease", "30", "--wait-for", "10")
@@ -111,13 +119,13 @@ def main() -> int:
         # 重复答案：同答案=幂等；不同答案=冲突
         s = factory()
         dup = accept_answer(s, run_id=rid, question_id=qid,
-                            owner_user_id="user-a", answer="details")
+                            owner_user_id=ID_A, answer="details")
         s.close()
         s = factory()
         conflict = None
         try:
             accept_answer(s, run_id=rid, question_id=qid,
-                          owner_user_id="user-a", answer="summary")
+                          owner_user_id=ID_A, answer="summary")
         except AnswerConflict:
             conflict = "conflict"
         s.rollback()
@@ -136,7 +144,7 @@ def main() -> int:
                f"dup={dup['status']} conflict={conflict} resume_jobs={st2_jobs}")
 
         # ============ 2. 等待期间无模型请求 ============
-        rid2 = enqueue_run(order_id=30, actor_user="user-a")
+        rid2 = enqueue_run(order_id=30, actor_user=ID_A)
         run_ids.append(rid2)
         run_worker_once(saver, "acc-worker", lease_seconds=60)
         idle = 0
@@ -159,7 +167,7 @@ def main() -> int:
                f"run={st3_run} open_jobs={st3_jobs_open}")
 
         # ============ 3. 取消与回答竞态只形成一个有效结果 ============
-        rid3 = enqueue_run(order_id=30, actor_user="user-a")
+        rid3 = enqueue_run(order_id=30, actor_user=ID_A)
         run_ids.append(rid3)
         run_worker_once(saver, "race-worker", lease_seconds=60)
         qid3 = flow.question_id_for(rid3)
@@ -172,7 +180,7 @@ def main() -> int:
             try:
                 barrier.wait(timeout=5)
                 r = accept_answer(sa, run_id=rid3, question_id=qid3,
-                                  owner_user_id="user-a", answer="summary")
+                                  owner_user_id=ID_A, answer="summary")
                 outcome["accept"] = r["status"]
             except AnswerRejected:
                 outcome["accept"] = "rejected"
@@ -182,7 +190,7 @@ def main() -> int:
         def do_cancel():
             try:
                 barrier.wait(timeout=5)
-                r = cancel_run(sb, run_id=rid3, owner_user_id="user-a")
+                r = cancel_run(sb, run_id=rid3, owner_user_id=ID_A)
                 outcome["cancel"] = r["status"]
             except Exception as exc:
                 outcome["cancel"] = "rejected"
@@ -215,7 +223,7 @@ def main() -> int:
             s.close()
 
         # ============ 4. 租约失效后恢复 ============
-        rid4 = enqueue_run(order_id=30, actor_user="user-a")
+        rid4 = enqueue_run(order_id=30, actor_user=ID_A)
         run_ids.append(rid4)
         s = factory()
         abandoned = claim_next_job(s, "dead-worker", lease_seconds=2)
@@ -225,7 +233,7 @@ def main() -> int:
         qid4 = flow.question_id_for(rid4)
         s = factory()
         accept_answer(s, run_id=rid4, question_id=qid4,
-                      owner_user_id="user-a", answer="details")
+                      owner_user_id=ID_A, answer="details")
         s.close()
         res5 = run_worker_once(saver, "lease-worker", lease_seconds=60)
         s = factory()

@@ -33,7 +33,8 @@ def main() -> int:
     parser.add_argument("--wait-for", type=int, default=10)
     parser.add_argument("--question")
     parser.add_argument("--answer", default="details")
-    parser.add_argument("--owner", default="user-a")
+    parser.add_argument("--owner", default=None,
+                    help="真实用户 id（P03-04 起无默认测试身份）")
     args = parser.parse_args()
 
     saver = build_checkpointer_from_settings()

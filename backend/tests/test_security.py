@@ -152,10 +152,12 @@ def test_admin_session_accepted_on_admin_router(env):
     assert client.get("/api/admin/ping").status_code == 200
 
 
-def test_dev_fallback_still_open_without_credentials(env):
-    # P02 兼容：开发环境无任何凭据时 X-Debug-User 调试回退保留（P03-04 移除）
+def test_admin_router_rejects_missing_credentials(env):
+    # P03-04 起 X-Debug-User 调试回退移除：无凭据一律 401（含开发环境）
     _, _, client = env
-    assert client.get("/api/admin/ping").status_code == 200
+    r = client.get("/api/admin/ping")
+    assert r.status_code == 401
+    assert r.json()["error"]["detail"] == "session_invalid"
 
 
 def test_bearer_purpose_isolation(env):

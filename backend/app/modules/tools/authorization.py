@@ -1,16 +1,14 @@
-"""测试用户客户范围授权（P01-05）。
+"""客户范围授权（P01-05 建立，P03-04 起以身份表为唯一事实源）。
 
-显式映射：user-a → 客户 {1,3,4,27}（含 Company AA / 订单 30，即 O1001 演示锚点），
-user-b → 客户 {6,7,8}，两个集合不相交。范围条件由服务端编译成强制过滤，
-经 run_query_database(actor=...) 以 extra_conditions 注入——与用户 filters 结构性 AND，
+ActorScope 由 `user_customer_scopes`（管理员经用户维护 API/服务层写入）解析：
+普通用户 → 客户白名单；管理员 → 不受限（管理台路径）；用户不存在或停用 →
+None（调用方 fail-closed 拒绝）。范围条件由服务端编译成强制过滤，经
+run_query_database(actor=...) 以 extra_conditions 注入——与用户 filters 结构性 AND，
 用户无法通过筛选、字段选取或关联资源（明细按 order_id 白名单、客户按 id 白名单）绕过。
 
 order_details 没有 customer_id 列：其范围条件 = 该 scope 名下订单 id 集合（order_id in 白名单）。
-白名单经网关按 scoped orders 查询推导并缓存（northwind 静态只读）；集合规模超过
-in 列表上限时 fail-closed（403），绝不静默截断白名单。
-
-P03 身份认证落地后，actor 从会话解析；当前开发环境允许管理端调试头 X-Debug-User
-模拟 A/B（仅 APP_ENV=development 且用户已登记时生效，否则无头请求 = 管理台不受限路径）。
+白名单经网关按 scoped orders 查询推导并缓存；集合规模超过 in 列表上限时
+fail-closed（403），绝不静默截断白名单。客户范围被替换后须调 invalidate_actor_cache。
 """
 
 from __future__ import annotations
@@ -18,7 +16,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable
 
-from app.infrastructure.config import get_settings
+from sqlalchemy import select
+
+from app.infrastructure.db import session_scope
 from app.modules.tools.data_catalog import ResourceSpec
 from app.modules.tools.query_database import (
     IN_LIST_MAX,
@@ -29,21 +29,10 @@ from app.modules.tools.query_database import (
     run_query_database,
 )
 
-# 测试用户 → 客户集合（显式授权映射；Northwind 客户 1–8 分布实测于 P01-01/P01-05）
-_USER_CUSTOMER_MAP: dict[str, tuple[int, ...]] = {
-    "user-a": (1, 3, 4, 27),  # Company A/C/D + Company AA（订单 30、57）
-    "user-b": (6, 7, 8),  # Company F/G/H
-}
-
-USER_SCOPE_DESCRIPTIONS = {
-    "user-a": "测试用户 A：客户 1(Company A)、3(Company C)、4(Company D)、27(Company AA，含 30 号订单)",
-    "user-b": "测试用户 B：客户 6(Company F)、7(Company G)、8(Company H)",
-}
-
 
 @dataclass
 class ActorScope:
-    user: str
+    user: str  # 用户 id（users.id）
     customer_ids: frozenset[int]
     unrestricted: bool = False
     description: str = ""
@@ -53,10 +42,10 @@ class ActorScope:
 
 
 _UNRESTRICTED = ActorScope(
-    user="admin-debug",
+    user="admin-console",
     customer_ids=frozenset(),
     unrestricted=True,
-    description="管理台/调试不受限路径",
+    description="管理台不受限路径",
     registered=True,
 )
 
@@ -65,29 +54,44 @@ def unrestricted_actor() -> ActorScope:
     return _UNRESTRICTED
 
 
-def get_actor_scope(user: str) -> ActorScope | None:
-    customers = _USER_CUSTOMER_MAP.get(user)
-    if customers is None:
-        return None
-    return ActorScope(
-        user=user,
-        customer_ids=frozenset(customers),
-        description=USER_SCOPE_DESCRIPTIONS[user],
-        registered=True,
-    )
+def get_actor_scope(user_id: str) -> ActorScope | None:
+    """按用户 id 从身份表解析正式授权范围（P03-04：替代 P01/P02 静态测试映射）。
 
+    - 用户不存在或非 active → None（fail-closed）；
+    - 管理员角色 → 不受限；
+    - 普通用户 → user_customer_scopes 白名单；空白名单同样返回 None（无授权即拒绝）。
+    """
+    from app.modules.identity import models as identity
 
-def resolve_request_actor(request) -> ActorScope:
-    """管理端调试入口的身份解析：开发环境 X-Debug-User 模拟 A/B，缺省为不受限管理路径。"""
-    user = request.headers.get("X-Debug-User")
-    if not user:
-        return unrestricted_actor()
-    if get_settings().env != "development":
-        raise QueryPermissionDenied("调试身份头仅限开发环境", detail="X-Debug-User")
-    scope = get_actor_scope(user)
-    if scope is None:
-        raise QueryPermissionDenied("未知调试身份", detail="X-Debug-User")
-    return scope
+    with session_scope() as db:
+        row = db.execute(
+            select(identity.User.username, identity.User.role, identity.User.status)
+            .where(identity.User.id == user_id)
+        ).first()
+        if row is None or row.status != identity.STATUS_ACTIVE:
+            return None
+        if row.role == identity.ROLE_ADMIN:
+            return ActorScope(
+                user=user_id,
+                customer_ids=frozenset(),
+                unrestricted=True,
+                description=f"管理员 {row.username}",
+                registered=True,
+            )
+        customers = frozenset(
+            db.execute(
+                select(identity.UserCustomerScope.customer_id)
+                .where(identity.UserCustomerScope.user_id == user_id)
+            ).scalars()
+        )
+        if not customers:
+            return None
+        return ActorScope(
+            user=user_id,
+            customer_ids=customers,
+            description=f"{row.username}: {len(customers)} 个授权客户",
+            registered=True,
+        )
 
 
 def _in_condition(column: str, ids: frozenset[int]) -> QueryFilter:
@@ -122,11 +126,17 @@ async def actor_conditions(
     if actor.unrestricted:
         return []
     if resource.name == "order_details":
-        if fetch_order_ids is not None:
-            ids = actor.order_ids if actor.order_ids is not None else await fetch_order_ids(actor)
-        else:
-            ids = await ensure_order_ids(actor)
-        return [_in_condition("order_id", ids)]
+        if actor.order_ids is None:
+            cached = _ORDER_IDS_CACHE.get(actor.user)
+            if cached is not None:
+                actor.order_ids = cached
+            elif fetch_order_ids is not None:
+                ids = await fetch_order_ids(actor)
+                actor.order_ids = ids
+                _ORDER_IDS_CACHE[actor.user] = ids
+            else:
+                await ensure_order_ids(actor)
+        return [_in_condition("order_id", actor.order_ids)]
     return customer_scope_conditions(resource, actor)
 
 
@@ -146,7 +156,7 @@ async def _derive_order_ids(actor: ActorScope) -> frozenset[int]:
     return frozenset(int(row["id"]) for row in result.data)
 
 
-# 进程内缓存：northwind 只读静态；重置数据由 P01-09 初始化脚本连同进程一起重启
+# 进程内缓存：按用户 id 缓存推导出的订单白名单；客户范围被替换/账号停用时必须失效
 _ORDER_IDS_CACHE: dict[str, frozenset[int]] = {}
 
 
@@ -159,3 +169,8 @@ async def ensure_order_ids(actor: ActorScope) -> frozenset[int]:
         actor.order_ids = await _derive_order_ids(actor)
     _ORDER_IDS_CACHE[actor.user] = actor.order_ids
     return actor.order_ids
+
+
+def invalidate_actor_cache(user_id: str) -> None:
+    """客户范围替换/账号状态变化后清除该用户的订单白名单缓存。"""
+    _ORDER_IDS_CACHE.pop(user_id, None)
