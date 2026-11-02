@@ -5,7 +5,7 @@
 
 ## 当前阶段和任务
 
-P04 Provider 配置与模型用量 —— 进行中：P03 已于 2026-11-02 整阶段通过；下一项 P04-01（真实模型接入准备）。
+P04 Provider 配置与模型用量 —— 进行中：P04-01 已于 2026-11-02 通过；下一项 P04-02（Key 服务端加密保存）。
 
 ## 已通过阶段
 
@@ -14,9 +14,20 @@ P04 Provider 配置与模型用量 —— 进行中：P03 已于 2026-11-02 整�
 - [x] P02 Worker 与中断恢复技术验证（2026-11-01 通过，P02-01 ~ P02-08 全部任务 + 阶段验收）
 - [x] P03 身份认证与权限服务（2026-11-02 通过，P03-01 ~ P03-06 全部任务 + 阶段验收）
 
-提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P03 进行中提交 a5e281f（P03-01 身份表迁移与 identity 模块）、00949e3（P03-02 会话生命周期与凭据重置）、4a50fee（P03-03 会话用途分离、安全 Cookie 与 CSRF 来源检查）、f347df2（P03-04 正式执行上下文与统一对象归属）、4ae1025（P03-05 账号启停与执行上下文复查点）、21a2905（P03-06 两端登录页面与路由状态恢复）。P00 基线 2e5ea37。
+提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P03 进行中提交 a5e281f（P03-01 身份表迁移与 identity 模块）、00949e3（P03-02 会话生命周期与凭据重置）、4a50fee（P03-03 会话用途分离、安全 Cookie 与 CSRF 来源检查）、f347df2（P03-04 正式执行上下文与统一对象归属）、4ae1025（P03-05 账号启停与执行上下文复查点）、21a2905（P03-06 两端登录页面与路由状态恢复）、1901ada（P03 阶段验收记录）。P04 进行中提交 86cce50（--no-ff 合并 codex/usage-billing：P04-06/P04-07 纯用量计费内核，合入前审查代码与 11 项内核测试、合入后全套 pytest 86 passed）、cbc1dab（P04-01 Provider 配置修订/价格修订/单行指针与 DeepSeek 模板）。P00 基线 2e5ea37。
 
 ## 本次完成内容
+
+### P04-01（2026-11-02 通过）
+
+- 迁移 `backend/migrations/versions/43d764fdc208_p04_provider_and_price_tables.py`（真实 work1 库 alembic upgrade head 已应用，alembic_version=43d764fdc208）：
+  - `providers`（name 唯一 + kind CHECK 首版仅 deepseek）、`provider_revisions`（base_url/model/timeout_ms/max_retries/api_key_ciphertext/key_fingerprint/note/created_by；唯一键 provider_id+revision_no；CHECK 正超时/非负重试）、`price_revisions`（currency/unit_tokens/input_mode/四价 DECIMAL(24,12)；唯一键同前；CHECK 单位为正、模式枚举）、`provider_selection`（单行指针，CHECK id=1 由 MySQL 8.4 强制，created_by/updated_by 外键指 users）。
+  - 预置 DeepSeek 模板（固定 ID 种子，downgrade 后 re-upgrade 确定性重建）：deepseek / https://api.deepseek.com / deepseek-flash / 超时 120000ms / 重试 2；价格修订 cache_split、USD、每百万 token，命中 0.006 / 未命中 0.30 / 输出 1.20（2026-11 官方价格页高峰价；错峰半价可在管理台新建修订调整——模板是可编辑起点，真实兼容性由 P04-03 连接测试验证）。Key 列为 NULL（P04-02 起加密保存）。
+- 服务层 `backend/app/modules/models/provider_service.py`：create_provider / add_config_revision / add_price_revision / set_selection / get_current；修订表只有 INSERT 路径（不可变纪律，无任何 UPDATE/DELETE API）；价格入库前经 usage_billing.PriceSnapshot 校验（复用 Codex 内核的币种/单位/模式/非负 Decimal 规则；uniform 必给输入价、cache_split 必给命中与未命中价，校验失败零落库）；set_selection 强制配置修订与价格修订同 Provider 且同 model，原地更新单行指针；get_current 返回 CurrentSelection（provider/revision/price_revision/内核 PriceSnapshot），供 P04-04 调用入口与 P04-05 快照落库。
+- 回归 `backend/tests/test_providers.py` 5 passed（真实 MySQL）：模板种子+指针+内核快照一致；新增修订后旧行逐列不变；指针单行原地更新、跨 Provider/跨模型切换被拒；价格校验复用内核规则（非法币种/模式/单位/负价/缺分项价全部拒绝且库内零残留）；数据库级约束实测（重复修订号 IntegrityError；第二行指针触发 CHECK 3819——注意 MySQL 将 CHECK 违反包装为 OperationalError 而非 IntegrityError）。
+- 在线验收 `.tmp/p04_01_verify_providers.py` 全部通过：SHOW CREATE TABLE 逐一核对四表关键约束（唯一键/CHECK/外键/DECIMAL 精度）；修订不可变逐列比对（新增修订前后旧行全列相等）；alembic downgrade -1 四表删除 → upgrade head 模板与指针确定性还原、users/auth_sessions 行数不变（0→0，P03 清理后无残留账号）；测试残留 0（库内仅模板：providers=1、provider_revisions=1、price_revisions=1、provider_selection=1）。
+- 回归与一致性：后端全套 pytest 91 passed（含 Codex 内核 11 项）；alembic check 无新迁移操作；`migrations/env.py` 导入 provider_models（autogenerate 可发现四表）。
+- 关联：`codex/usage-billing` 内核已按第 1.6 节在 P03 阶段提交后的安全窗口合入 main（merge 86cce50）；本任务的数据库校验即经合入的 PriceSnapshot 完成，主线与内核首次真实集成。
 
 ### P03 阶段验收（2026-11-02 通过）
 
@@ -302,6 +313,7 @@ P04 Provider 配置与模型用量 —— 进行中：P03 已于 2026-11-02 整�
 
 ## 关键文件
 
+- P04-01 Provider 配置：`backend/app/modules/models/provider_models.py`（四表 ORM）、`backend/app/modules/models/provider_service.py`（修订/指针/快照服务）、`backend/migrations/versions/43d764fdc208_p04_provider_and_price_tables.py`（含 DeepSeek 模板种子）、回归 `backend/tests/test_providers.py`、用量计费内核 `backend/app/modules/models/usage_billing/`（Codex 分支合入）
 - P02 实测记录：`docs/technical-validation.md`
 - P02 验证脚本：`backend/tests/p02_01_verify_checkpointer.py`、`p02_02_verify_scheduler.py`、`p02_03_verify_flow.py`、`p02_04_verify_questions.py`、`p02_05_verify_answers.py`、`p02_06_verify_cancel_race.py`、`p02_07_verify_worker_slot.py`、`p02_08_worker_proc.py`（子进程执行器）、`p02_08_verify_kill_windows.py`（强杀扫描）、`p02_acceptance.py`（阶段验收汇总）、`test_scheduler.py`（单元）
 - P02 运行器与队列：`backend/app/modules/minimal_flow.py`（最小流程/运行器/对账）、`answers.py`（答案接受/取消/恢复执行）、`worker.py`（执行循环）、`scheduler.py`（领取/租约/所有权）、`jobs_models.py`
@@ -358,10 +370,11 @@ P04 Provider 配置与模型用量 —— 进行中：P03 已于 2026-11-02 整�
 
 ## 下一项任务与执行入口
 
-P04-01 起按计划 §3 P04 执行（Provider 配置与模型用量：真实 DeepSeek 对话与工具兼容测试，逐次记录用量费用）。模型 API Key 从 zcode Provider 配置读取，仅在运行时注入环境，不写入任何源码、文档或仓库文件。入口：`backend/app/infrastructure/config.py`、`docs/development-plan.md` §5 P04 任务清单。
+P04-02 起按计划 §3 P04 执行：Key 服务端加密保存（主密钥从部署环境提供，密文不回传、不进 checkpoint/事件/模型上下文/日志），随后 P04-03 保存/连接测试/明确切换。模型 API Key 从 zcode Provider 配置读取（`C:\Users\Administrator\.zcode\v2\provider_config.json`），仅在运行时注入，不在终端回显，不写入任何源码、文档或仓库文件。入口：`backend/app/modules/models/provider_service.py`、`docs/development-plan.md` §5 P04 任务清单。
 
 ## 新增或修改的技术决策及原因
 
+- P04-01 技术决策：当前选中用单行指针表（CHECK id=1）而非“最新一条隐式决定”——与架构文档“推荐版本是单独指针”一致，切换/回退都是指针原地更新，修订表保持只插入；连接配置与价格分两条修订链（架构文档“连接配置和价格分别修订”），指针同时锚定两者，切换时强制同 Provider 同 model；价格校验复用 Codex 内核 PriceSnapshot（数据库中任何一行价格修订都能还原为内核快照，DB 与纯函数规则不漂移）；模板价格取官方价格页高峰价（错峰半价），宁可高估不可低估，且模板只是可编辑起点（P04-03 连接测试实测后再修）；MySQL 8.4 将 CHECK 违反包装为 OperationalError（errno 3819）而非 IntegrityError，约束断言需同时接受两类异常。
 - P03-06 技术决策：两端路由状态恢复各用用途正确端点（/api/user/me、/api/admin/me）而非用途无关的 /api/auth/me——Cookie 凭据解析对两端 Cookie 按固定优先级取值，两端会话并存时用途无关恢复会拿到错误身份；会话状态不进 localStorage/pinia 持久化，每次刷新由 restore() 现查（服务端会话撤销/过期/停用即时生效，前端无陈旧登录态）；共享按钮组件 AppButton 补 nativeType 透传（样式 type 与原生 type 分离），表单内提交按钮必须显式 native-type="submit"。
 - P03-05 技术决策：停用=会话级联撤销（reason=account_disabled）+ 授权缓存失效 + 复查点 fail-closed 三层叠加——旧会话被撤销、即使漏撤销 authenticate 仍按账号状态拒绝、执行上下文解析为 None；等待中（未回答）的运行冻结而非销毁（accept/cancel 拒绝、问题保持 open，重新启用后同一运行可继续），已回答待恢复的运行在恢复复查失败时终态 failed（error=actor_unavailable）——绝不伪造成功也不静默挂起，与 P02-05 invalid_interrupt 同一 fail-closed 语义；禁止自停（管理台唯一管理员自停即自锁，恢复需 CLI bootstrap 新管理员）；启停幂等语义=同状态重复设置返回当前状态、撤销数 0。
 - P03-04 技术决策：执行上下文以 user_id 为主键解析（用户名可变、id 不变）；ActorScope 不做长生命周期缓存（每次解析现查身份表，仅 order_id 白名单做进程内缓存并在范围替换时失效）——授权变更的最长生效延迟=一次 HTTP 请求；管理台代理查询用请求体 actor_user_id 而非自定义头（可校验、可审计、进 OpenAPI 契约）；对象归属校验收敛 ensure_owned 单点、异常类型注入，服务层错误契约不因 HTTP 层引入而漂移；测试身份全部走真实用户与授权行（create_user + scopes），彻底删除静态映射，越权用例成为真实行级所有权验证。
