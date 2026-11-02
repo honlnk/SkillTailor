@@ -54,6 +54,9 @@ export const useChatStore = defineStore('chat-workspace', () => {
   const sending = ref(false)
   const sendError = ref<string | null>(null)
 
+  /** 已提交答案的问题（前端记忆“答案已提交，正在继续”窗口，终态后由事件/快照接管）。 */
+  const submittedQuestions = reactive<Record<string, { answer: string; at: number }>>({})
+
   const activeRun = computed(() => snapshot.value?.active_run ?? null)
   /** 输入区状态：空闲 / 执行中 / 等待回答（对齐 ui-design 输入区行为表）。 */
   const composerState = computed<'idle' | 'busy' | 'waiting'>(() => {
@@ -65,6 +68,7 @@ export const useChatStore = defineStore('chat-workspace', () => {
 
   // ---- 事件流 ----------------------------------------------------------
   function closeStream(): void {
+    stopWaitingPoll()
     if (stream) stream.close()
     stream = null
     streamRunId = null
@@ -74,7 +78,62 @@ export const useChatStore = defineStore('chat-workspace', () => {
     if (streamRunId === runId) return
     closeStream()
     streamRunId = runId
-    stream = userApi.streamRunEvents(runId, onEvent, { after })
+    stream = userApi.streamRunEvents(runId, onEvent, { after, onServerClose })
+  }
+
+  /**
+   * 答案提交后强制重开运行的事件流（P05-06）。
+   *
+   * 提问时服务端在 waiting_user 且排空后收线（浏览器侧 settled 后
+   * close）；接受答案后运行仍处 waiting_user（执行器稍后置 running），
+   * openStream 按 runId 去重会跳过——不强制重开就收不到 resolved/
+   * run_finished，界面停在等待态。重开以快照 last_sequence 为游标，
+   * 旧事件按 sequence 去重不重复入列。
+   */
+  function reopenStream(runId: string, after: number): void {
+    closeStream()
+    streamRunId = runId
+    stream = userApi.streamRunEvents(runId, onEvent, { after, onServerClose })
+  }
+
+  /**
+   * 等待用户期间服务端会收线（问题事件已排空即断）；答案可能随时提交、
+   * 恢复随即开始。此时以短轮询跟随（每秒取快照，直到运行离开 waiting_user
+   * ——状态翻转后 openStream 去重解除不了旧 id，故用 reopenStream）。
+   * 离开等待态后事件流接管实时推进。
+   */
+  let waitingPollTimer: ReturnType<typeof setInterval> | null = null
+
+  function stopWaitingPoll(): void {
+    if (waitingPollTimer !== null) {
+      clearInterval(waitingPollTimer)
+      waitingPollTimer = null
+    }
+  }
+
+  function startWaitingPoll(runId: string): void {
+    stopWaitingPoll()
+    let ticks = 0
+    waitingPollTimer = setInterval(async () => {
+      ticks += 1
+      if (ticks > 20 || activeId.value === null) {  // 上限 ~20s，防泄漏
+        stopWaitingPoll()
+        return
+      }
+      await loadSnapshot({ quiet: true })
+      const run = snapshot.value?.active_run
+      if (!run || run.status !== 'waiting_user') {
+        stopWaitingPoll()
+        if (run) reopenStream(run.run_id, run.last_sequence)
+      } else if (run.run_id !== runId) {
+        stopWaitingPoll()
+      }
+    }, 1000)
+  }
+
+  function onServerClose(): void {
+    const run = snapshot.value?.active_run
+    if (run && run.status === 'waiting_user') startWaitingPoll(run.run_id)
   }
 
   function onEvent(envelope: EventEnvelope): void {
@@ -181,6 +240,7 @@ export const useChatStore = defineStore('chat-workspace', () => {
   function resetRunMemory(): void {
     for (const key of Object.keys(eventsByRun)) delete eventsByRun[key]
     for (const key of Object.keys(outcomeByRun)) delete outcomeByRun[key]
+    for (const key of Object.keys(submittedQuestions)) delete submittedQuestions[key]
   }
 
   async function selectConversation(conversationId: string): Promise<void> {
@@ -227,6 +287,59 @@ export const useChatStore = defineStore('chat-workspace', () => {
     return outcomeByRun[runId] ?? null
   }
 
+  /**
+   * 正文的问题历史（P05-06）：从运行事件推导 user_question 及其答案，
+   * 保留时间轴历史位置。事件补拉（刷新恢复）与 SSE 实时同源，不重复。
+   */
+  function questionHistoryOf(runId: string): { question_id: string; question: string; choices: string[]; answer: string | null }[] {
+    const events = eventsByRun[runId] ?? []
+    const questions: { question_id: string; question: string; choices: string[]; answer: string | null }[] = []
+    for (const envelope of events) {
+      const payload = envelope.payload as Record<string, unknown>
+      if (envelope.type === 'user_question') {
+        const options = payload.options as { choices?: string[] } | null | undefined
+        questions.push({
+          question_id: String(payload.question_id ?? ''),
+          question: String(payload.question ?? ''),
+          choices: Array.isArray(options?.choices) ? options.choices : [],
+          answer: null,
+        })
+      } else if (envelope.type === 'user_question_resolved') {
+        const qid = String(payload.question_id ?? '')
+        const value = (payload.answer as { value?: unknown } | undefined)?.value
+        const row = questions.find((q) => q.question_id === qid)
+        if (row) row.answer = value === undefined || value === null ? null : String(value)
+      }
+    }
+    return questions
+  }
+
+  /**
+   * 经答案端点提交当前问题的回答（P05-06）。
+   *
+   * 只在 composerState === 'waiting' 时可用；重复同答案幂等（后端 duplicate
+   * 也算提交成功）。提交后记录前端记忆并重取快照——运行随即离开 waiting_user
+   * （恢复任务入队），操作表单随快照消失；重复响应与取消冲突由后端裁决。
+   */
+  async function submitAnswer(questionId: string, answer: string): Promise<boolean> {
+    const conversationId = activeId.value
+    if (conversationId === null || composerState.value !== 'waiting') return false
+    try {
+      await userApi.submitAnswer(conversationId, questionId, answer)
+      submittedQuestions[questionId] = { answer, at: Date.now() }
+      await loadSnapshot({ quiet: true })
+      // 运行恢复的实时跟随：强制重开该运行的事件流（见 reopenStream 注释）
+      const run = snapshot.value?.active_run
+      if (run) reopenStream(run.run_id, run.last_sequence)
+      void loadConversations()
+      return true
+    } catch {
+      // 后端裁决（冲突/失效）：重取快照如实呈现，本地不推进
+      await loadSnapshot({ quiet: true })
+      return false
+    }
+  }
+
   return {
     nav,
     categoryCollapsed,
@@ -249,7 +362,10 @@ export const useChatStore = defineStore('chat-workspace', () => {
     selectConversation,
     newConversation,
     sendMessage,
+    submitAnswer,
+    submittedQuestions,
     runState,
+    questionHistoryOf,
     closeStream,
   }
 })

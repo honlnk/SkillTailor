@@ -2,8 +2,9 @@
 /**
  * 中间对话区：标题栏 + 居中正文（最大 760px）+ 输入区。
  * 正文条目：用户气泡（右，约 80% 宽）/ AI 正文（左） / 运行过程组 /
- * 待回答问题卡片；新会话显示开始示例。过程组回答“做了什么”，
- * 完成后收起为一行摘要（组件内部），AI 最终回复与问题保持可见。
+ * 问题卡片（历史位置，含已回答）；新会话显示开始示例。过程组回答
+ * “做了什么”，完成后收起为一行摘要（组件内部），AI 最终回复与问题
+ * 保持可见。当前待处理问题的唯一可提交表单在输入区上方（QuestionForm）。
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { ConversationMessageView, RunStatus, UserQuestion } from '@agent-platform/api-client'
@@ -11,6 +12,7 @@ import { useChatStore } from '../../stores/chat'
 import Composer from './Composer.vue'
 import ProcessGroup from './ProcessGroup.vue'
 import QuestionCard from './QuestionCard.vue'
+import QuestionForm from './QuestionForm.vue'
 
 const chat = useChatStore()
 const scroller = ref<HTMLElement | null>(null)
@@ -21,7 +23,7 @@ interface TimelineItem {
   kind: 'user' | 'assistant' | 'process' | 'question'
   message?: ConversationMessageView
   runId?: string
-  question?: UserQuestion
+  question?: { question_id: string; question: string; choices: string[]; answer: string | null }
 }
 
 const timeline = computed<TimelineItem[]>(() => {
@@ -32,15 +34,22 @@ const timeline = computed<TimelineItem[]>(() => {
   if (snap.active_run) knownRuns.add(snap.active_run.run_id)
   for (const message of snap.messages) {
     items.push({ key: message.id, kind: message.role, message })
-    // 过程组挂在同一轮用户消息之后（时间轴历史位置）
     if (message.role === 'user' && message.run_id && knownRuns.has(message.run_id)) {
       items.push({ key: `process:${message.run_id}`, kind: 'process', runId: message.run_id })
+      // 问题保留正文历史位置（事件推导，含答案；刷新恢复与实时同源）
+      for (const q of chat.questionHistoryOf(message.run_id)) {
+        items.push({ key: `question:${q.question_id}`, kind: 'question', question: q })
+      }
     }
   }
-  for (const question of snap.open_questions) {
-    items.push({ key: `question:${question.question_id}`, kind: 'question', question })
-  }
   return items
+})
+
+/** 当前操作表单的目标问题：活动运行的首个 open 问题（唯一提交入口）。 */
+const activeQuestion = computed<UserQuestion | null>(() => {
+  const snap = chat.snapshot
+  if (!snap || snap.active_run?.status !== 'waiting_user') return null
+  return snap.open_questions[0] ?? null
 })
 
 function runStatusOf(runId: string): RunStatus | null {
@@ -171,12 +180,20 @@ function toggleWorkspace(): void {
             :events="eventsOf(item.runId ?? '')"
             :status="runStatusOf(item.runId ?? '')"
           />
-          <QuestionCard v-else-if="item.kind === 'question' && item.question" :question="item.question" />
+          <QuestionCard
+            v-else-if="item.kind === 'question' && item.question"
+            :question="item.question.question"
+            :choices="item.question.choices"
+            :answer="item.question.answer"
+          />
         </template>
       </div>
     </div>
 
-    <Composer ref="composer" />
+    <div class="chat__dock">
+      <QuestionForm v-if="activeQuestion" :question="activeQuestion" />
+      <Composer ref="composer" />
+    </div>
   </section>
 </template>
 
@@ -239,6 +256,12 @@ function toggleWorkspace(): void {
   flex: 1;
   overflow-y: auto;
   min-height: 0;
+}
+.chat__dock {
+  flex: none;
+  max-width: 792px; /* 760 正文轴 + Composer 自带 16px 左右内边距 */
+  width: 100%;
+  margin: 0 auto;
 }
 .chat__body {
   max-width: 760px;

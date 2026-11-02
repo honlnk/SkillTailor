@@ -17,8 +17,17 @@ export type RunStatus =
 /** 运行模式：试运行与正式运行共用同一执行逻辑。 */
 export type RunMode = 'formal' | 'trial'
 
-/** ask_user 的交互类型。 */
-export type AskUserKind = 'information' | 'selection' | 'confirmation'
+/**
+ * ask_user 的交互类型。契约文档值为 information/selection/confirmation
+ * （docs/contracts/runtime.md §4）；当前后端（P02 最小流程与 P05 对话执行器）
+ * 实际写入 choice（带选项）/text（自由输入），前端两种拼写都识别。
+ */
+export type AskUserKind =
+  | 'information'
+  | 'selection'
+  | 'confirmation'
+  | 'choice'
+  | 'text'
 
 /** 统一错误信封。 */
 export interface ApiErrorEnvelope {
