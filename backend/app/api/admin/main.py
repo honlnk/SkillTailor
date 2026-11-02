@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
+from app.api.admin.providers import router as providers_router
 from app.api.admin.tools import router as tools_router
 from app.api.admin.users import router as users_router
 from app.infrastructure.security import require_admin_access, require_admin_session
@@ -18,6 +19,7 @@ from app.modules.identity import models
 router = APIRouter(dependencies=[Depends(require_admin_access)])
 router.include_router(tools_router)
 router.include_router(users_router)
+router.include_router(providers_router)
 
 
 @router.get("/ping")
