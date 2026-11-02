@@ -5,7 +5,7 @@
 
 ## 当前阶段和任务
 
-P03 身份认证与权限服务 —— 未开始（P02 Worker 与中断恢复技术验证已于 2026-11-01 全部通过）。
+P03 身份认证与权限服务 —— 进行中：P03-01 已于 2026-11-01 通过；下一项 P03-02（登录、退出、密码哈希、会话过期失效与凭据重置）。
 
 ## 已通过阶段
 
@@ -13,9 +13,21 @@ P03 身份认证与权限服务 —— 未开始（P02 Worker 与中断恢复技
 - [x] P01 演示数据与 DB2Rest 查询（2026-11-01 通过，P01-01 ~ P01-09 全部任务 + 阶段验收）
 - [x] P02 Worker 与中断恢复技术验证（2026-11-01 通过，P02-01 ~ P02-08 全部任务 + 阶段验收）
 
-提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P00 基线 2e5ea37。
+提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P00 基线 2e5ea37。
 
 ## 本次完成内容
+
+### P03-01（2026-11-01 通过）
+
+- Alembic 迁移 `backend/migrations/versions/5f7632725ca7_p03_identity_tables.py`（`alembic upgrade head` 已应用，alembic_version=5f7632725ca7）：
+  - `users`：username 唯一、role（admin/user）、status（active/disabled）、argon2 哈希列、must_reset_password、last_login_at 等 11 列；无任何明文口令列。
+  - `user_customer_scopes`：(user_id, customer_id) 唯一 —— P01 A/B 客户授权范围的正式载体，P03-04 起替代 X-Debug-User 测试映射。
+  - `auth_sessions`：token_hash（sha256）唯一、purpose（user/admin 两套会话）、expires_at、last_seen_at、revoked_at/revoked_reason。
+- identity 模块 `backend/app/modules/identity/`：models（三表 ORM）、passwords（argon2id 哈希/验证/强度校验、secrets 一次性口令生成）、service（bootstrap_default_admin 幂等初始化；create_user 强制管理员 actor、初始口令必须首登重置；客户范围整体替换）、bootstrap（`python -m app.modules.identity.bootstrap` CLI）。
+- 默认管理员口令来源：BOOTSTRAP_ADMIN_PASSWORD（显式设置）或一次性随机生成（secrets，仅打印一次，标记必须首登重置）；不存在写死的公开默认口令；重复执行跳过且不重置已有口令。
+- 在线验收 `backend/tests/p03_01_verify_identity.py` RESULT: PASS（27/27，真实 MySQL）：迁移结构（列/唯一键/外键逐一核对）；downgrade -1 只删身份三表、既有运行表不受影响、upgrade head 恢复；bootstrap 子进程实测三条路径（生成/重复/显式密码）且库中哈希可验证、必须重置标记正确；非管理员 actor 建用户被服务层拒绝；OpenAPI 无 register/signup 与匿名建用户端点（不开放公开注册）；auth_sessions token_hash 唯一与 user_id 外键强制实测。
+- 回归 `backend/tests/test_identity.py` 10 passed（口令原语离线 5 + 服务语义在线 5）；后端全套 pytest 46 passed。
+- 首跑发现并修复两处：MySQL 8 禁止删除外键依赖的索引（错误 1553），downgrade 改为直接 DROP TABLE（索引随表删除）；`db.session_scope` 缺 `@contextmanager` 装饰器（此前无人调用），bootstrap CLI 首次使用即暴露。验证脚本需在子进程 DDL 前后结束父会话事务快照（MySQL 1412），与 P02 的 REPEATABLE READ 读回教训同源。
 
 ### P02 阶段验收（2026-11-01 通过）
 
@@ -213,6 +225,7 @@ P03 身份认证与权限服务 —— 未开始（P02 Worker 与中断恢复技
 - P01 验证脚本：`backend/tests/p01_verify_baseline.py`（P01-01 账号隔离与订单 30 锚点）、`backend/tests/p01_02_verify_gateway.py`（网关鉴权与隔离）、`backend/tests/p01_03_verify_catalog.py`（目录与网关一致性）、`backend/tests/p01_04_verify_query_tool.py`（query_database 全链路）、`backend/tests/p01_05_verify_scopes.py`（A/B 授权隔离）、`backend/tests/p01_06_verify_cases.py`（订单 30 与四类异常案例）、`backend/tests/p01_07_verify_demo_data.py`（合成库存/工单）、`backend/tests/p01_08_verify_mapping.py`（O1001 映射可执行验收）、`backend/tests/p01_09_verify_grants_reset.py`（受限授权与重置）、`backend/tests/test_data_catalog.py`、`backend/tests/test_query_database.py`、`backend/tests/test_authorization.py`（单元）
 - P01-08 映射说明：`docs/northwind.md`《O1001 演示映射与测试身份》章节
 - P01-07/P01-09 演示数据：`scripts/demo/init_work1_demo.py`（幂等初始化 + `--reset` 仅重置自建样例，均只作用于 work1_demo）
+- P03-01 身份模块：`backend/app/modules/identity/`（models/passwords/service/bootstrap）、`backend/migrations/versions/5f7632725ca7_p03_identity_tables.py`、验收 `backend/tests/p03_01_verify_identity.py`、回归 `backend/tests/test_identity.py`
 - P01-07 演示数据：`scripts/demo/init_work1_demo.py`（幂等初始化，仅 work1_demo）
 - P01-05 授权：`backend/app/modules/tools/authorization.py`（映射/条件编译/调试身份）
 - P01-04 适配层：`backend/app/modules/tools/query_database.py`、`backend/app/api/admin/tools.py`（调试端点）
@@ -258,9 +271,11 @@ P03 身份认证与权限服务 —— 未开始（P02 Worker 与中断恢复技
 
 ## 下一项任务与执行入口
 
-P03-01 建立 users、auth_sessions 与必要授权表（Alembic 迁移），初始化一个默认管理员；普通用户由管理 API 创建，不开放公开注册。随后 P03-02 登录/退出/密码哈希/会话过期失效/凭据重置（初始化账号不写死可公开使用的默认密码）。入口：`backend/app/modules/`（新建 identity 模块）+ `backend/migrations/`；P02 测试身份（X-Debug-User）在 P03-04 替换为正式执行上下文。
+P03-02 实现登录、退出、密码哈希、会话过期和失效、凭据重置（登录成功/失败、口令验证、会话生命周期、重置后旧会话失效）；继续 P03-03 会话用途分离与 CSRF。入口：`backend/app/modules/identity/`（service 扩展登录/会话函数）+ `backend/app/api/`（登录/退出端点）；表结构已就绪（users/auth_sessions）。
 
 ## 新增或修改的技术决策及原因
+
+- P03-01 技术决策：口令用 argon2id（argon2-cffi 默认参数，自带随机盐）；会话令牌只存 sha256 哈希、原始令牌仅下发客户端（库泄露不可复用会话）；授权范围用独立表 user_customer_scopes 而非 JSON 列（P03-04 可按 user_id 直接 JOIN 出 ActorScope，且授权变更可审计）；bootstrap 幂等语义=「同名已存在即跳过、绝不重置口令」，生成口令仅控制台一次性展示并强制首登重置——满足"不写死可公开使用的默认密码"；MySQL 迁移 downgrade 不先删外键依赖索引（错误 1553），直接 DROP TABLE 由引擎连带清理。
 
 - DB2Rest 镜像固定为 `kdhrubo/db2rest:v1.6.8`：官方发布仓库即 kdhrubo/db2rest，`db2rest/db2rest` 不存在；版本以文档站点与镜像内 app.version 一致性核对。
 - 鉴权文件用 compose 顶层 `configs.content` 内联 + `.env` 插值生成：API Key 只存在于 .env 与运行时容器，不进入任何仓库文件；compose 校验一律用 `--quiet` 防止插值后密钥回显。

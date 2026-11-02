@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from contextlib import contextmanager
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -43,8 +44,9 @@ def get_session_factory() -> sessionmaker[Session]:
     return _session_factory
 
 
+@contextmanager
 def session_scope() -> Generator[Session, None, None]:
-    """事务作用域：正常提交、异常回滚。"""
+    """事务作用域：with 块正常退出提交、异常回滚。"""
     session = get_session_factory()()
     try:
         yield session
