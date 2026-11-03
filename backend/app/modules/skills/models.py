@@ -16,6 +16,7 @@ from __future__ import annotations
 import datetime as dt
 
 from sqlalchemy import (
+    JSON,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -56,6 +57,14 @@ class Skill(Base):
     """从共享仓库安装版本复制而来时记来源版本 ID（P08 前为普通列）。"""
     source_repository_version_id: Mapped[str | None] = mapped_column(
         String(36), nullable=True)
+    """草稿文件集（可变工作副本，P06-07）：路径 -> 内容；NULL = 无草稿。
+
+    草稿与不可变修订是两种状态：草稿只做路径/类型/数量/大小限制，不产生
+    修订行；正式保存（完整文件集 + 全图校验）后清空。
+    """
+    draft_files: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    draft_updated_at: Mapped[dt.datetime | None] = mapped_column(
+        DateTime, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now())
     updated_at: Mapped[dt.datetime] = mapped_column(
