@@ -1,6 +1,8 @@
 <script setup lang="ts">
 /**
- * 中间对话区：标题栏 + 居中正文（最大 760px）+ 输入区。
+ * 中间对话区：标题栏 + 居中正文（最大 760px）+ 输入区。滚动策略（P05-08）：
+ * 底部时自动跟随新内容；向上阅读暂停跟随，新内容点亮"回到最新"浮动入口，
+ * 点击回底并恢复跟随；切换会话从底部开始。
  * 正文条目：用户气泡（右，约 80% 宽）/ AI 正文（左） / 运行过程组 /
  * 问题卡片（历史位置，含已回答）；新会话显示开始示例。过程组回答
  * “做了什么”，完成后收起为一行摘要（组件内部），AI 最终回复与问题
@@ -86,13 +88,17 @@ function useExample(text: string): void {
   composer.value?.fill(text)
 }
 
-// 底部跟随：用户在底部时跟随新增内容；向上阅读不强制跳底（P05-08 细化）
-let stickyBottom = true
+// 底部跟随（P05-08）：用户在底部时跟随新增内容；向上阅读暂停跟随，新内容
+// 只点亮"回到最新"入口不强拉滚动；回到底部（含点击入口）恢复跟随。
+const stickyBottom = ref(true)
+const hasNewContent = ref(false)
 
 function onScroll(): void {
   const el = scroller.value
   if (!el) return
-  stickyBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+  stickyBottom.value = atBottom
+  if (atBottom) hasNewContent.value = false
 }
 
 const timelineSize = computed(
@@ -100,11 +106,33 @@ const timelineSize = computed(
     (sum, runId) => sum + (chat.eventsByRun[runId]?.length ?? 0), 0))
 
 watch([timelineSize, chat.snapshotLoading], async () => {
-  if (!stickyBottom) return
+  if (!stickyBottom.value) {
+    if (timelineSize.value > 0) hasNewContent.value = true
+    return
+  }
   await nextTick()
   const el = scroller.value
   if (el) el.scrollTop = el.scrollHeight
 })
+
+// 切换会话从底部开始并恢复跟随（旧会话的阅读位置不带入新会话）
+watch(
+  () => chat.activeId,
+  async () => {
+    stickyBottom.value = true
+    hasNewContent.value = false
+    await nextTick()
+    const el = scroller.value
+    if (el) el.scrollTop = el.scrollHeight
+  },
+)
+
+function jumpToLatest(): void {
+  const el = scroller.value
+  if (el) el.scrollTop = el.scrollHeight
+  stickyBottom.value = true
+  hasNewContent.value = false
+}
 
 onMounted(() => {
   const el = scroller.value
@@ -154,51 +182,66 @@ function toggleWorkspace(): void {
       </div>
     </header>
 
-    <div ref="scroller" class="chat__scroll" @scroll="onScroll">
-      <div class="chat__body">
-        <p v-if="chat.snapshotError" class="chat__error" role="alert">{{ chat.snapshotError }}</p>
+    <div class="chat__scroll-wrap">
+      <div ref="scroller" class="chat__scroll" @scroll="onScroll">
+        <div class="chat__body">
+          <p v-if="chat.snapshotError" class="chat__error" role="alert">{{ chat.snapshotError }}</p>
 
-        <div v-if="showHero" class="hero">
-          <h2 class="hero__title">你好，我是工作助手</h2>
-          <p class="hero__text">可以直接提出数据查询任务，也可以在对话中制作技能。</p>
-          <div class="hero__examples">
-            <button v-for="example in EXAMPLES" :key="example" type="button" class="hero__chip" @click="useExample(example)">
-              {{ example }}
-            </button>
-          </div>
-        </div>
-
-        <template v-for="item in timeline" :key="item.key">
-          <div v-if="item.kind === 'user'" class="bubble-row bubble-row--user">
-            <div class="bubble bubble--user">{{ item.message?.content }}</div>
-          </div>
-          <div v-else-if="item.kind === 'assistant'" class="bubble-row bubble-row--assistant">
-            <div class="assistant">
-              <header class="assistant__head">
-                <span class="assistant__avatar" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="m12 3 1.9 3.9L18 8l-3 3 .7 4.3L12 13.6l-3.7 1.7.7-4.3-3-3 4.1-1.1L12 3Z" />
-                  </svg>
-                </span>
-                <span class="assistant__name">工作助手</span>
-              </header>
-              <div class="assistant__content">{{ item.message?.content }}</div>
+          <div v-if="showHero" class="hero">
+            <h2 class="hero__title">你好，我是工作助手</h2>
+            <p class="hero__text">可以直接提出数据查询任务，也可以在对话中制作技能。</p>
+            <div class="hero__examples">
+              <button v-for="example in EXAMPLES" :key="example" type="button" class="hero__chip" @click="useExample(example)">
+                {{ example }}
+              </button>
             </div>
           </div>
-          <ProcessGroup
-            v-else-if="item.kind === 'process'"
-            :events="eventsOf(item.runId ?? '')"
-            :status="runStatusOf(item.runId ?? '')"
-          />
-          <QuestionCard
-            v-else-if="item.kind === 'question' && item.question"
-            :question="item.question.question"
-            :choices="item.question.choices"
-            :answer="item.question.answer"
-            :invalidated="questionInvalidated(item.runId ?? '', item.question.answer)"
-          />
-        </template>
+
+          <template v-for="item in timeline" :key="item.key">
+            <div v-if="item.kind === 'user'" class="bubble-row bubble-row--user">
+              <div class="bubble bubble--user">{{ item.message?.content }}</div>
+            </div>
+            <div v-else-if="item.kind === 'assistant'" class="bubble-row bubble-row--assistant">
+              <div class="assistant">
+                <header class="assistant__head">
+                  <span class="assistant__avatar" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="m12 3 1.9 3.9L18 8l-3 3 .7 4.3L12 13.6l-3.7 1.7.7-4.3-3-3 4.1-1.1L12 3Z" />
+                    </svg>
+                  </span>
+                  <span class="assistant__name">工作助手</span>
+                </header>
+                <div class="assistant__content">{{ item.message?.content }}</div>
+              </div>
+            </div>
+            <ProcessGroup
+              v-else-if="item.kind === 'process'"
+              :events="eventsOf(item.runId ?? '')"
+              :status="runStatusOf(item.runId ?? '')"
+            />
+            <QuestionCard
+              v-else-if="item.kind === 'question' && item.question"
+              :question="item.question.question"
+              :choices="item.question.choices"
+              :answer="item.question.answer"
+              :invalidated="questionInvalidated(item.runId ?? '', item.question.answer)"
+            />
+          </template>
+        </div>
       </div>
+      <button
+        v-if="!stickyBottom"
+        type="button"
+        class="chat__jump"
+        :class="{ 'chat__jump--fresh': hasNewContent }"
+        :aria-label="hasNewContent ? '有新内容，回到最新' : '回到最新'"
+        @click="jumpToLatest"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 5v14M5 12l7 7 7-7" />
+        </svg>
+        <span>{{ hasNewContent ? '新内容' : '回到最新' }}</span>
+      </button>
     </div>
 
     <div class="chat__dock">
@@ -263,10 +306,46 @@ function toggleWorkspace(): void {
   display: flex;
   gap: 4px;
 }
+.chat__scroll-wrap {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+}
 .chat__scroll {
   flex: 1;
   overflow-y: auto;
   min-height: 0;
+}
+.chat__jump {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #e5e7eb;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #4b5563;
+  font-size: 12.5px;
+  padding: 7px 14px;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.10);
+}
+.chat__jump svg {
+  width: 13px;
+  height: 13px;
+}
+.chat__jump:hover {
+  border-color: #c7c9d1;
+  color: #1f2937;
+}
+.chat__jump--fresh {
+  border-color: #fcd34d;
+  background: #fffbeb;
+  color: #92400e;
 }
 .chat__dock {
   flex: none;
