@@ -41,6 +41,11 @@ class Run(Base):
     installed_version_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     """内容哈希：锁定启动时的技能内容快照。"""
     content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    """技能运行的内容快照（P06-08/09）：文件集 + 流程定义 + 协议/执行器/工具
+    契约版本；运行自带快照，不依赖技能表存活。"""
+    skill_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    """已执行节点路径（P06-09）：按执行顺序的节点 ID。"""
+    executed_path: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     inputs: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     output: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     error: Mapped[dict | None] = mapped_column(JSON, nullable=True)

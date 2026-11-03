@@ -78,10 +78,11 @@ def record_step(
     node_type: str,
     status: str,
     *,
+    input_summary: str | None = None,
     output_summary: str | None = None,
     error: dict | None = None,
 ) -> None:
-    """记录/更新步骤结果。
+    """记录/更新步骤结果（P06-08 起技能运行器复用；input_summary 只在插入时写入）。
 
     绑定规则：同 (run, node) 已有 status=running 的行 → 原地更新（interrupt 后的节点
     重放是同一次执行的延续，不新增行）；否则插入新行（真正的重复执行各占一行）。
@@ -100,7 +101,7 @@ def record_step(
             session.add(RunStep(
                 id=uuid.uuid4().hex, run_id=run_id, node_id=node_id, node_type=node_type,
                 status=status, order_index=_next_index(session, run_id),
-                output_summary=output_summary, error=error,
+                input_summary=input_summary, output_summary=output_summary, error=error,
                 started_at=dt.datetime.utcnow(),
                 finished_at=dt.datetime.utcnow() if status in ("succeeded", "failed") else None,
             ))
@@ -108,7 +109,10 @@ def record_step(
             session.execute(
                 update(RunStep)
                 .where(RunStep.id == existing.id)
-                .values(status=status, output_summary=output_summary, error=error,
+                .values(status=status,
+                        input_summary=(input_summary if input_summary is not None
+                                       else RunStep.input_summary),
+                        output_summary=output_summary, error=error,
                         finished_at=dt.datetime.utcnow()
                         if status in ("succeeded", "failed") else None)
             )

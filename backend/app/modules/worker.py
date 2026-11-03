@@ -6,6 +6,8 @@
 - resume_run：按 P02-05 语义执行恢复（含 running 崩溃窗口的 checkpoint 对账）；
 - conversation_run / conversation_resume（P05-03）：对话任务的 agent 图执行与
   答案恢复，语义同上（ask_user 中断 → waiting_user；答案经 accept 落库后入队恢复）；
+- skill_run / skill_resume（P06-08/09）：技能固定流程的编译图执行与答案恢复，
+  语义同上；运行自带内容快照，不依赖技能表存活；
 - 执行异常：release_or_fail 按 attempt 重排队；Worker 进程崩溃后任务随租约失效被
   其他 Worker 接管（P02-02），图执行与问题/事件写入均幂等（P02-03/04）。
 """
@@ -49,6 +51,7 @@ def enqueue_run(*, order_id: int, actor_user: str) -> str:
 def execute_job(saver, session: Session, job) -> dict:
     """按任务类型分发执行。"""
     from app.modules.conversations import agent_runner
+    from app.modules.skills import runner as skill_runner
 
     payload = json.loads(job.payload)
     if job.kind == "run_workflow":
@@ -60,6 +63,11 @@ def execute_job(saver, session: Session, job) -> dict:
         return agent_runner.start_conversation_run(saver, session, payload["run_id"])
     if job.kind == "conversation_resume":
         outcome = agent_runner.execute_conversation_resume_job(saver, session, job)
+        return {"resume_outcome": outcome, "run_id": payload["run_id"]}
+    if job.kind == "skill_run":
+        return skill_runner.execute_skill_run_job(saver, session, job)
+    if job.kind == "skill_resume":
+        outcome = skill_runner.execute_skill_resume_job(saver, session, job)
         return {"resume_outcome": outcome, "run_id": payload["run_id"]}
     raise ValueError(f"未知任务类型: {job.kind}")
 
