@@ -401,7 +401,12 @@ def test_sse_waiting_user_closes_after_question_persisted(env, monkeypatch):
 
     frames = _consume_stream(
         env, f"/api/user/runs/{result['run_id']}/events/stream")
-    assert [f["event"] for f in frames] == ["run_started", "user_question"]
+    # 收线前重发最近的问题事件作为收线标记（P05-07）：客户端以事件类型识别
+    # “这是收线而非断连”，按 sequence 去重不重复入列
+    assert [f["id"] for f in frames] == [1, 2, 2]
+    assert [f["event"] for f in frames] == ["run_started", "user_question",
+                                            "user_question"]
+    assert frames[1]["data"] == frames[2]["data"]
     question_event = frames[1]["data"]
     assert question_event["payload"]["question"] == "要明细还是摘要？"
 
@@ -410,6 +415,24 @@ def test_sse_waiting_user_closes_after_question_persisted(env, monkeypatch):
         f"/api/user/conversations/{cid}", headers=env["headers"]).json()
     assert snapshot["open_questions"][0]["question_id"] == \
         question_event["payload"]["question_id"]
+
+
+def test_sse_reconnect_into_waiting_resends_question_as_close_marker(
+        env, monkeypatch):
+    """重连进等待态（游标已越过问题事件）：收线帧重发问题事件，不误报断连。"""
+    monkeypatch.setattr(agent_runner, "chat_factory", _fake_chat(
+        _ask_then_done_script()))
+    cid = _new_conversation(env)
+    result = _submit(env, cid, "看订单")
+    _drain(env)  # → waiting_user（事件 1 run_started、2 user_question）
+
+    # Last-Event-ID=2：无新事件可补发，waiting 收线仍需给出收线标记
+    frames = _consume_stream(
+        env, f"/api/user/runs/{result['run_id']}/events/stream",
+        last_event_id="2")
+    assert [f["id"] for f in frames] == [2]
+    assert [f["event"] for f in frames] == ["user_question"]
+    assert frames[0]["data"]["payload"]["question"] == "要明细还是摘要？"
 
 
 def test_sse_reconnect_last_event_id_no_duplicates(env, monkeypatch):

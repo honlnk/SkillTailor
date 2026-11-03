@@ -6,7 +6,8 @@
   不重复；重要状态先持久化再通知——流只发布已提交的事件行；
 - 流在运行进入 waiting_user/终态且事件排空后收线：等待用户即执行槽释放
   （P02-07/08 语义），本轮不再有新事件，客户端接受答案或提交下一轮后
-  重新订阅同一运行/新运行。
+  重新订阅同一运行/新运行。waiting 收线时重发最近的问题事件——重连
+  （游标已越过该事件）的客户端据此识别收线，不误报连接中断。
 """
 
 from __future__ import annotations
@@ -64,6 +65,7 @@ def stream_run_events(run_id: str, *, owner_user_id: str,
     last_beat = time.monotonic()
     while True:
         end_wait = end_terminal = False
+        closing_replay = None
         with session_scope() as session:
             run = session.execute(
                 select(Run).where(Run.id == run_id)
@@ -88,7 +90,22 @@ def stream_run_events(run_id: str, *, owner_user_id: str,
                 end_wait = run.status == "waiting_user"
                 end_terminal = (run.status in TERMINAL_STATUSES
                                 and seen_closing_event)
+                if end_wait:
+                    # 重连/游标补发场景：本连接可能没经过问题事件（游标已越过），
+                    # 客户端无从得知这是收线而非断连。收线前重发最近的问题事件
+                    # 作为收线标记——信封带 sequence，客户端按序去重不重复入列。
+                    question = session.execute(
+                        select(RunEvent)
+                        .where(RunEvent.task_id == run_id,
+                               RunEvent.event_type == "user_question")
+                        .order_by(RunEvent.sequence.desc())
+                        .limit(1)
+                    ).scalar_one_or_none()
+                    if question is not None:
+                        closing_replay = event_envelope(question)
         if end_wait or end_terminal:
+            if closing_replay is not None:
+                yield sse_chunk(closing_replay)
             return
         if time.monotonic() - last_beat >= HEARTBEAT_SECONDS:
             yield ": ping\n\n"  # 心跳注释行，保持中间层连接
