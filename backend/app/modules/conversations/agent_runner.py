@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import time
 
 from langgraph.types import Command
 from sqlalchemy import func, select, update
@@ -430,6 +431,16 @@ def start_conversation_run(saver, session: Session, run_id: str) -> dict:
     return _after_invoke(app, config, run_id, run.owner_user_id)
 
 
+def _reset_segment_clock(app, config) -> None:
+    """恢复时段重置耗时预算起点（P05-07）。
+
+    started_monotonic 随状态跨 waiting_user 持久化——等待用户回答的时钟
+    时间不计入执行预算，否则用户回答稍晚，恢复即在节点边界触发
+    time_limit_exceeded。预算按执行时段计：初次执行一段、每次恢复一段。
+    """
+    app.update_state(config, {"started_monotonic": time.monotonic()})
+
+
 def execute_conversation_resume_job(saver, session: Session, job) -> str:
     """执行 conversation_resume 任务。
 
@@ -482,6 +493,7 @@ def execute_conversation_resume_job(saver, session: Session, job) -> str:
             session.commit()
             return "invalid_interrupt"
         set_run(run_id, status="running")
+        _reset_segment_clock(app, config)
         app.invoke(Command(resume=answer), config)
         _emit_resolved(run_id, question_id, answer)
         outcome = _after_invoke(app, config, run_id, run.owner_user_id)
@@ -492,6 +504,7 @@ def execute_conversation_resume_job(saver, session: Session, job) -> str:
 
     # running：上次恢复执行被中断的窗口 —— 与 checkpoint 对账后收敛
     if pending is not None:
+        _reset_segment_clock(app, config)
         app.invoke(Command(resume=answer), config)  # 答案未被消费：幂等重放
         _emit_resolved(run_id, question_id, answer)
         outcome = _after_invoke(app, config, run_id, run.owner_user_id)
@@ -501,6 +514,7 @@ def execute_conversation_resume_job(saver, session: Session, job) -> str:
     if values.get("stop_reason"):
         _consume_finished(run_id, values)
         return "executed"
+    _reset_segment_clock(app, config)
     app.invoke(None, config)  # 图停在中途：从 checkpoint 续跑
     outcome = _after_invoke(app, config, run_id, run.owner_user_id)
     return "waiting_user" if outcome["status"] == "waiting_user" else "executed"

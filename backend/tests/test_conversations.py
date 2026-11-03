@@ -15,6 +15,7 @@ chat 注入：monkeypatch agent_runner.chat_factory 为脚本化模型。
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from decimal import Decimal
 
@@ -980,5 +981,47 @@ def test_resume_job_rechecks_cancel_request(env, saver, monkeypatch):
     run = _run(session, run_id)
     assert run.status == "cancelled"  # 恢复点复查取消 → 不再执行图
     assert any(e.event_type == "run_finished" and e.payload["status"] == "cancelled"
+               for e in _events(session, run.id))
+
+
+def test_resume_budget_excludes_user_wait_time(env, saver, monkeypatch):
+    """等待用户回答的时钟时间不计入执行预算（P05-07）。
+
+    started_monotonic 随状态跨 waiting_user 持久化——若恢复时不按执行时段
+    重置，用户回答稍晚（超过 total_budget_seconds），恢复即在节点边界触发
+    time_limit_exceeded。预算收缩到 2s，等待 3s 后恢复必须照常完成。
+    """
+    from app.modules.agent import loop as agent_loop
+    from app.modules.agent.loop import AgentLimits
+
+    monkeypatch.setattr(agent_loop, "AgentLimits",
+                        lambda: AgentLimits(total_budget_seconds=2.0))
+    session, user = env["session"], env["user"]
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask1", name="ask_user", arguments=json.dumps({
+                "question": "要明细还是摘要？", "choices": ["明细", "摘要"]}))]),
+        AgentTurnResult(ok=True, content="明细已就绪。"),
+    ]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="看订单")
+    _drain_jobs(saver, session)
+    run_id = result["run_id"]
+    question = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run_id)).scalar_one()
+    assert _run(session, run_id).status == "waiting_user"
+
+    time.sleep(3.0)  # 模拟用户思考：超过 2s 预算（不含此等待的语义才正确）
+    assert accept_conversation_answer(session, conversation_id=cid,
+                                      question_id=question.id,
+                                      owner_user_id=user.id,
+                                      answer="明细")["status"] == "accepted"
+    _drain_jobs(saver, session)
+
+    run = _run(session, run_id)
+    assert run.status == "succeeded"  # 恢复时段重置预算起点，不因等待超时
+    assert run.output == {"answer": "明细已就绪。"}
+    assert any(e.event_type == "user_question_resolved"
                for e in _events(session, run.id))
 
