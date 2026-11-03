@@ -1025,3 +1025,53 @@ def test_resume_budget_excludes_user_wait_time(env, saver, monkeypatch):
     assert any(e.event_type == "user_question_resolved"
                for e in _events(session, run.id))
 
+
+
+def test_reconcile_backfills_missing_run_finished(env, saver, monkeypatch):
+    """强杀窗口补账（P05 验收）：终态运行缺 run_finished 时 Worker 对账回填。
+
+    终态落库与 run_finished 发布不同事务，进程强杀落在中间会永久丢失事件
+    （P05 验收实测踩中：succeeded + assistant 消息在库、run_finished 缺失，
+    刷新后过程组停在"已提交"）。对账幂等、status 以运行行为准。
+    """
+    from app.modules.worker import reconcile_run_finished_events
+
+    session = env["session"]
+    user = env["user"]
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="查询已就绪。")]))
+    cid = env["new_conversation"]()
+
+    # succeeded 路径：正常完成后抹掉 run_finished 模拟丢失
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="查询 30 号订单")
+    _drain_jobs(saver, session)
+    run = _run(session, result["run_id"])
+    assert run.status == "succeeded"
+    session.execute(delete(RunEvent).where(
+        RunEvent.task_id == run.id, RunEvent.event_type == "run_finished"))
+    session.commit()
+
+    # cancelled 路径：排队即停（run_finished 与终态同事务），同样抹掉模拟丢失
+    second = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="再看一单")
+    stop_conversation(session, conversation_id=cid, owner_user_id=user.id)
+    assert _run(session, second["run_id"]).status == "cancelled"
+    session.execute(delete(RunEvent).where(
+        RunEvent.task_id == second["run_id"],
+        RunEvent.event_type == "run_finished"))
+    session.commit()
+
+    backfilled = reconcile_run_finished_events()
+    assert run.id in backfilled
+    assert second["run_id"] in backfilled
+    assert reconcile_run_finished_events() == []  # 幂等：二次对账无动作
+
+    session.expire_all()
+    for run_id, expected in ((run.id, "succeeded"),
+                             (second["run_id"], "cancelled")):
+        payload = session.execute(
+            select(RunEvent.payload).where(
+                RunEvent.task_id == run_id,
+                RunEvent.event_type == "run_finished")).scalar_one()
+        assert payload["status"] == expected

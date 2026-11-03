@@ -84,6 +84,38 @@ def _converge_orphaned_run(session: Session, job, error: str) -> None:
     session.commit()
 
 
+def reconcile_run_finished_events(*, limit: int = 10) -> list[str]:
+    """补账：终态（succeeded/cancelled）运行缺 run_finished 事件时回填（P05 验收）。
+
+    终态落库与 run_finished 发布不在同一事务（重要状态先持久化、再通知），
+    进程强杀落在两者之间会永久丢失该事件——客户端从事件推导终态，
+    刷新后过程组停在非终态显示。Worker 空闲时对账补写（幂等，status
+    以运行行为准）。failed 不补：失败收敛的 error 事件与终态同事务落库。
+    """
+    from sqlalchemy import exists as sa_exists, select
+
+    from app.modules.runtime.records import emit_event
+    from app.modules.runtime_models import Run, RunEvent
+
+    session = get_session_factory()()
+    try:
+        rows = session.execute(
+            select(Run.id, Run.status)
+            .where(Run.status.in_(("succeeded", "cancelled")))
+            .where(~sa_exists(select(RunEvent.id).where(
+                RunEvent.task_id == Run.id,
+                RunEvent.event_type == "run_finished")))
+            .order_by(Run.created_at)
+            .limit(limit)
+        ).all()
+    finally:
+        session.close()
+    for run_id, status in rows:
+        emit_event(run_id, "run_finished", run_id=run_id,
+                   payload={"status": status})
+    return [run_id for run_id, _ in rows]
+
+
 def run_worker_once(saver, worker_id: str, *, lease_seconds: int = 60,
                     session: Session | None = None) -> dict:
     """领取并执行一个任务；无任务返回 idle。等待用户的运行不阻塞本函数。"""

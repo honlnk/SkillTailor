@@ -56,6 +56,13 @@ class Worker:
                                   lease_seconds=lease)
         status = outcome.get("status")
         if status == "idle":
+            # 空闲对账：补写终态运行丢失的 run_finished（强杀窗口，见 worker 模块）
+            from app.modules.worker import reconcile_run_finished_events
+
+            reconciled = reconcile_run_finished_events()
+            if reconciled:
+                logger.warning("worker_reconciled_run_finished",
+                               count=len(reconciled))
             time.sleep(self.settings.worker_poll_interval)
             return 0
         if status == "error":
