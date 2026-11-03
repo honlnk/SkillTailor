@@ -38,7 +38,7 @@ const timeline = computed<TimelineItem[]>(() => {
       items.push({ key: `process:${message.run_id}`, kind: 'process', runId: message.run_id })
       // 问题保留正文历史位置（事件推导，含答案；刷新恢复与实时同源）
       for (const q of chat.questionHistoryOf(message.run_id)) {
-        items.push({ key: `question:${q.question_id}`, kind: 'question', question: q })
+        items.push({ key: `question:${q.question_id}`, kind: 'question', question: q, runId: message.run_id })
       }
     }
   }
@@ -61,6 +61,16 @@ function runStatusOf(runId: string): RunStatus | null {
 
 function eventsOf(runId: string) {
   return chat.eventsByRun[runId] ?? []
+}
+
+/**
+ * 未回答的问题是否已失效（P05-07）：所在运行已终态（取消/失败）后，
+ * 该问题不再可作答——历史卡片如实标记，不保留“等待回答”的误导。
+ */
+function questionInvalidated(runId: string, answer: string | null): boolean {
+  if (answer !== null) return false
+  const status = runStatusOf(runId)
+  return status === 'cancelled' || status === 'failed'
 }
 
 const title = computed(() => chat.snapshot?.title || '新对话')
@@ -185,6 +195,7 @@ function toggleWorkspace(): void {
             :question="item.question.question"
             :choices="item.question.choices"
             :answer="item.question.answer"
+            :invalidated="questionInvalidated(item.runId ?? '', item.question.answer)"
           />
         </template>
       </div>

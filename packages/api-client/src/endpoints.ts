@@ -26,6 +26,17 @@ export const EVENT_LISTENER_TYPES: readonly EventType[] = [
   'error',
 ]
 
+/**
+ * 事件流句柄：close 释放连接与自建重连定时器（EventSource 在代理返回
+ * 非 200/非 text/event-stream 时按规范永久放弃重连，故重连由封装自管）。
+ */
+export interface EventStreamHandle {
+  close: () => void
+}
+
+/** 自建重连间隔：与服务端 SSE retry 提示一致。 */
+const RECONNECT_MILLIS = 3000
+
 export interface SessionView {
   session_id: string
   user_id: string
@@ -169,6 +180,20 @@ export class UserApi {
     return this.api.post(`/api/user/conversations/${conversationId}/questions/${questionId}/answers`, { answer })
   }
 
+  /**
+   * 停止当前任务（P05-07）：queued/waiting_user 即时终态取消，
+   * running 返回 stopping（节点边界收敛 cancelled）；取消传播未终态子运行。
+   * 无进行中任务或终态 → 400 stop_rejected。
+   */
+  stopConversation(conversationId: string): Promise<{
+    conversation_id: string
+    run_id: string
+    status: 'cancelled' | 'stopping'
+    child_runs: Record<string, string>
+  }> {
+    return this.api.post(`/api/user/conversations/${conversationId}/stop`, {})
+  }
+
   // 运行与事件
   getRun(runId: string): Promise<RunSummaryView> {
     return this.api.get(`/api/user/runs/${runId}`)
@@ -185,38 +210,73 @@ export class UserApi {
    * 浏览器断线自动重连并携带 Last-Event-ID（服务端按 sequence 续发）。
    * 服务端在 waiting_user/终态且排空后收线——收到 user_question 或收线事件
    * （run_finished/error/task_finished）后应主动 close()，避免无谓重连。
+   *
+   * onDisconnect：未收线时的连接中断（自动重连中）；重连成功回调 onOpen。
    */
   streamRunEvents(
     runId: string,
     onEvent: (event: EventEnvelope) => void,
-    options?: { after?: number; onOpen?: () => void; onServerClose?: () => void },
-  ): EventSource {
+    options?: {
+      after?: number
+      onOpen?: () => void
+      onDisconnect?: () => void
+      onServerClose?: () => void
+    },
+  ): EventStreamHandle {
     const base = this.api['config'].baseUrl.replace(/\/$/, '')
-    const after = options?.after ?? 0
-    const source = new EventSource(`${base}/api/user/runs/${runId}/events/stream?after=${after}`, { withCredentials: true })
+    let cursor = options?.after ?? 0
+    let disposed = false
     let settled = false // 已见到收线事件（服务端即将断开）
-    for (const type of EVENT_LISTENER_TYPES) {
-      source.addEventListener(type, (ev) => {
-        try {
-          const envelope = JSON.parse((ev as MessageEvent<string>).data) as EventEnvelope
-          if (envelope.type === 'user_question' || CLOSING_EVENT_TYPES.includes(envelope.type)) {
-            settled = true
+    let retryTimer: ReturnType<typeof setTimeout> | null = null
+    let source: EventSource | null = null
+
+    const attach = (): void => {
+      settled = false // 每条连接独立判定收线（服务端收线前会重发标记事件）
+      source = new EventSource(
+        `${base}/api/user/runs/${runId}/events/stream?after=${cursor}`,
+        { withCredentials: true })
+      for (const type of EVENT_LISTENER_TYPES) {
+        source.addEventListener(type, (ev) => {
+          try {
+            const envelope = JSON.parse((ev as MessageEvent<string>).data) as EventEnvelope
+            if (envelope.type === 'user_question' || CLOSING_EVENT_TYPES.includes(envelope.type)) {
+              settled = true
+            }
+            if (envelope.sequence > cursor) cursor = envelope.sequence
+            onEvent(envelope)
+          } catch {
+            // 心跳/注释帧不会进具名监听；坏帧忽略
           }
-          onEvent(envelope)
-        } catch {
-          // 心跳/注释帧不会进具名监听；坏帧忽略
-        }
-      })
-    }
-    source.onopen = () => options?.onOpen?.()
-    source.onerror = () => {
-      if (settled) {
-        source.close()
-        options?.onServerClose?.()
+        })
       }
-      // 未收线的断线：浏览器按 retry 自动重连（Last-Event-ID 续发），无需处理
+      source.onopen = () => options?.onOpen?.()
+      source.onerror = () => {
+        if (settled) {
+          source?.close()
+          options?.onServerClose?.()
+          return
+        }
+        // 网络级断线浏览器按 retry 自动重连（Last-Event-ID 续发）；但代理/
+        // 网关以非 200 或非 text/event-stream 应答（如 502 错误页）时，按
+        // 规范连接被永久关闭（readyState=CLOSED）不再重试——自建重连，
+        // 断线提示才有机会在服务端恢复后自动解除。
+        if (source?.readyState === EventSource.CLOSED) {
+          retryTimer = setTimeout(() => {
+            if (!disposed) attach()
+          }, RECONNECT_MILLIS)
+        }
+        options?.onDisconnect?.()
+      }
     }
-    return source
+    attach()
+
+    return {
+      close: () => {
+        disposed = true
+        if (retryTimer !== null) clearTimeout(retryTimer)
+        source?.close()
+      },
+    }
   }
 }
 

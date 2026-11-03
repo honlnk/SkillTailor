@@ -7,11 +7,12 @@
  * user_question 后重取快照拿 open_questions。
  */
 import { defineStore } from 'pinia'
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import type {
   ConversationListItem,
   ConversationSnapshot,
   EventEnvelope,
+  EventStreamHandle,
   RunStatus,
 } from '@agent-platform/api-client'
 import { userApi } from '../lib/api'
@@ -24,8 +25,8 @@ interface RunOutcome {
   error?: { code: string; message?: string }
 }
 
-/** 模块级：EventSource 不需要响应式。 */
-let stream: EventSource | null = null
+/** 模块级：事件流不需要响应式（句柄含自建重连，close 一并释放）。 */
+let stream: EventStreamHandle | null = null
 let streamRunId: string | null = null
 
 export const useChatStore = defineStore('chat-workspace', () => {
@@ -53,17 +54,43 @@ export const useChatStore = defineStore('chat-workspace', () => {
 
   const sending = ref(false)
   const sendError = ref<string | null>(null)
+  /** 停止请求已受理（running → stopping，等节点边界收敛）；取消失败自动复位。 */
+  const stopping = ref(false)
+  /** 被请求停止的运行：闩锁只作用于该运行，新运行/终态后自动解除。 */
+  const stoppingRunId = ref<string | null>(null)
+  const stopError = ref<string | null>(null)
+  /** 运行事件流连接中断（等待服务端恢复）；恢复后自动清除。 */
+  const streamDisconnected = ref(false)
 
   /** 已提交答案的问题（前端记忆“答案已提交，正在继续”窗口，终态后由事件/快照接管）。 */
   const submittedQuestions = reactive<Record<string, { answer: string; at: number }>>({})
 
   const activeRun = computed(() => snapshot.value?.active_run ?? null)
-  /** 输入区状态：空闲 / 执行中 / 等待回答（对齐 ui-design 输入区行为表）。 */
-  const composerState = computed<'idle' | 'busy' | 'waiting'>(() => {
+  /**
+   * 输入区状态：空闲 / 执行中 / 等待回答 / 正在停止（对齐 ui-design 输入区行为表）。
+   * 正在停止不新增对外运行状态——是停止请求已落库、节点边界收敛前的窗口。
+   */
+  const composerState = computed<'idle' | 'busy' | 'waiting' | 'stopping'>(() => {
     const run = activeRun.value
-    if (run && run.status === 'waiting_user') return 'waiting'
-    if (run && (run.status === 'queued' || run.status === 'running')) return 'busy'
+    if (!run) return 'idle'
+    if (run.status === 'waiting_user') return 'waiting'
+    if (run.status === 'queued' || run.status === 'running') {
+      return stopping.value ? 'stopping' : 'busy'
+    }
     return 'idle'
+  })
+
+  // 停止闩锁的生命周期跟随目标运行：该运行已取消落库（active_run 清空）或
+  // 已被新运行替换时自动解除——否则上一轮的停止会让下一轮运行误显示“停止中”。
+  watch(() => {
+    if (!stopping.value) return false
+    const run = activeRun.value
+    return run === null || run.run_id !== stoppingRunId.value
+  }, (gone) => {
+    if (gone) {
+      stopping.value = false
+      stoppingRunId.value = null
+    }
   })
 
   // ---- 事件流 ----------------------------------------------------------
@@ -78,7 +105,12 @@ export const useChatStore = defineStore('chat-workspace', () => {
     if (streamRunId === runId) return
     closeStream()
     streamRunId = runId
-    stream = userApi.streamRunEvents(runId, onEvent, { after, onServerClose })
+    stream = userApi.streamRunEvents(runId, onEvent, {
+      after,
+      onOpen: onStreamOpen,
+      onDisconnect: () => { streamDisconnected.value = true },
+      onServerClose,
+    })
   }
 
   /**
@@ -93,7 +125,17 @@ export const useChatStore = defineStore('chat-workspace', () => {
   function reopenStream(runId: string, after: number): void {
     closeStream()
     streamRunId = runId
-    stream = userApi.streamRunEvents(runId, onEvent, { after, onServerClose })
+    stream = userApi.streamRunEvents(runId, onEvent, {
+      after,
+      onOpen: onStreamOpen,
+      onDisconnect: () => { streamDisconnected.value = true },
+      onServerClose,
+    })
+  }
+
+  /** 流（重）连成功：连接中断提示解除。 */
+  function onStreamOpen(): void {
+    streamDisconnected.value = false
   }
 
   /**
@@ -241,6 +283,10 @@ export const useChatStore = defineStore('chat-workspace', () => {
     for (const key of Object.keys(eventsByRun)) delete eventsByRun[key]
     for (const key of Object.keys(outcomeByRun)) delete outcomeByRun[key]
     for (const key of Object.keys(submittedQuestions)) delete submittedQuestions[key]
+    stopping.value = false
+    stoppingRunId.value = null
+    stopError.value = null
+    streamDisconnected.value = false
   }
 
   async function selectConversation(conversationId: string): Promise<void> {
@@ -340,6 +386,35 @@ export const useChatStore = defineStore('chat-workspace', () => {
     }
   }
 
+  /**
+   * 停止当前任务（P05-07）。
+   *
+   * 后端裁决一切：queued/waiting_user → 即时终态取消；running → 受理为
+   * stopping（节点边界收敛，事件流带来 run_finished(cancelled) 后解除）；
+   * 答案已提交/无进行中任务 → 400，如实提示不重试。
+   */
+  async function stopConversation(): Promise<void> {
+    const conversationId = activeId.value
+    if (conversationId === null || stopping.value) return
+    if (composerState.value !== 'busy' && composerState.value !== 'waiting') return
+    stopping.value = true
+    stoppingRunId.value = activeRun.value?.run_id ?? null
+    stopError.value = null
+    try {
+      await userApi.stopConversation(conversationId)
+      await loadSnapshot({ quiet: true })
+      // running → stopping：事件流继续跟随收敛；queued/waiting_user 已终态，
+      // 快照 active_run 为空，composerState 自然回 idle。
+      const run = snapshot.value?.active_run
+      if (run) reopenStream(run.run_id, run.last_sequence)
+      void loadConversations()
+    } catch (err) {
+      stopping.value = false
+      stopError.value = err instanceof Error ? err.message : '停止失败'
+      await loadSnapshot({ quiet: true })
+    }
+  }
+
   return {
     nav,
     categoryCollapsed,
@@ -355,6 +430,9 @@ export const useChatStore = defineStore('chat-workspace', () => {
     eventsByRun,
     sending,
     sendError,
+    stopping,
+    stopError,
+    streamDisconnected,
     activeRun,
     composerState,
     loadConversations,
@@ -363,6 +441,7 @@ export const useChatStore = defineStore('chat-workspace', () => {
     newConversation,
     sendMessage,
     submitAnswer,
+    stopConversation,
     submittedQuestions,
     runState,
     questionHistoryOf,
