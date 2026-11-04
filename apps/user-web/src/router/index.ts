@@ -36,6 +36,13 @@ export const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
+      // P07-08：运行记录（跨技能列表 + 详情）；选中运行 id 进路由
+      path: '/runs/:runId?',
+      name: 'runs',
+      component: () => import('../views/RunsView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/:pathMatch(.*)*',
       name: 'not-found',
       component: () => import('../views/NotFoundView.vue'),

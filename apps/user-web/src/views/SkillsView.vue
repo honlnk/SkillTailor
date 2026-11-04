@@ -16,6 +16,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '@agent-platform/api-client'
 import type { SkillListItem, SkillRevisionItem, SkillSummary } from '@agent-platform/api-client'
+import IconNav from '../components/workspace/IconNav.vue'
 import { userApi } from '../lib/api'
 import { useChatStore } from '../stores/chat'
 
@@ -210,6 +211,7 @@ function timeText(iso: string | null): string {
 }
 
 onMounted(async () => {
+  chat.nav = 'skills'
   await loadList()
   const target = route.params.skillId
   if (typeof target === 'string' && target.length > 0) {
@@ -235,6 +237,7 @@ watch(
 
 <template>
   <div class="skills-page">
+    <IconNav v-model="chat.nav" />
     <aside class="skills-side">
       <header class="skills-side__header">
         <span class="skills-side__title">我的技能</span>

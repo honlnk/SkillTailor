@@ -307,15 +307,19 @@ export interface WorkflowDefinition {
   nodes: WorkflowNode[]
 }
 
-/** 技能运行行（P07-04 执行路径对照；试运行 source=draft）。 */
+/** 技能运行行（P07-04 执行路径对照；试运行 source=draft）。技能名取自运行
+ * 自带快照——技能可能已删除，历史仍可查（P07-08）。 */
 export interface SkillRunItem {
   run_id: string
+  skill_id: string | null
+  skill_name: string | null
   status: string
   mode: 'formal' | 'trial'
   source: 'current_revision' | 'draft' | null
   revision_no: number | null
   executed_path: string[]
   error_code: string | null
+  conversation_id: string | null
   created_at: string | null
   finished_at: string | null
 }
@@ -332,7 +336,7 @@ export interface SkillRunStepItem {
   finished_at: string | null
 }
 
-/** 运行详情（P07-05 试运行结果视图）。 */
+/** 运行详情（P07-05 试运行结果视图；P07-08 增 open_question）。 */
 export interface SkillRunDetail extends SkillRunItem {
   inputs: Record<string, unknown> | null
   output: Record<string, unknown> | null
@@ -344,7 +348,18 @@ export interface SkillRunDetail extends SkillRunItem {
     revision_no: number | null
     display_version: string | null
   }
+  /** 等待中运行的未决问题（非 waiting_user 为 null）；答案经对话问题端点提交。 */
+  open_question: SkillRunOpenQuestion | null
   steps: SkillRunStepItem[]
+}
+
+/** waiting_user 时运行详情附带的未决问题（P07-08 等待时返回原问题）。 */
+export interface SkillRunOpenQuestion {
+  question_id: string
+  node_id: string | null
+  kind: string
+  question: string
+  options: { choices?: string[] } | Record<string, unknown> | null
 }
 
 /** 页面发起运行受理结果（202：异步执行）。 */

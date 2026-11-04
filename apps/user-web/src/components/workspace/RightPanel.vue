@@ -151,12 +151,15 @@ async function startTrial(): Promise<void> {
     const created = await userApi.createSkillRun(skillId, inputs, 'trial')
     trialDetail.value = {
       run_id: created.run_id,
+      skill_id: skillId,
+      skill_name: summary.value?.name ?? null,
       status: created.status,
       mode: created.mode,
       source: created.source,
       revision_no: created.revision_no,
       executed_path: [],
       error_code: null,
+      conversation_id: null,
       created_at: null,
       finished_at: null,
       inputs,
@@ -169,6 +172,7 @@ async function startTrial(): Promise<void> {
         revision_no: created.revision_no,
         display_version: null,
       },
+      open_question: null,
       steps: [],
     }
     pollAttempts = 0

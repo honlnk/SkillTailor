@@ -24,7 +24,7 @@ from app.main import create_app
 from app.modules.identity import models as identity_models
 from app.modules.identity import service as identity_service, sessions
 from app.modules.jobs_models import Job, TaskNotification
-from app.modules.runtime_models import Run, RunEvent, RunStep
+from app.modules.runtime_models import Run, RunEvent, RunStep, UserQuestion
 from app.modules.skills import crud, inspection, runner, storage
 from app.modules.skills import models as skill_models
 
@@ -101,6 +101,8 @@ def env():
                              Run.owner_user_id.in_([user.id, other.id]))
     ).scalars().all()
     if run_ids:
+        session.execute(delete(UserQuestion).where(
+            UserQuestion.run_id.in_(run_ids)))
         session.execute(delete(Job).where(Job.run_id.in_(run_ids)))
         session.execute(delete(TaskNotification).where(
             TaskNotification.run_id.in_(run_ids)))
@@ -578,3 +580,83 @@ def test_my_skills_manage_endpoints(env):
     assert env["client"].post(
         "/api/user/skills/no-such-skill/copy",
         headers=headers, json={}).status_code == 404
+
+
+def test_runs_listing_detail_and_open_question(env):
+    """P07-08 运行记录：跨技能聚合列表（新在前）、详情不依赖技能行存活、
+    waiting_user 返回原问题；归属与存在性。"""
+    headers, skill, session = env["headers"], env["skill"], env["session"]
+
+    crud.save_draft(session, actor_user_id=env["user"].id, skill_id=skill.id,
+                    files=_draft_files())
+    session.commit()
+    now = dt.datetime.now()
+    formal = runner.create_skill_run(
+        session, actor_user_id=env["user"].id, skill_id=skill.id,
+        inputs={"order_id": 1}, mode="formal")
+    trial = runner.create_skill_run(
+        session, actor_user_id=env["user"].id, skill_id=skill.id,
+        inputs={"order_id": 2}, mode="trial")
+    formal.created_at = now - dt.timedelta(seconds=20)
+    trial.created_at = now - dt.timedelta(seconds=10)
+    # 第二个技能的等待中运行（带未决问题）
+    skill2, _ = storage.create_skill(
+        session, owner_user_id=env["user"].id, name="交互查询技能",
+        files={"SKILL.md": "# 交互查询\n",
+               "workflow.json": json.dumps(_ask_wf(), ensure_ascii=False)})
+    session.commit()
+    waiting = runner.create_skill_run(
+        session, actor_user_id=env["user"].id, skill_id=skill2.id,
+        inputs={"order_id": 3}, mode="formal")
+    waiting.created_at = now
+    waiting.status = "waiting_user"
+    waiting.conversation_id = uuid.uuid4().hex
+    question_id = f"q-{uuid.uuid4().hex[:16]}"
+    session.add(UserQuestion(
+        id=question_id, run_id=waiting.id, owner_user_id=env["user"].id,
+        kind="choice", question_text="订单号确认",
+        options={"choices": ["1001", "1002"]}, status="open"))
+    session.commit()
+
+    # 跨技能聚合列表（新在前，秒级时间戳显式错开）
+    res = env["client"].get("/api/user/runs", headers=headers)
+    assert res.status_code == 200
+    rows = res.json()["runs"]
+    assert [r["run_id"] for r in rows] == [waiting.id, trial.id, formal.id]
+    by_id = {r["run_id"]: r for r in rows}
+    assert by_id[trial.id]["skill_name"] == "订单存在性查询"
+    assert by_id[trial.id]["source"] == "draft"
+    assert by_id[formal.id]["source"] == "current_revision"
+    assert by_id[waiting.id]["status"] == "waiting_user"
+    assert by_id[waiting.id]["conversation_id"] == waiting.conversation_id
+
+    # 详情：等待中的运行返回原问题（供对话答案通道使用）
+    res = env["client"].get(f"/api/user/runs/{waiting.id}", headers=headers)
+    assert res.status_code == 200
+    payload = res.json()
+    assert payload["open_question"]["question_id"] == question_id
+    assert payload["open_question"]["question"] == "订单号确认"
+    assert payload["open_question"]["options"] == {"choices": ["1001", "1002"]}
+    assert payload["conversation_id"] == waiting.conversation_id
+    assert payload["inputs"] == {"order_id": 3}
+
+    # 非等待运行不带问题；详情不依赖技能行存活（快照自足）
+    res = env["client"].get(f"/api/user/runs/{trial.id}", headers=headers)
+    assert res.status_code == 200
+    assert res.json()["open_question"] is None
+    crud.delete_skill(session, actor_user_id=env["user"].id, skill_id=skill.id)
+    session.commit()
+    res = env["client"].get(f"/api/user/runs/{formal.id}", headers=headers)
+    assert res.status_code == 200
+    assert res.json()["snapshot"]["skill_name"] == "订单存在性查询"
+    res = env["client"].get("/api/user/runs", headers=headers)
+    assert len(res.json()["runs"]) == 3  # 技能删除不影响历史运行可见
+
+    # 归属与存在性
+    assert env["client"].get(
+        f"/api/user/runs/{waiting.id}",
+        headers=env["other_headers"]).status_code == 404
+    other_rows = env["client"].get("/api/user/runs", headers=env["other_headers"])
+    assert other_rows.status_code == 200 and other_rows.json()["runs"] == []
+    assert env["client"].get(
+        "/api/user/runs/no-such-run", headers=headers).status_code == 404

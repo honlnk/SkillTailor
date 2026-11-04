@@ -222,6 +222,20 @@ export class UserApi {
     return this.api.get('/api/user/skills')
   }
 
+  /**
+   * 技能运行详情（不经过技能路径；P07-08 运行记录页）：与 getRun 同一 URL，
+   * 技能运行分支返回输入/输出/步骤明细与等待中的原问题；技能可能已删除，
+   * 详情依赖运行自带快照。
+   */
+  skillRunDetailGlobal(runId: string): Promise<SkillRunDetail> {
+    return this.api.get(`/api/user/runs/${runId}`)
+  }
+
+  /** 本人全部技能运行（跨技能聚合，新在前；P07-08 运行记录列表）。 */
+  myRuns(limit = 20): Promise<{ runs: SkillRunItem[] }> {
+    return this.api.get('/api/user/runs', { limit })
+  }
+
   /** 技能摘要；revision_id 缺省为当前修订。 */
   skillSummary(skillId: string, revisionId?: string): Promise<SkillSummary> {
     const query = revisionId === undefined ? '' : `?revision_id=${encodeURIComponent(revisionId)}`

@@ -22,6 +22,7 @@ from app.infrastructure.db import session_scope
 from app.infrastructure.security import require_user_session
 from app.modules.conversations import events, service
 from app.modules.identity import models
+from app.modules.skills import inspection, runner
 
 router = APIRouter()
 
@@ -109,9 +110,15 @@ async def get_run(
     run_id: str,
     user: models.User = Depends(require_user_session),
 ) -> dict:
+    """运行详情：会话运行保持快照摘要（P05-04 语义不变）；技能运行（P07-08
+    运行记录页）换技能运行详情——输入/输出/步骤明细与等待中的原问题，
+    依赖运行自带内容快照，不要求技能行仍存活。"""
     with session_scope() as session:
-        return service.run_summary(
-            service.load_run_owned(session, run_id, owner_user_id=user.id))
+        run = service.load_run_owned(session, run_id, owner_user_id=user.id)
+        if run.kind == runner.RUN_KIND:
+            return inspection.owned_skill_run_detail(
+                session, actor_user_id=user.id, run_id=run_id)
+        return service.run_summary(run)
 
 
 @router.get("/runs/{run_id}/events")

@@ -25,6 +25,7 @@ function syncCategoryCollapse(): void {
 onMounted(() => {
   narrowMedia.addEventListener('change', syncCategoryCollapse)
   syncCategoryCollapse()
+  chat.nav = 'chat'
   void chat.loadConversations()
   const target = route.params.conversationId
   if (typeof target === 'string' && target.length > 0) {
