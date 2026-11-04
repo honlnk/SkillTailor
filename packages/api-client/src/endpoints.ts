@@ -9,6 +9,7 @@ import type {
   QueryDatabaseInput,
   QueryDatabaseResult,
   RunStatus,
+  SaveSkillRevisionResult,
   SkillDiff,
   SkillFileContent,
   SkillListItem,
@@ -250,6 +251,16 @@ export class UserApi {
   /** 本人该技能的运行列表（新在前；P07-04 执行路径对照）。 */
   skillRuns(skillId: string, limit = 20): Promise<{ runs: SkillRunItem[] }> {
     return this.api.get(`/api/user/skills/${skillId}/runs`, { limit })
+  }
+
+  /**
+   * 保存草稿为新个人修订（P07-06）：与对话 save_revision 工具同一服务，
+   * 必过统一校验——未通过 400（问题清单在 message），草稿保持原样。
+   */
+  saveSkillRevision(skillId: string, displayVersion?: string): Promise<SaveSkillRevisionResult> {
+    return this.api.post(`/api/user/skills/${skillId}/revisions`, {
+      ...(displayVersion !== undefined ? { display_version: displayVersion } : {}),
+    })
   }
 
   /** 运行详情（P07-05 试运行结果：输入/输出/错误 + 步骤明细）。 */

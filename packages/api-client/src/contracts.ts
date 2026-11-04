@@ -356,6 +356,13 @@ export interface CreateSkillRunResult {
   revision_no: number | null
 }
 
+/** 保存草稿为新个人修订的结果（P07-06；必过统一校验，通过即本人可用）。 */
+export interface SaveSkillRevisionResult {
+  revision_id: string
+  revision_no: number
+  display_version: string | null
+}
+
 /** 内容差异的文件行（unified diff 文本，超限截断如实标记）。 */
 export interface SkillDiffFile {
   path: string

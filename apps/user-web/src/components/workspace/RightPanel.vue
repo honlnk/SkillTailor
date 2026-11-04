@@ -8,8 +8,12 @@
  * - 修改标签：业务摘要（workflow 结构变化）+ 文件差异（unified diff 着色），
  *   对照双方可选 草稿/任一修订，缺省为制作中视角。
  * - 校验问题定位到节点：点击问题跳流程预览并高亮该节点。
+ * P07-05：试运行——按 inputs_schema 收集输入经同一运行服务执行，轮询展示
+ * 模式/命中路径/步骤结果（草稿试运行固定草稿快照，不改已保存修订）。
+ * P07-06：footer 保存修订——草稿必过统一校验，通过即新个人修订（本人即可
+ * 用，无需上传或管理员发布），成功后清草稿、定义源回落当前修订。
  * 展开后 320～640px 可拖拽调宽（初值 400）；首次生成自动展开由 chat store
- * 驱动（每会话一次）。保存与试运行操作在 P07-05/06 接入。
+ * 驱动（每会话一次）。
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type {
@@ -198,6 +202,32 @@ function schedulePoll(skillId: string, runId: string): void {
   }, 1500)
 }
 
+// ---- 保存修订（P07-06）：草稿必过统一校验 → 新个人修订，清草稿 ----------
+
+const saving = ref(false)
+const saveError = ref<string | null>(null)
+const savedNote = ref<string | null>(null)
+
+/** 保存草稿为新个人修订：与对话 save_revision 工具同一服务；未过校验时
+ * 错误信息内嵌问题清单（节点/配置路径），保留草稿回对话修正。 */
+async function saveRevision(): Promise<void> {
+  const skillId = chat.activeSkillId
+  if (!skillId || !hasDraft.value || saving.value) return
+  saving.value = true
+  saveError.value = null
+  savedNote.value = null
+  try {
+    const result = await userApi.saveSkillRevision(skillId)
+    // 全量刷新：徽标回落"个人修订 N"、草稿清空、来源回落当前修订、差异重算
+    await load(skillId)
+    savedNote.value = `已保存为个人修订 ${result.revision_no}，本人即可使用`
+  } catch (err) {
+    saveError.value = err instanceof Error ? err.message : '保存失败'
+  } finally {
+    saving.value = false
+  }
+}
+
 async function load(skillId: string): Promise<void> {
   loading.value = true
   loadError.value = null
@@ -208,6 +238,8 @@ async function load(skillId: string): Promise<void> {
   readme.value = ''
   rawConfig.value = ''
   resetTrial()
+  saveError.value = null
+  savedNote.value = null
   diff.value = null
   diffError.value = null
   diffFrom.value = null
@@ -927,6 +959,18 @@ onBeforeUnmount(onPointerUp)
       <button
         type="button"
         class="workspace__action"
+        :disabled="!chat.activeSkillId || loading || !hasDraft || saving"
+        :title="hasDraft ? '草稿过统一校验后保存为新个人修订，本人即可使用' : '没有未保存草稿（在对话中修改产生草稿后可保存）'"
+        @click="saveRevision"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 12.5 10 17.5 19 7" />
+        </svg>
+        {{ saving ? '保存中…' : '保存修订' }}
+      </button>
+      <button
+        type="button"
+        class="workspace__action workspace__action--ghost"
         :class="{ 'workspace__action--active': trialOpen }"
         :disabled="!chat.activeSkillId || loading || !workflow || hasAskUserNode"
         :title="hasAskUserNode ? '流程包含用户交互节点，请在对话中试运行' : '按当前制作内容发起试运行'"
@@ -937,7 +981,8 @@ onBeforeUnmount(onPointerUp)
         </svg>
         试运行
       </button>
-      <span class="workspace__footer-hint">保存到我的技能将在下一阶段接入</span>
+      <span v-if="savedNote" class="workspace__footer-note workspace__footer-note--ok">{{ savedNote }}</span>
+      <span v-else-if="saveError" class="workspace__footer-note workspace__footer-note--error">{{ saveError }}——请在对话中继续修正后重试</span>
     </footer>
   </aside>
 </template>
@@ -1070,12 +1115,29 @@ onBeforeUnmount(onPointerUp)
   padding: 10px 16px;
   border-top: 1px solid #ececef;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
-.workspace__footer-hint {
+.workspace__footer-note {
+  flex: 1 1 100%;
   font-size: 12px;
-  color: #9ca3af;
+  line-height: 1.5;
+  word-break: break-all;
+}
+.workspace__footer-note--ok {
+  color: #16a34a;
+}
+.workspace__footer-note--error {
+  color: #dc2626;
+}
+.workspace__action--ghost {
+  border-color: #2563eb;
+  background: #ffffff;
+  color: #2563eb;
+}
+.workspace__action--ghost:hover:not(:disabled) {
+  background: #eff6ff;
 }
 .workspace__action {
   display: inline-flex;

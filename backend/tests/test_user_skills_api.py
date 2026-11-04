@@ -1,10 +1,11 @@
-"""P07-03/04 回归：用户端技能读取 API（真实 MySQL + 真实 HTTP）。
+"""P07-03..06 回归：用户端技能 API（真实 MySQL + 真实 HTTP）。
 
 覆盖：本人清单/摘要/修订历史/流程/文件读取；has_draft 标记；草稿来源
 流程/文件视图（P07-04）；运行列表（含试运行快照关联与执行路径，P07-04）；
-内容差异（缺省对照 + 显式引用 + 业务摘要，P07-04）；他人对象一律
-403 permission_denied（归属过滤在服务层 ensure_owned，与工具路径同一语义）；
-不存在的技能与白名单外路径 404；未登录 401。
+内容差异（缺省对照 + 显式引用 + 业务摘要，P07-04）；页面发起运行与运行
+详情、ask_user 拒绝（P07-05）；保存草稿为新个人修订（P07-06）；他人对象
+一律 403 permission_denied（归属过滤在服务层 ensure_owned，与工具路径同一
+语义）；不存在的技能与白名单外路径 404；未登录 401。
 """
 
 from __future__ import annotations
@@ -435,3 +436,68 @@ def test_page_run_create_detail_and_guards(env):
     assert env["client"].get(
         f"/api/user/skills/{skill.id}/runs/no-such-run",
         headers=headers).status_code == 404
+
+
+def test_save_revision_endpoint_and_guards(env):
+    """P07-06 页面保存：同一 save_revision_from_draft 服务——草稿过统一校验
+    保存为新个人修订并清草稿；未过校验 400 且草稿保留；无草稿 404。"""
+    headers, skill, session = env["headers"], env["skill"], env["session"]
+
+    # 无草稿：404
+    res = env["client"].post(f"/api/user/skills/{skill.id}/revisions",
+                             headers=headers, json={})
+    assert res.status_code == 404
+    assert "草稿" in res.json()["error"]["message"]
+
+    # 校验未通过的草稿（entry 指向不存在节点）：保存被拒，草稿保留、不增修订
+    bad_wf = _wf()
+    bad_wf["entry"] = "nonexistent"
+    crud.save_draft(session, actor_user_id=env["user"].id, skill_id=skill.id,
+                    files={"SKILL.md": "# 坏草稿\n",
+                           "workflow.json": json.dumps(bad_wf, ensure_ascii=False)})
+    session.commit()
+    res = env["client"].post(f"/api/user/skills/{skill.id}/revisions",
+                             headers=headers, json={"display_version": "坏版本"})
+    assert res.status_code == 400
+    assert res.json()["error"]["code"] == "app_error"
+    assert "未通过程序校验" in res.json()["error"]["message"]
+    session.refresh(skill)
+    assert skill.draft_files is not None
+    assert session.execute(
+        select(func.count()).select_from(skill_models.SkillRevision)
+        .where(skill_models.SkillRevision.skill_id == skill.id)).scalar_one() == 1
+
+    # display_version 类型不对：422（进入服务前拒绝）
+    assert env["client"].post(
+        f"/api/user/skills/{skill.id}/revisions", headers=headers,
+        json={"display_version": 5}).status_code == 422
+
+    # 合法草稿：保存成功 → 修订 2、指针移动、草稿清空、版本号去空白
+    crud.save_draft(session, actor_user_id=env["user"].id, skill_id=skill.id,
+                    files=_draft_files())
+    session.commit()
+    res = env["client"].post(f"/api/user/skills/{skill.id}/revisions",
+                             headers=headers,
+                             json={"display_version": "  v2-草稿  "})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["revision_no"] == 2
+    assert body["display_version"] == "v2-草稿"
+    session.refresh(skill)
+    assert skill.draft_files is None
+    assert skill.current_revision_id == body["revision_id"]
+
+    # 摘要/修订历史如实反映"已保存"状态（草稿与已保存是两种状态）
+    s = env["client"].get(f"/api/user/skills/{skill.id}", headers=headers).json()
+    assert s["has_draft"] is False and s["revision_no"] == 2
+    nos = [r["revision_no"] for r in env["client"].get(
+        f"/api/user/skills/{skill.id}/revisions", headers=headers).json()["revisions"]]
+    assert nos == [2, 1]
+
+    # 归属与存在性
+    assert env["client"].post(
+        f"/api/user/skills/{skill.id}/revisions",
+        headers=env["other_headers"], json={}).status_code == 403
+    assert env["client"].post(
+        "/api/user/skills/no-such-skill/revisions",
+        headers=headers, json={}).status_code == 404
