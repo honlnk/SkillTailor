@@ -72,7 +72,7 @@ def execute_job(saver, session: Session, job) -> dict:
     raise ValueError(f"未知任务类型: {job.kind}")
 
 
-def _converge_orphaned_run(session: Session, job, error: str) -> None:
+def _converge_orphaned_run(session: Session, run_id: str | None, error: str) -> None:
     """终态失败的任务若留下未收敛的运行（queued/running），收敛为 failed。
 
     执行器异常逃逸（实现缺陷或基础设施故障）时运行可能停在 running——
@@ -82,9 +82,9 @@ def _converge_orphaned_run(session: Session, job, error: str) -> None:
     from app.modules.runtime.records import fail_run_with_error
     from app.modules.runtime_models import Run
 
-    if not job.run_id:
+    if not run_id:
         return
-    run = session.get(Run, job.run_id)
+    run = session.get(Run, run_id)
     if run is None or run.status not in ("queued", "running"):
         return
     fail_run_with_error(session, run.id, code="worker_job_failed",
@@ -133,19 +133,24 @@ def run_worker_once(saver, worker_id: str, *, lease_seconds: int = 60,
         job = claim_next_job(session, worker_id, lease_seconds=lease_seconds)
         if job is None:
             return {"status": "idle"}
+        # 领取后立即固化标识字段：失败路径的 rollback() 会使实例过期，行若已被
+        # 外部删除（清库/重置竞态，P06 演示 worker 实测撞过），过期实例的属性
+        # 刷新会抛 ObjectDeletedError 逃逸出错误处理、杀死 Worker 循环。
+        job_id, ownership, kind = job.id, job.ownership, job.kind
+        run_id = job.run_id
         try:
             outcome = execute_job(saver, session, job)
         except Exception as exc:
             session.rollback()  # 执行器可能留下失败事务，释放前先清理
-            disposition = release_or_fail(session, job.id, worker_id, job.ownership,
+            disposition = release_or_fail(session, job_id, worker_id, ownership,
                                           error=repr(exc))
             if disposition == "failed":
-                _converge_orphaned_run(session, job, repr(exc))
-            return {"status": "error", "job_id": job.id, "kind": job.kind,
+                _converge_orphaned_run(session, run_id, repr(exc))
+            return {"status": "error", "job_id": job_id, "kind": kind,
                     "disposition": disposition, "error": repr(exc)}
-        done = complete_job(session, job.id, worker_id, job.ownership)
-        return {"status": "done" if done else "lost", "job_id": job.id,
-                "kind": job.kind, "outcome": outcome}
+        done = complete_job(session, job_id, worker_id, ownership)
+        return {"status": "done" if done else "lost", "job_id": job_id,
+                "kind": kind, "outcome": outcome}
     finally:
         if own:
             session.close()
