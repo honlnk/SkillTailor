@@ -1,24 +1,29 @@
-"""P07-03 回归：用户端技能读取 API（真实 MySQL + 真实 HTTP）。
+"""P07-03/04 回归：用户端技能读取 API（真实 MySQL + 真实 HTTP）。
 
-覆盖：本人清单/摘要/修订历史/流程/文件读取；has_draft 标记；他人对象一律
+覆盖：本人清单/摘要/修订历史/流程/文件读取；has_draft 标记；草稿来源
+流程/文件视图（P07-04）；运行列表（含试运行快照关联与执行路径，P07-04）；
+内容差异（缺省对照 + 显式引用 + 业务摘要，P07-04）；他人对象一律
 403 permission_denied（归属过滤在服务层 ensure_owned，与工具路径同一语义）；
 不存在的技能与白名单外路径 404；未登录 401。
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import uuid
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from app.infrastructure.db import get_session_factory
 from app.main import create_app
 from app.modules.identity import models as identity_models
 from app.modules.identity import service as identity_service, sessions
-from app.modules.skills import crud, storage
+from app.modules.jobs_models import Job, TaskNotification
+from app.modules.runtime_models import Run, RunEvent, RunStep
+from app.modules.skills import crud, runner, storage
 from app.modules.skills import models as skill_models
 
 PASSWORD = "t-P703-pw-abcdef-123456"
@@ -88,6 +93,18 @@ def env():
     }
 
     session.rollback()
+    # P07-04 用例会创建技能运行（含入队任务）：先清 jobs/事件/步骤/运行再清用户
+    run_ids = session.execute(
+        select(Run.id).where(Run.kind == runner.RUN_KIND,
+                             Run.owner_user_id.in_([user.id, other.id]))
+    ).scalars().all()
+    if run_ids:
+        session.execute(delete(Job).where(Job.run_id.in_(run_ids)))
+        session.execute(delete(TaskNotification).where(
+            TaskNotification.run_id.in_(run_ids)))
+        session.execute(delete(RunEvent).where(RunEvent.task_id.in_(run_ids)))
+        session.execute(delete(RunStep).where(RunStep.run_id.in_(run_ids)))
+        session.execute(delete(Run).where(Run.id.in_(run_ids)))
     for table in (skill_models.SkillFile, skill_models.SkillRevision,
                   skill_models.Skill):
         session.execute(delete(table))
@@ -175,3 +192,143 @@ def test_skills_isolated_between_users(env):
     assert env["client"].get(
         "/api/user/skills/no-such-skill", headers=env["headers"]).status_code == 404
     assert env["client"].get("/api/user/skills").status_code == 401
+
+def _draft_files() -> dict[str, str]:
+    """合法草稿（全图校验通过）：移除 found、新增 found2、加可选输入 verbose。"""
+    wf = _wf()
+    wf["inputs_schema"]["properties"]["verbose"] = {"type": "boolean"}
+    wf["nodes"] = [
+        {"id": "lookup", "type": "tool", "tool": "query_database",
+         "arguments": {"datasource": "demo-business", "resource": "orders",
+                       "filters": [{"field": "id", "op": "eq",
+                                    "value": {"ref": "inputs#/order_id"}}],
+                       "fields": ["id"], "limit": 1},
+         "next": "check"},
+        {"id": "check", "type": "condition",
+         "test": {"op": "exists", "value": {"ref": "steps.lookup#/data/0"}},
+         "true": "found2", "false": "missing"},
+        {"id": "found2", "type": "output", "value": {"mode": "found_v2"}},
+        {"id": "missing", "type": "output", "value": {"mode": "not_found"}},
+    ]
+    return {"SKILL.md": "# API 测试技能\n查询订单（草稿修订）。",
+            "workflow.json": json.dumps(wf, ensure_ascii=False)}
+
+
+def test_skill_runs_listing_and_draft_sources(env):
+    """P07-04 运行列表（新在前、试运行快照关联、执行路径）+ 草稿来源视图。"""
+    headers, skill, session = env["headers"], env["skill"], env["session"]
+
+    crud.save_draft(session, actor_user_id=env["user"].id, skill_id=skill.id,
+                    files=_draft_files())
+    session.commit()
+
+    formal = runner.create_skill_run(
+        session, actor_user_id=env["user"].id, skill_id=skill.id,
+        inputs={"order_id": 1}, mode="formal")
+    formal.status = "succeeded"
+    formal.finished_at = dt.datetime.now()
+    formal.executed_path = ["lookup", "check", "missing"]
+    trial = runner.create_skill_run(
+        session, actor_user_id=env["user"].id, skill_id=skill.id,
+        inputs={"order_id": 2}, mode="trial")
+    trial.status = "failed"
+    trial.error = {"code": "query_failed"}
+    trial.executed_path = ["lookup"]
+    # created_at 秒级精度：相邻创建会同秒，显式错开使"新在前"可确定性断言
+    formal.created_at = dt.datetime.now() - dt.timedelta(seconds=5)
+    trial.created_at = dt.datetime.now()
+    session.commit()
+
+    res = env["client"].get(f"/api/user/skills/{skill.id}/runs", headers=headers)
+    assert res.status_code == 200
+    runs = res.json()["runs"]
+    assert [r["run_id"] for r in runs] == [trial.id, formal.id]  # 新在前
+    assert runs[0]["mode"] == "trial" and runs[0]["source"] == "draft"
+    assert runs[0]["revision_no"] is None and runs[0]["error_code"] == "query_failed"
+    assert runs[0]["executed_path"] == ["lookup"]
+    assert runs[1]["mode"] == "formal"
+    assert runs[1]["source"] == "current_revision" and runs[1]["revision_no"] == 1
+    assert runs[1]["executed_path"] == ["lookup", "check", "missing"]
+
+    # 草稿来源流程/文件视图：制作中盯草稿，与当前修订区分
+    draft_wf = env["client"].get(
+        f"/api/user/skills/{skill.id}/workflow?source=draft", headers=headers)
+    assert draft_wf.status_code == 200
+    nodes = {n["id"] for n in draft_wf.json()["workflow"]["nodes"]}
+    assert "found2" in nodes and "found" not in nodes
+    current_wf = env["client"].get(
+        f"/api/user/skills/{skill.id}/workflow", headers=headers)
+    assert "found" in {n["id"] for n in current_wf.json()["workflow"]["nodes"]}
+    md = env["client"].get(
+        f"/api/user/skills/{skill.id}/files/SKILL.md?source=draft",
+        headers=headers)
+    assert md.status_code == 200 and "草稿修订" in md.json()["content"]
+
+    # 无草稿时 source=draft → 404；隔离与存在性
+    crud.discard_draft(session, actor_user_id=env["user"].id, skill_id=skill.id)
+    session.commit()
+    assert env["client"].get(
+        f"/api/user/skills/{skill.id}/workflow?source=draft",
+        headers=headers).status_code == 404
+    assert env["client"].get(f"/api/user/skills/{skill.id}/runs",
+                             headers=env["other_headers"]).status_code == 403
+    assert env["client"].get("/api/user/skills/no-such/runs",
+                             headers=headers).status_code == 404
+
+
+def test_skill_diff_summary_and_file_changes(env):
+    """P07-04 内容差异：缺省对照视角 + 业务摘要 + 文件差异 + 引用校验。"""
+    headers, skill, session = env["headers"], env["skill"], env["session"]
+
+    # 无草稿且单修订：缺省 rev1 → rev1（无前序，空差异如实呈现）
+    res = env["client"].get(f"/api/user/skills/{skill.id}/diff", headers=headers)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["from"]["revision_no"] == 1 and body["to"]["revision_no"] == 1
+    assert body["files"] == [] and body["truncated"] is False
+
+    # 有草稿：缺省 = 当前修订 → 草稿
+    crud.save_draft(session, actor_user_id=env["user"].id, skill_id=skill.id,
+                    files=_draft_files())
+    session.commit()
+    res = env["client"].get(f"/api/user/skills/{skill.id}/diff", headers=headers)
+    body = res.json()
+    assert body["from"]["revision_no"] == 1 and body["to"]["ref"] == "draft"
+    summary = body["summary"]
+    assert summary["available"] is True
+    assert summary["nodes_added"] == ["found2"]
+    assert summary["nodes_removed"] == ["found"]
+    assert summary["entry"] is None  # 入口未变
+    assert summary["inputs_added"] == ["verbose"]
+    files = {f["path"]: f for f in body["files"]}
+    assert set(files) == {"SKILL.md", "workflow.json"}
+    assert files["workflow.json"]["change"] == "modified"
+    assert files["workflow.json"]["lines_added"] > 0
+    assert "found2" in files["workflow.json"]["diff"]
+    assert files["SKILL.md"]["diff"].startswith("---")
+
+    # 存修订后：显式 rev1 → rev2 同批结构变化；无草稿时缺省 = rev1 → rev2
+    rev2 = crud.save_revision_from_draft(
+        session, actor_user_id=env["user"].id, skill_id=skill.id)
+    session.commit()
+    res = env["client"].get(
+        f"/api/user/skills/{skill.id}/diff?from={env['revision'].id}&to={rev2.id}",
+        headers=headers)
+    body = res.json()
+    assert body["summary"]["nodes_added"] == ["found2"]
+    assert body["from"]["revision_no"] == 1 and body["to"]["revision_no"] == 2
+    assert {f["change"] for f in body["files"]} == {"modified"}
+    default = env["client"].get(
+        f"/api/user/skills/{skill.id}/diff", headers=headers).json()
+    assert default["from"]["revision_no"] == 1
+    assert default["to"]["revision_no"] == 2
+
+    # 引用校验：draft 引用失效 404、未知修订 404、他人 403
+    assert env["client"].get(
+        f"/api/user/skills/{skill.id}/diff?to=draft",
+        headers=headers).status_code == 404
+    assert env["client"].get(
+        f"/api/user/skills/{skill.id}/diff?from=bad-ref",
+        headers=headers).status_code == 404
+    assert env["client"].get(f"/api/user/skills/{skill.id}/diff",
+                             headers=env["other_headers"]).status_code == 403

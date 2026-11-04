@@ -1,12 +1,26 @@
 <script setup lang="ts">
 /**
- * 右侧工作区（P07-03）：技能成果详情——流程/修改/校验三个标签 + 说明与
- * 原始配置入口（流程页内切换预览/说明/原始配置）。展开后 320～640px 可拖拽
- * 调宽（初值 400）；首次生成自动展开由 chat store 驱动（每会话一次），
- * 用户主动关闭后不因状态更新自动打开。保存与试运行操作在 P07-05/06 接入。
+ * 右侧工作区（P07-03/04）：技能成果详情——流程/修改/校验三个标签 + 说明与
+ * 原始配置入口（流程页内子视图）。P07-04 增强：
+ * - 定义来源：有草稿默认看草稿（制作中视角），可切当前修订；说明/原始配置随源。
+ * - 流程预览区分定义、已执行路径与未执行分支：选择该来源的运行（新在前），
+ *   命中节点高亮、分支标注"走过/未走"，无运行时保持纯定义视图。
+ * - 修改标签：业务摘要（workflow 结构变化）+ 文件差异（unified diff 着色），
+ *   对照双方可选 草稿/任一修订，缺省为制作中视角。
+ * - 校验问题定位到节点：点击问题跳流程预览并高亮该节点。
+ * 展开后 320～640px 可拖拽调宽（初值 400）；首次生成自动展开由 chat store
+ * 驱动（每会话一次）。保存与试运行操作在 P07-05/06 接入。
  */
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import type { SkillRevisionItem, SkillSummary, WorkflowDefinition, WorkflowNode } from '@agent-platform/api-client'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import type {
+  SkillDiff,
+  SkillDiffFile,
+  SkillRevisionItem,
+  SkillRunItem,
+  SkillSummary,
+  WorkflowDefinition,
+  WorkflowNode,
+} from '@agent-platform/api-client'
 import { userApi } from '../../lib/api'
 import { useChatStore } from '../../stores/chat'
 
@@ -16,12 +30,24 @@ const tab = ref<'flow' | 'changes' | 'checks'>('flow')
 const flowView = ref<'preview' | 'readme' | 'raw'>('preview')
 
 const summary = ref<SkillSummary | null>(null)
+/** 定义来源：draft=草稿快照（制作中），current=当前修订。 */
+const defSource = ref<'draft' | 'current'>('current')
 const workflow = ref<WorkflowDefinition | null>(null)
 const revisions = ref<SkillRevisionItem[]>([])
+const runs = ref<SkillRunItem[]>([])
 const readme = ref<string>('')
 const rawConfig = ref<string>('')
 const loading = ref(false)
 const loadError = ref<string | null>(null)
+
+const diff = ref<SkillDiff | null>(null)
+const diffLoading = ref(false)
+const diffError = ref<string | null>(null)
+const diffFrom = ref<string | null>(null)
+const diffTo = ref<string | null>(null)
+const expandedFiles = ref<Set<string>>(new Set())
+/** 执行对照选中的运行（声明在前：load 会在 immediate watch 中同步触达）。 */
+const selectedRunId = ref<string | null>(null)
 
 async function load(skillId: string): Promise<void> {
   loading.value = true
@@ -29,26 +55,59 @@ async function load(skillId: string): Promise<void> {
   summary.value = null
   workflow.value = null
   revisions.value = []
+  runs.value = []
   readme.value = ''
   rawConfig.value = ''
+  diff.value = null
+  diffError.value = null
+  diffFrom.value = null
+  diffTo.value = null
+  expandedFiles.value = new Set()
   flowView.value = 'preview'
+  selectedRunId.value = null
   try {
-    const [s, w, r, md, raw] = await Promise.all([
-      userApi.skillSummary(skillId),
-      userApi.skillWorkflow(skillId),
-      userApi.skillRevisions(skillId),
-      userApi.skillFile(skillId, 'SKILL.md').catch(() => ({ path: 'SKILL.md', content: '' })),
-      userApi.skillFile(skillId, 'workflow.json').catch(() => ({ path: 'workflow.json', content: '' })),
-    ])
+    const s = await userApi.skillSummary(skillId)
     summary.value = s
+    defSource.value = s.has_draft ? 'draft' : 'current'
+    const draft = defSource.value === 'draft' ? ('draft' as const) : undefined
+    const [w, r, rs, md, raw] = await Promise.all([
+      userApi.skillWorkflow(skillId, undefined, draft),
+      userApi.skillRevisions(skillId),
+      userApi.skillRuns(skillId),
+      userApi.skillFile(skillId, 'SKILL.md', undefined, draft)
+        .catch(() => ({ path: 'SKILL.md', content: '' })),
+      userApi.skillFile(skillId, 'workflow.json', undefined, draft)
+        .catch(() => ({ path: 'workflow.json', content: '' })),
+    ])
     workflow.value = w.workflow
     revisions.value = r.revisions
+    runs.value = rs.runs
     readme.value = md.content
     rawConfig.value = raw.content
   } catch (err) {
     loadError.value = err instanceof Error ? err.message : '技能加载失败'
   } finally {
     loading.value = false
+  }
+}
+
+/** 切换定义来源（草稿/当前修订）：重取该来源的流程与文件；运行对照随之过滤。 */
+async function loadDefinition(skillId: string): Promise<void> {
+  const draft = defSource.value === 'draft' ? ('draft' as const) : undefined
+  workflow.value = null
+  try {
+    const [w, md, raw] = await Promise.all([
+      userApi.skillWorkflow(skillId, undefined, draft),
+      userApi.skillFile(skillId, 'SKILL.md', undefined, draft)
+        .catch(() => ({ path: 'SKILL.md', content: '' })),
+      userApi.skillFile(skillId, 'workflow.json', undefined, draft)
+        .catch(() => ({ path: 'workflow.json', content: '' })),
+    ])
+    workflow.value = w.workflow
+    readme.value = md.content
+    rawConfig.value = raw.content
+  } catch (err) {
+    loadError.value = err instanceof Error ? err.message : '技能加载失败'
   }
 }
 
@@ -59,6 +118,12 @@ watch(
   },
   { immediate: true },
 )
+
+watch(() => [chat.activeSkillId, defSource.value], ([skillId, source], prev) => {
+  if (!skillId || skillId !== prev?.[0] || source === prev?.[1]) return
+  selectedRunId.value = null
+  void loadDefinition(skillId)
+})
 
 /** 无摘要时的名称兜底：从会话成果事件取。 */
 const artifactName = computed(() => {
@@ -71,15 +136,57 @@ const hasDraft = computed(() => summary.value?.has_draft === true)
 const savedLabel = computed(() =>
   summary.value ? `个人修订 ${summary.value.revision_no}` : '')
 
-/** 最新校验结果（会话内时间正序，取末位）；校验针对当前制作的文件集。 */
-const latestCheck = computed(() => {
-  const rows = chat.checkResults
-  return rows.length > 0 ? rows[rows.length - 1] : null
+// ---- 运行对照：该来源的运行 + 选中运行的执行路径 -------------------------
+
+/** 与当前定义来源匹配的运行：草稿来源配 draft 快照试运行；修订来源配同修订号运行。 */
+const matchingRuns = computed<SkillRunItem[]>(() => {
+  if (defSource.value === 'draft') {
+    return runs.value.filter((r) => r.source === 'draft')
+  }
+  const currentNo = summary.value?.revision_no
+  return runs.value.filter(
+    (r) => r.source === 'current_revision' && r.revision_no === currentNo)
 })
 
-const checkCount = computed(() => chat.checkResults.length)
+const selectedRun = computed<SkillRunItem | null>(() => {
+  const rows = matchingRuns.value
+  if (rows.length === 0) return null
+  return rows.find((r) => r.run_id === selectedRunId.value) ?? rows[0]
+})
 
-// ---- 流程预览：四类节点 + 输入规范 + 分支目标 ---------------------------
+/** 兜底：selectedRunId 失效（来源切换后）时恢复选中首行。 */
+watch(matchingRuns, (rows) => {
+  if (rows.length === 0) {
+    selectedRunId.value = null
+    return
+  }
+  if (!rows.some((r) => r.run_id === selectedRunId.value)) {
+    selectedRunId.value = rows[0].run_id
+  }
+})
+
+const executedSet = computed<Set<string>>(() => {
+  const path = selectedRun.value?.executed_path ?? []
+  return new Set(path)
+})
+
+const RUN_STATUS_LABELS: Record<string, string> = {
+  queued: '排队中',
+  running: '运行中',
+  waiting_user: '等待用户',
+  succeeded: '成功',
+  failed: '失败',
+  cancelled: '已取消',
+}
+
+function runLabel(run: SkillRunItem): string {
+  const mode = run.mode === 'trial' ? '试运行' : '正式'
+  const status = RUN_STATUS_LABELS[run.status] ?? run.status
+  const at = run.created_at ? run.created_at.slice(5, 16).replace('T', ' ') : ''
+  return `${mode} · ${status}${at ? ` · ${at}` : ''}`
+}
+
+// ---- 流程预览：四类节点 + 输入规范 + 分支目标 + 执行标注 -----------------
 
 const NODE_TYPE_LABELS: Record<WorkflowNode['type'], string> = {
   tool: '查询',
@@ -94,19 +201,33 @@ interface FlowRow {
   typeLabel: string
   tool?: string
   isEntry: boolean
-  branches: Array<{ label: string; target: string }>
+  branches: Array<{ label: string; target: string; taken: boolean }>
 }
 
 const flowRows = computed<FlowRow[]>(() => {
   const wf = workflow.value
   if (!wf) return []
+  const pathIndex = new Map<string, number>()
+  ;(selectedRun.value?.executed_path ?? []).forEach((id, index) => {
+    if (!pathIndex.has(id)) pathIndex.set(id, index)
+  })
   return wf.nodes.map((node) => {
     const branches: FlowRow['branches'] = []
-    if (node.next) branches.push({ label: '下一步', target: node.next })
-    if (node.true) branches.push({ label: '成立', target: node.true })
-    if (node.false) branches.push({ label: '不成立', target: node.false })
-    if (node.on_accept) branches.push({ label: '同意', target: node.on_accept })
-    if (node.on_reject) branches.push({ label: '拒绝', target: node.on_reject })
+    const fromIndex = pathIndex.get(node.id)
+    const push = (label: string, target: string | undefined): void => {
+      if (!target) return
+      // 分支"走过"= 该分支目标正是执行路径上出发节点的下一跳
+      branches.push({
+        label,
+        target,
+        taken: fromIndex !== undefined && pathIndex.get(target) === fromIndex + 1,
+      })
+    }
+    push('下一步', node.next)
+    push('成立', node.true)
+    push('不成立', node.false)
+    push('同意', node.on_accept)
+    push('拒绝', node.on_reject)
     return {
       id: node.id,
       type: node.type,
@@ -117,6 +238,11 @@ const flowRows = computed<FlowRow[]>(() => {
     }
   })
 })
+
+function nodeState(id: string): 'hit' | 'miss' | null {
+  if (!selectedRun.value) return null
+  return executedSet.value.has(id) ? 'hit' : 'miss'
+}
 
 /** 输入规范摘要：必填/全部字段（受限 JSON Schema 的首层属性）。 */
 const inputsSummary = computed(() => {
@@ -131,6 +257,125 @@ const inputsSummary = computed(() => {
     required: required.has(name),
   }))
 })
+
+// ---- 校验：最新结果 + 问题定位到节点 -------------------------------------
+
+/** 最新校验结果（会话内时间正序，取末位）；校验针对当前制作的文件集。 */
+const latestCheck = computed(() => {
+  const rows = chat.checkResults
+  return rows.length > 0 ? rows[rows.length - 1] : null
+})
+
+const checkCount = computed(() => chat.checkResults.length)
+
+const highlightNodeId = ref<string | null>(null)
+let highlightTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 校验问题定位：跳到流程预览并滚动高亮该节点（节点在定义中才有效）。 */
+function locateNode(nodeId: string | undefined): void {
+  if (!nodeId) return
+  tab.value = 'flow'
+  flowView.value = 'preview'
+  highlightNodeId.value = nodeId
+  void nextTick(() => {
+    const el = document.querySelector(`[data-node-id="${CSS.escape(nodeId)}"]`)
+    el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  })
+  if (highlightTimer !== null) clearTimeout(highlightTimer)
+  highlightTimer = setTimeout(() => {
+    highlightNodeId.value = null
+    highlightTimer = null
+  }, 2400)
+}
+
+onBeforeUnmount(() => {
+  if (highlightTimer !== null) clearTimeout(highlightTimer)
+})
+
+// ---- 修改：业务摘要 + 文件差异 -------------------------------------------
+
+async function loadDiff(skillId: string, from?: string, to?: string): Promise<void> {
+  diffLoading.value = true
+  diffError.value = null
+  try {
+    diff.value = await userApi.skillDiff(skillId, from, to)
+    diffFrom.value = diff.value.from.ref
+    diffTo.value = diff.value.to.ref
+    const firstModified = diff.value.files.find((f) => f.path === 'workflow.json')
+      ?? diff.value.files[0]
+    expandedFiles.value = firstModified ? new Set([firstModified.path]) : new Set()
+  } catch (err) {
+    diffError.value = err instanceof Error ? err.message : '差异加载失败'
+  } finally {
+    diffLoading.value = false
+  }
+}
+
+/** 修改标签首次进入或技能切换后加载差异（缺省=制作中视角）。 */
+watch([() => tab.value, () => chat.activeSkillId], ([currentTab, skillId]) => {
+  if (currentTab !== 'changes' || !skillId || diffLoading.value) return
+  if (diff.value === null && diffError.value === null) void loadDiff(skillId)
+}, { immediate: true })
+
+function applyDiffRefs(): void {
+  const skillId = chat.activeSkillId
+  if (!skillId || diffLoading.value) return
+  if (diffFrom.value === null || diffTo.value === null) return
+  void loadDiff(skillId, diffFrom.value, diffTo.value)
+}
+
+/** 对照双方选项：草稿（若有）+ 全部修订（新在前）。 */
+const refOptions = computed<Array<{ value: string; label: string }>>(() => {
+  const options: Array<{ value: string; label: string }> = []
+  if (hasDraft.value) options.push({ value: 'draft', label: '草稿' })
+  for (const rev of revisions.value) {
+    options.push({
+      value: rev.revision_id,
+      label: `修订 ${rev.revision_no}${rev.is_current ? '（当前）' : ''}`,
+    })
+  }
+  return options
+})
+
+const CHANGE_LABELS: Record<SkillDiffFile['change'], string> = {
+  added: '新增',
+  removed: '删除',
+  modified: '修改',
+}
+
+/** 业务摘要非空行（顺序展示；空差异自然无行）。 */
+const summaryRows = computed<Array<{ kind: 'add' | 'remove' | 'modify' | 'info'; text: string }>>(() => {
+  const s = diff.value?.summary
+  if (!s || !s.available) return []
+  const rows: Array<{ kind: 'add' | 'remove' | 'modify' | 'info'; text: string }> = []
+  if (s.nodes_added.length > 0) rows.push({ kind: 'add', text: `新增节点：${s.nodes_added.join('、')}` })
+  if (s.nodes_removed.length > 0) rows.push({ kind: 'remove', text: `移除节点：${s.nodes_removed.join('、')}` })
+  if (s.nodes_modified.length > 0) rows.push({ kind: 'modify', text: `调整节点：${s.nodes_modified.join('、')}` })
+  if (s.entry) rows.push({ kind: 'info', text: `入口变更：${s.entry.from ?? '无'} → ${s.entry.to ?? '无'}` })
+  if (s.inputs_added.length > 0) rows.push({ kind: 'add', text: `新增输入：${s.inputs_added.join('、')}` })
+  if (s.inputs_removed.length > 0) rows.push({ kind: 'remove', text: `移除输入：${s.inputs_removed.join('、')}` })
+  if (s.inputs_modified.length > 0) rows.push({ kind: 'modify', text: `调整输入：${s.inputs_modified.join('、')}` })
+  if (s.required_added.length > 0) rows.push({ kind: 'info', text: `转为必填：${s.required_added.join('、')}` })
+  if (s.required_removed.length > 0) rows.push({ kind: 'info', text: `转为可选：${s.required_removed.join('、')}` })
+  if (s.dependencies_added.length > 0) rows.push({ kind: 'add', text: `新增工具依赖：${s.dependencies_added.join('、')}` })
+  if (s.dependencies_removed.length > 0) rows.push({ kind: 'remove', text: `移除工具依赖：${s.dependencies_removed.join('、')}` })
+  return rows
+})
+
+function toggleFile(path: string): void {
+  const next = new Set(expandedFiles.value)
+  if (next.has(path)) next.delete(path)
+  else next.add(path)
+  expandedFiles.value = next
+}
+
+function diffLineClass(line: string): string {
+  if (line.startsWith('+++') || line.startsWith('---')) return 'diff-line__head'
+  if (line.startsWith('@@')) return 'diff-line__meta'
+  if (line.startsWith('+')) return 'diff-line__add'
+  if (line.startsWith('-')) return 'diff-line__del'
+  return 'diff-line__ctx'
+}
 
 // ---- 拖拽调宽 -----------------------------------------------------------
 
@@ -166,8 +411,6 @@ function startResize(event: PointerEvent): void {
 function onClose(): void {
   chat.workspaceOpen = false
 }
-
-defineExpose({ onPointerMove, onPointerUp })
 
 onBeforeUnmount(onPointerUp)
 </script>
@@ -233,7 +476,7 @@ onBeforeUnmount(onPointerUp)
         <p class="workspace__hint-text">{{ loadError }}</p>
       </div>
 
-      <!-- 流程：预览 / 说明 / 原始配置（详情入口） -->
+      <!-- 流程：预览（定义 + 执行对照）/ 说明 / 原始配置（详情入口） -->
       <div v-else-if="tab === 'flow'" class="pane">
         <div class="pane__subviews" role="group" aria-label="流程视图">
           <button
@@ -247,9 +490,41 @@ onBeforeUnmount(onPointerUp)
           >
             {{ item.label }}
           </button>
+          <div v-if="hasDraft" class="pane__source-toggle" role="group" aria-label="定义来源">
+            <button
+              v-for="item in [{ key: 'draft', label: '草稿' }, { key: 'current', label: '已保存' }] as const"
+              :key="item.key"
+              type="button"
+              class="pane__source"
+              :class="{ 'pane__source--active': defSource === item.key }"
+              :aria-pressed="defSource === item.key"
+              @click="defSource = item.key"
+            >
+              {{ item.label }}
+            </button>
+          </div>
         </div>
 
         <template v-if="flowView === 'preview'">
+          <!-- 执行对照：该来源的运行选择（新在前），区分定义/已执行/未执行 -->
+          <section v-if="matchingRuns.length > 0" class="pane__section" aria-label="执行对照">
+            <div class="pane__section-head">
+              <h3 class="pane__section-title">执行对照</h3>
+              <select v-model="selectedRunId" class="pane__run-select" aria-label="选择运行">
+                <option v-for="run in matchingRuns" :key="run.run_id" :value="run.run_id">
+                  {{ runLabel(run) }}
+                </option>
+              </select>
+            </div>
+            <p class="pane__legend">
+              <span class="pane__legend-dot pane__legend-dot--hit" aria-hidden="true"></span>已执行路径
+              <span class="pane__legend-dot pane__legend-dot--miss" aria-hidden="true"></span>未执行分支
+            </p>
+          </section>
+          <p v-else class="pane__note pane__note--lead">
+            {{ defSource === 'draft' ? '草稿还没有试运行记录。' : '该修订还没有运行记录。' }}
+          </p>
+
           <section v-if="inputsSummary" class="pane__section" aria-label="输入规范">
             <h3 class="pane__section-title">输入</h3>
             <ul class="pane__inputs">
@@ -263,7 +538,18 @@ onBeforeUnmount(onPointerUp)
           <section class="pane__section" aria-label="执行步骤">
             <h3 class="pane__section-title">步骤</h3>
             <ol class="pane__flow">
-              <li v-for="row in flowRows" :key="row.id" class="flow-row" :class="`flow-row--${row.type}`">
+              <li
+                v-for="row in flowRows"
+                :key="row.id"
+                class="flow-row"
+                :class="[
+                  `flow-row--${row.type}`,
+                  nodeState(row.id) === 'hit' ? 'flow-row--hit' : null,
+                  nodeState(row.id) === 'miss' ? 'flow-row--miss' : null,
+                  highlightNodeId === row.id ? 'flow-row--highlight' : null,
+                ]"
+                :data-node-id="row.id"
+              >
                 <span class="flow-row__dot" aria-hidden="true"></span>
                 <div class="flow-row__main">
                   <div class="flow-row__head">
@@ -273,14 +559,19 @@ onBeforeUnmount(onPointerUp)
                     <span v-if="row.tool" class="flow-row__tool">{{ row.tool }}</span>
                   </div>
                   <div v-if="row.branches.length > 0" class="flow-row__branches">
-                    <span v-for="branch in row.branches" :key="branch.label" class="flow-row__branch">
+                    <span
+                      v-for="branch in row.branches"
+                      :key="branch.label"
+                      class="flow-row__branch"
+                      :class="{ 'flow-row__branch--taken': branch.taken }"
+                    >
                       {{ branch.label }} → <code class="pane__code">{{ branch.target }}</code>
                     </span>
                   </div>
                 </div>
               </li>
             </ol>
-            <p class="pane__note">预览为只读定义视图，不代表已执行；执行路径标注在后续阶段接入。</p>
+            <p class="pane__note">预览为只读定义视图{{ selectedRun ? '；高亮为所选运行的已执行路径，淡化节点属未执行分支。' : '。' }}</p>
           </section>
         </template>
 
@@ -288,34 +579,76 @@ onBeforeUnmount(onPointerUp)
         <pre v-else class="pane__doc pane__doc--code">{{ rawConfig || '（无配置内容）' }}</pre>
       </div>
 
-      <!-- 修改：草稿状态 + 修订历史 -->
+      <!-- 修改：业务摘要 + 文件差异（对照可选 草稿/任一修订） -->
       <div v-else-if="tab === 'changes'" class="pane">
-        <section class="pane__section" aria-label="当前状态">
-          <h3 class="pane__section-title">当前状态</h3>
-          <div class="pane__statusline">
-            <span :class="hasDraft ? 'workspace__state workspace__state--draft' : 'workspace__state workspace__state--saved'">
-              {{ hasDraft ? '有未保存草稿（对话修改后更新）' : savedLabel }}
-            </span>
-          </div>
-          <p class="pane__note">保存产生新的个人修订；历史修订与运行不受影响，可继续查看。</p>
-        </section>
-        <section class="pane__section" aria-label="修订历史">
-          <h3 class="pane__section-title">修订历史</h3>
-          <ul class="pane__revisions">
-            <li v-for="rev in revisions" :key="rev.revision_id" class="revision">
-              <div class="revision__head">
-                <span class="revision__no">修订 {{ rev.revision_no }}</span>
-                <span v-if="rev.display_version" class="revision__version">{{ rev.display_version }}</span>
-                <span v-if="rev.is_current" class="revision__current">当前</span>
-              </div>
-              <span class="revision__meta">{{ rev.file_count }} 个文件 · {{ rev.created_at ?? '' }}</span>
-            </li>
-          </ul>
-          <p class="pane__note">文件级差异对比在下一阶段接入。</p>
-        </section>
+        <div class="pane__diff-refs" role="group" aria-label="差异对照">
+          <label class="pane__ref-field">
+            <span>从</span>
+            <select v-model="diffFrom" :disabled="diffLoading" @change="applyDiffRefs">
+              <option v-for="opt in refOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+            </select>
+          </label>
+          <span class="pane__ref-arrow" aria-hidden="true">→</span>
+          <label class="pane__ref-field">
+            <span>到</span>
+            <select v-model="diffTo" :disabled="diffLoading" @change="applyDiffRefs">
+              <option v-for="opt in refOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+            </select>
+          </label>
+        </div>
+
+        <div v-if="diffLoading" class="workspace__placeholder">
+          <p class="workspace__hint-text">正在计算差异…</p>
+        </div>
+        <div v-else-if="diffError" class="workspace__placeholder">
+          <p class="workspace__hint-title">差异加载失败</p>
+          <p class="workspace__hint-text">{{ diffError }}</p>
+        </div>
+        <template v-else-if="diff">
+          <section class="pane__section" aria-label="业务摘要">
+            <h3 class="pane__section-title">业务摘要</h3>
+            <ul v-if="summaryRows.length > 0" class="pane__summary">
+              <li v-for="(row, index) in summaryRows" :key="index" class="summary-row" :class="`summary-row--${row.kind}`">
+                {{ row.text }}
+              </li>
+            </ul>
+            <p v-else-if="diff.files.length === 0" class="pane__note">两个版本内容一致{{ diff.from.ref === diff.to.ref ? '（无前序修订可对照）' : '' }}。</p>
+            <p v-else class="pane__note">流程结构无变化（仅文件内容调整）。</p>
+          </section>
+          <section class="pane__section" aria-label="文件差异">
+            <h3 class="pane__section-title">文件差异</h3>
+            <ul class="pane__files">
+              <li v-for="file in diff.files" :key="file.path" class="file-diff">
+                <button
+                  type="button"
+                  class="file-diff__head"
+                  :aria-expanded="expandedFiles.has(file.path)"
+                  @click="toggleFile(file.path)"
+                >
+                  <span class="file-diff__change" :class="`file-diff__change--${file.change}`">{{ CHANGE_LABELS[file.change] }}</span>
+                  <code class="pane__code">{{ file.path }}</code>
+                  <span class="file-diff__counts">+{{ file.lines_added }} −{{ file.lines_removed }}</span>
+                  <svg
+                    class="file-diff__chevron"
+                    :class="{ 'file-diff__chevron--open': expandedFiles.has(file.path) }"
+                    viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"
+                  >
+                    <path d="m9 6 6 6-6 6" />
+                  </svg>
+                </button>
+                <pre v-if="expandedFiles.has(file.path)" class="diff-pre"><span
+                  v-for="(line, index) in file.diff.split('\n')"
+                  :key="index"
+                  :class="diffLineClass(line)"
+                >{{ line }}</span></pre>
+                <p v-if="file.truncated && expandedFiles.has(file.path)" class="pane__note">差异超长已截断，完整内容可查看原始配置。</p>
+              </li>
+            </ul>
+          </section>
+        </template>
       </div>
 
-      <!-- 校验：最新校验结果 + 问题定位 -->
+      <!-- 校验：最新校验结果 + 问题定位到节点 -->
       <div v-else class="pane">
         <div v-if="!latestCheck" class="workspace__placeholder">
           <p class="workspace__hint-title">暂无校验结果</p>
@@ -333,6 +666,15 @@ onBeforeUnmount(onPointerUp)
                 <div class="issue__head">
                   <span class="issue__code">{{ issue.code }}</span>
                   <code v-if="issue.node_id" class="pane__code">{{ issue.node_id }}</code>
+                  <button
+                    v-if="issue.node_id"
+                    type="button"
+                    class="issue__locate"
+                    title="在流程预览中定位该节点"
+                    @click="locateNode(issue.node_id)"
+                  >
+                    定位节点
+                  </button>
                 </div>
                 <p class="issue__reason">{{ issue.reason }}</p>
                 <p v-if="issue.fix_hint" class="issue__hint">修正提示：{{ issue.fix_hint }}</p>
@@ -487,8 +829,28 @@ onBeforeUnmount(onPointerUp)
 }
 .pane__subviews {
   display: flex;
+  align-items: center;
   gap: 4px;
   margin-bottom: 14px;
+}
+.pane__source-toggle {
+  margin-left: auto;
+  display: flex;
+  border: 1px solid #e5e7eb;
+  border-radius: 999px;
+  overflow: hidden;
+}
+.pane__source {
+  border: none;
+  background: #ffffff;
+  color: #6b7280;
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.pane__source--active {
+  background: #1f2937;
+  color: #ffffff;
 }
 .pane__subview {
   border: 1px solid #e5e7eb;
@@ -507,6 +869,12 @@ onBeforeUnmount(onPointerUp)
 .pane__section {
   margin-bottom: 18px;
 }
+.pane__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .pane__section-title {
   margin: 0 0 8px;
   font-size: 12px;
@@ -514,6 +882,42 @@ onBeforeUnmount(onPointerUp)
   letter-spacing: 0.02em;
   color: #9ca3af;
   text-transform: uppercase;
+}
+.pane__section-head .pane__section-title {
+  margin: 0;
+}
+.pane__run-select {
+  max-width: 190px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #374151;
+  font-size: 12.5px;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+.pane__legend {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #6b7280;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pane__legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  margin-left: 6px;
+}
+.pane__legend-dot--hit {
+  background: #16a34a;
+}
+.pane__legend-dot--miss {
+  background: #ffffff;
+  border: 1.5px solid #d1d5db;
 }
 .pane__inputs {
   list-style: none;
@@ -556,76 +960,14 @@ onBeforeUnmount(onPointerUp)
   display: flex;
   flex-direction: column;
 }
-.flow-row {
-  display: flex;
-  gap: 10px;
-  padding: 8px 0;
-  border-bottom: 1px dashed #f0f0f2;
-}
-.flow-row:last-child {
-  border-bottom: none;
-}
-.flow-row__dot {
-  flex: none;
-  width: 9px;
-  height: 9px;
-  margin-top: 5px;
-  border-radius: 50%;
-  background: #9ca3af;
-}
-.flow-row--tool .flow-row__dot {
-  background: #2563eb;
-}
-.flow-row--condition .flow-row__dot {
-  background: #d97706;
-}
-.flow-row--ask_user .flow-row__dot {
-  background: #7c3aed;
-}
-.flow-row--output .flow-row__dot {
-  background: #16a34a;
-}
-.flow-row__main {
-  flex: 1;
-  min-width: 0;
-}
-.flow-row__head {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-}
-.flow-row__type {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: #1f2937;
-}
-.flow-row__entry {
-  font-size: 11.5px;
-  color: #2563eb;
-  background: #eff6ff;
-  border-radius: 999px;
-  padding: 1px 8px;
-}
-.flow-row__tool {
-  font-size: 11.5px;
-  color: #6b7280;
-}
-.flow-row__branches {
-  margin-top: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.flow-row__branch {
-  font-size: 12px;
-  color: #6b7280;
-}
 .pane__note {
   margin: 8px 0 0;
   font-size: 12px;
   line-height: 1.6;
   color: #9ca3af;
+}
+.pane__note--lead {
+  margin: 0 0 14px;
 }
 .pane__doc {
   margin: 0;
@@ -644,50 +986,152 @@ onBeforeUnmount(onPointerUp)
   font-size: 12px;
   color: #1f2937;
 }
-.pane__statusline {
+.pane__diff-refs {
   display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
 }
-.pane__revisions {
+.pane__ref-field {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: #6b7280;
+}
+.pane__ref-field select {
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #374151;
+  font-size: 12.5px;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+.pane__ref-arrow {
+  color: #9ca3af;
+}
+.pane__summary {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
+  gap: 5px;
 }
-.revision {
-  padding: 9px 0;
-  border-bottom: 1px dashed #f0f0f2;
+.summary-row {
+  font-size: 13px;
+  line-height: 1.6;
+  color: #374151;
+  padding-left: 10px;
+  border-left: 2.5px solid #e5e7eb;
+}
+.summary-row--add {
+  border-left-color: #16a34a;
+}
+.summary-row--remove {
+  border-left-color: #dc2626;
+}
+.summary-row--modify {
+  border-left-color: #d97706;
+}
+.summary-row--info {
+  border-left-color: #2563eb;
+}
+.pane__files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 8px;
 }
-.revision:last-child {
-  border-bottom: none;
+.file-diff {
+  border: 1px solid #ececef;
+  border-radius: 10px;
+  overflow: hidden;
 }
-.revision__head {
+.file-diff__head {
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 8px;
+  border: none;
+  background: #f9fafb;
+  padding: 8px 10px;
+  cursor: pointer;
+  text-align: left;
 }
-.revision__no {
-  font-size: 13px;
-  font-weight: 500;
-  color: #1f2937;
+.file-diff__head:hover {
+  background: #f3f4f6;
 }
-.revision__version {
-  font-size: 12px;
-  color: #6b7280;
-}
-.revision__current {
+.file-diff__change {
+  flex: none;
   font-size: 11.5px;
-  color: #15803d;
-  background: #dcfce7;
   border-radius: 999px;
   padding: 1px 8px;
 }
-.revision__meta {
+.file-diff__change--added {
+  background: #dcfce7;
+  color: #15803d;
+}
+.file-diff__change--removed {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+.file-diff__change--modified {
+  background: #fef3c7;
+  color: #b45309;
+}
+.file-diff__head .pane__code {
+  background: transparent;
+  padding: 0;
+}
+.file-diff__counts {
+  margin-left: auto;
   font-size: 12px;
+  color: #6b7280;
+  font-variant-numeric: tabular-nums;
+}
+.file-diff__chevron {
+  width: 13px;
+  height: 13px;
   color: #9ca3af;
+  transition: transform 0.15s ease;
+}
+.file-diff__chevron--open {
+  transform: rotate(90deg);
+}
+.diff-pre {
+  margin: 0;
+  padding: 8px 0;
+  background: #ffffff;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+  overflow-x: auto;
+  border-top: 1px solid #f0f0f2;
+}
+.diff-pre span {
+  display: block;
+  padding: 0 10px;
+  white-space: pre;
+  color: #4b5563;
+}
+.diff-line__head {
+  color: #9ca3af;
+}
+.diff-line__meta {
+  color: #2563eb;
+}
+.diff-line__add {
+  background: #f0fdf4;
+  color: #15803d;
+}
+.diff-line__del {
+  background: #fef2f2;
+  color: #b91c1c;
 }
 .check-banner {
   margin: 0;
@@ -728,6 +1172,20 @@ onBeforeUnmount(onPointerUp)
   font-weight: 500;
   color: #b91c1c;
 }
+.issue__locate {
+  margin-left: auto;
+  border: 1px solid #e5e7eb;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #2563eb;
+  font-size: 12px;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+.issue__locate:hover {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
 .issue__reason {
   margin: 6px 0 0;
   font-size: 13px;
@@ -739,5 +1197,100 @@ onBeforeUnmount(onPointerUp)
   font-size: 12px;
   line-height: 1.6;
   color: #92400e;
+}
+
+.flow-row {
+  display: flex;
+  gap: 10px;
+  padding: 8px 8px;
+  margin: 0 -8px;
+  border-radius: 8px;
+  border-bottom: 1px dashed #f0f0f2;
+  transition: background 0.15s ease;
+}
+.flow-row:last-child {
+  border-bottom: none;
+}
+.flow-row__dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: #9ca3af;
+}
+.flow-row--tool .flow-row__dot {
+  background: #2563eb;
+}
+.flow-row--condition .flow-row__dot {
+  background: #d97706;
+}
+.flow-row--ask_user .flow-row__dot {
+  background: #7c3aed;
+}
+.flow-row--output .flow-row__dot {
+  background: #16a34a;
+}
+/* 执行对照：命中=绿底；未执行=整体淡化（定义仍在，属未走分支） */
+.flow-row--hit {
+  background: #f0fdf4;
+}
+.flow-row--hit .flow-row__dot {
+  box-shadow: 0 0 0 3px #bbf7d0;
+}
+.flow-row--miss {
+  opacity: 0.45;
+}
+.flow-row--miss .flow-row__dot {
+  background: #d1d5db !important;
+}
+/* 校验定位：短暂高亮后回落 */
+.flow-row--highlight {
+  animation: flow-highlight 2.4s ease;
+}
+@keyframes flow-highlight {
+  0% { background: #fef9c3; box-shadow: inset 0 0 0 2px #fcd34d; }
+  60% { background: #fef9c3; box-shadow: inset 0 0 0 2px #fcd34d; }
+  100% { background: transparent; box-shadow: none; }
+}
+.flow-row__main {
+  flex: 1;
+  min-width: 0;
+}
+.flow-row__head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.flow-row__type {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #1f2937;
+}
+.flow-row__entry {
+  font-size: 11.5px;
+  color: #2563eb;
+  background: #eff6ff;
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+.flow-row__tool {
+  font-size: 11.5px;
+  color: #6b7280;
+}
+.flow-row__branches {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.flow-row__branch {
+  font-size: 12px;
+  color: #9ca3af;
+}
+.flow-row__branch--taken {
+  color: #15803d;
+  font-weight: 500;
 }
 </style>

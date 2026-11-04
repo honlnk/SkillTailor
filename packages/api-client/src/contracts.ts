@@ -306,3 +306,59 @@ export interface WorkflowDefinition {
   entry: string
   nodes: WorkflowNode[]
 }
+
+/** 技能运行行（P07-04 执行路径对照；试运行 source=draft）。 */
+export interface SkillRunItem {
+  run_id: string
+  status: string
+  mode: 'formal' | 'trial'
+  source: 'current_revision' | 'draft' | null
+  revision_no: number | null
+  executed_path: string[]
+  error_code: string | null
+  created_at: string | null
+  finished_at: string | null
+}
+
+/** 内容差异的文件行（unified diff 文本，超限截断如实标记）。 */
+export interface SkillDiffFile {
+  path: string
+  change: 'added' | 'removed' | 'modified'
+  lines_added: number
+  lines_removed: number
+  diff: string
+  truncated: boolean
+}
+
+/** 业务摘要：workflow 结构变化（节点/入口/输入规范/依赖）。 */
+export interface SkillDiffSummary {
+  available: boolean
+  nodes_added: string[]
+  nodes_removed: string[]
+  nodes_modified: string[]
+  entry: { from: string | null; to: string | null } | null
+  inputs_added: string[]
+  inputs_removed: string[]
+  inputs_modified: string[]
+  required_added: string[]
+  required_removed: string[]
+  dependencies_added: string[]
+  dependencies_removed: string[]
+}
+
+/** 内容版本引用元数据（ref=draft 或修订 ID）。 */
+export interface SkillDiffRef {
+  ref: string
+  revision_no: number | null
+  display_version: string | null
+  created_at: string | null
+}
+
+/** 两个内容版本（draft 或修订）的差异（P07-04 修改标签）。 */
+export interface SkillDiff {
+  from: SkillDiffRef
+  to: SkillDiffRef
+  summary: SkillDiffSummary
+  files: SkillDiffFile[]
+  truncated: boolean
+}

@@ -8,9 +8,11 @@ import type {
   QueryDatabaseInput,
   QueryDatabaseResult,
   RunStatus,
+  SkillDiff,
   SkillFileContent,
   SkillListItem,
   SkillRevisionItem,
+  SkillRunItem,
   SkillSummary,
   UserQuestion,
   WorkflowDefinition,
@@ -210,7 +212,7 @@ export class UserApi {
     return this.api.get(`/api/user/runs/${runId}/events`, { after, limit })
   }
 
-  // 技能读取（P07-03：对话成果展示只读面；写路径走对话工具，页面在 P07-07）
+  // 技能读取（P07-03/04：对话成果展示只读面；写路径走对话工具，页面在 P07-07）
   listSkills(): Promise<{ skills: SkillListItem[] }> {
     return this.api.get('/api/user/skills')
   }
@@ -225,16 +227,38 @@ export class UserApi {
     return this.api.get(`/api/user/skills/${skillId}/revisions`)
   }
 
-  /** 解析后的 workflow.json（流程预览数据源）。 */
-  skillWorkflow(skillId: string, revisionId?: string): Promise<{ workflow: WorkflowDefinition }> {
-    const query = revisionId === undefined ? '' : `?revision_id=${encodeURIComponent(revisionId)}`
+  /** 解析后的 workflow.json（流程预览数据源）；source='draft' 读草稿快照。 */
+  skillWorkflow(skillId: string, revisionId?: string, source?: 'draft'): Promise<{ workflow: WorkflowDefinition }> {
+    const parts: string[] = []
+    if (revisionId !== undefined) parts.push(`revision_id=${encodeURIComponent(revisionId)}`)
+    if (source !== undefined) parts.push(`source=${source}`)
+    const query = parts.length > 0 ? `?${parts.join('&')}` : ''
     return this.api.get(`/api/user/skills/${skillId}/workflow${query}`)
   }
 
-  /** 单个包文件（SKILL.md 说明 / workflow.json 原始配置等）。 */
-  skillFile(skillId: string, path: string, revisionId?: string): Promise<SkillFileContent> {
-    const params = revisionId === undefined ? '' : `&revision_id=${encodeURIComponent(revisionId)}`
-    return this.api.get(`/api/user/skills/${skillId}/files/${encodeURIComponent(path)}?${params}`)
+  /** 单个包文件（SKILL.md 说明 / workflow.json 原始配置等）；source='draft' 读草稿。 */
+  skillFile(skillId: string, path: string, revisionId?: string, source?: 'draft'): Promise<SkillFileContent> {
+    const parts: string[] = []
+    if (revisionId !== undefined) parts.push(`revision_id=${encodeURIComponent(revisionId)}`)
+    if (source !== undefined) parts.push(`source=${source}`)
+    const suffix = parts.length > 0 ? `?${parts.join('&')}` : ''
+    return this.api.get(`/api/user/skills/${skillId}/files/${encodeURIComponent(path)}${suffix}`)
+  }
+
+  /** 本人该技能的运行列表（新在前；P07-04 执行路径对照）。 */
+  skillRuns(skillId: string, limit = 20): Promise<{ runs: SkillRunItem[] }> {
+    return this.api.get(`/api/user/skills/${skillId}/runs`, { limit })
+  }
+
+  /**
+   * 内容差异（P07-04 修改标签）：业务摘要 + 文件差异。from/to 取 'draft'
+   * 或修订 ID；缺省为制作中视角（有草稿：当前修订→草稿；无草稿：前一修订→当前修订）。
+   */
+  skillDiff(skillId: string, fromRef?: string, toRef?: string): Promise<SkillDiff> {
+    const params: Record<string, string> = {}
+    if (fromRef !== undefined) params.from = fromRef
+    if (toRef !== undefined) params.to = toRef
+    return this.api.get(`/api/user/skills/${skillId}/diff`, params)
   }
 
   /**
