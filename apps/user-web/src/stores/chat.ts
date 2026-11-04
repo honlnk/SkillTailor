@@ -21,6 +21,27 @@ import { userApi } from '../lib/api'
 
 export type NavEntry = 'chat' | 'skills' | 'repository' | 'runs'
 
+/**
+ * 输入区预选的技能引用（P07-09）：显式选择技能与版本后，随下一条消息
+ * 以文本引用携带（发送成功即消耗），不自动运行、不切换会话。
+ */
+export interface PendingSkillRef {
+  skill_id: string
+  name: string
+  /** formal = 已保存修订；draft = 草稿（试运行）。 */
+  mode: 'formal' | 'draft'
+  /** 修订号（mode === 'formal' 时有值）。 */
+  revision_no: number | null
+  /** 展示标签（“修订 N” / “草稿（试运行）”）。 */
+  version_label: string
+}
+
+/** 版本标签（选择器与技能页入口共用同一口径）。 */
+export function skillVersionLabel(mode: 'formal' | 'draft', revisionNo: number | null): string {
+  if (mode === 'draft') return '草稿（试运行）'
+  return revisionNo !== null ? `修订 ${revisionNo}` : '修订'
+}
+
 /** 运行的收敛结果（终态或等待回答），从事件流累积；离开页面即丢弃。 */
 interface RunOutcome {
   status: RunStatus
@@ -81,6 +102,10 @@ export const useChatStore = defineStore('chat-workspace', () => {
   const activeSkillId = ref<string | null>(null)
   /** 本会话是否已因首次生成自动展开过工作区（每会话一次，刷新不强制）。 */
   let artifactAutoOpened = false
+
+  // ---- 输入区技能引用（P07-09）--------------------------------------------
+  /** 预选技能引用：跨页保存（技能页“使用/对话修改”预选后回对话）。 */
+  const pendingSkillRef = ref<PendingSkillRef | null>(null)
 
   const sending = ref(false)
   const sendError = ref<string | null>(null)
@@ -416,8 +441,14 @@ export const useChatStore = defineStore('chat-workspace', () => {
     if (conversationId === null || composerState.value !== 'idle' || sending.value) return false
     sending.value = true
     sendError.value = null
+    // 预选技能引用（P07-09）随消息文本携带：助手看到显式引用，历史自解释
+    const reference = pendingSkillRef.value
+    const outgoing = reference
+      ? `（引用技能：${reference.name} · ${reference.version_label}）\n${content}`
+      : content
     try {
-      const submitted = await userApi.submitMessage(conversationId, content)
+      const submitted = await userApi.submitMessage(conversationId, outgoing)
+      if (reference) pendingSkillRef.value = null // 发送成功即消耗
       // 用户消息与 active_run 已同事务落库：重取快照回显（不留本地乐观副本）
       await loadSnapshot({ quiet: true })
       const run = snapshot.value?.active_run
@@ -539,6 +570,7 @@ export const useChatStore = defineStore('chat-workspace', () => {
     streamDisconnected,
     activeRun,
     composerState,
+    pendingSkillRef,
     loadConversations,
     loadSnapshot,
     selectConversation,

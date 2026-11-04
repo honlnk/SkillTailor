@@ -6,9 +6,10 @@
  *   搜索按名称本地过滤，来源筛选（全部/有草稿/已保存/已停用）；
  * - 详情 = 摘要（文件清单）+ 修订历史 + 文件内容查看（SKILL.md /
  *   workflow.json，当前修订）；
- * - 使用 → 新对话（复用入口在 P07-09 输入区技能选择落地前，先以消息
- *   文本引导，不在本页直接运行）；
- * - 对话修改 → 新对话并给出修改诉求模板；
+ * - 使用 → 预选技能引用（P07-09：默认当前修订，无修订则草稿）并回到
+ *   对话输入区，不自动运行、不切换会话；
+ * - 对话修改 → 同上预选（有草稿选草稿，否则当前修订），修改诉求由
+ *   用户在输入区补充；
  * - 复制修改 → 当前修订文件集复制为本人新技能（草稿起步）；
  * - 启停/删除 → 与工具同一服务；删除需确认（级联修订/文件/草稿）。
  */
@@ -18,7 +19,7 @@ import { ApiError } from '@agent-platform/api-client'
 import type { SkillListItem, SkillRevisionItem, SkillSummary } from '@agent-platform/api-client'
 import IconNav from '../components/workspace/IconNav.vue'
 import { userApi } from '../lib/api'
-import { useChatStore } from '../stores/chat'
+import { useChatStore, skillVersionLabel } from '../stores/chat'
 
 type SourceFilter = 'all' | 'draft' | 'saved' | 'disabled'
 
@@ -181,21 +182,35 @@ async function removeSkill(item: SkillListItem): Promise<void> {
   })
 }
 
-/** 使用/对话修改：新开对话（P07-09 输入区技能选择落地前的入口）。 */
-async function useInConversation(item: SkillListItem): Promise<void> {
-  void item
+/**
+ * 使用/对话修改（P07-09）：预选技能引用后回到对话输入区。不新开对话、
+ * 不切换会话、不自动运行——用户在输入区确认/补充诉求后手动发送。
+ */
+function preselectInConversation(item: SkillListItem, mode: 'formal' | 'draft'): void {
   clearAction()
-  const id = await chat.newConversation()
-  if (id === null) return
-  void router.push({ name: 'chat', params: { conversationId: id } })
+  chat.pendingSkillRef = {
+    skill_id: item.skill_id,
+    name: item.name,
+    mode,
+    revision_no: mode === 'formal' ? item.current_revision_no : null,
+    version_label: skillVersionLabel(mode, item.current_revision_no),
+  }
+  // 保持当前会话（activeId 不变；URL 带上 id 便于刷新恢复）
+  void router.push(
+    chat.activeId !== null
+      ? { name: 'chat', params: { conversationId: chat.activeId } }
+      : { name: 'chat' },
+  )
 }
 
-async function editInConversation(item: SkillListItem): Promise<void> {
-  void item
-  clearAction()
-  const id = await chat.newConversation()
-  if (id === null) return
-  void router.push({ name: 'chat', params: { conversationId: id } })
+function useInConversation(item: SkillListItem): void {
+  // 默认当前修订；尚无修订的技能只能引用草稿
+  preselectInConversation(item, item.current_revision_no !== null ? 'formal' : 'draft')
+}
+
+function editInConversation(item: SkillListItem): void {
+  // 修改从草稿（工作副本）继续；无草稿则引用当前修订
+  preselectInConversation(item, item.has_draft ? 'draft' : 'formal')
 }
 
 function versionText(item: SkillListItem): string {

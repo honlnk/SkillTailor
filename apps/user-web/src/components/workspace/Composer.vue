@@ -4,13 +4,70 @@
  * 中的 Enter 仅确认候选，不发送）；执行中保留草稿并显示停止；正在停止显示
  * 停止中（避免重复取消）；等待回答时答案只经问题表单提交；连接中断保留草稿
  * 并提示恢复（运行状态以服务端恢复结果为准）。
+ * P07-09 技能引用：栏内“选择技能”弹层列出本人已启用技能与版本（修订 N /
+ * 草稿），选中后输入框上方显示可移除引用标签；随下一条消息以文本引用
+ * 携带（发送成功即消耗），不自动运行。
  */
-import { computed, nextTick, ref } from 'vue'
-import { useChatStore } from '../../stores/chat'
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import type { SkillListItem } from '@agent-platform/api-client'
+import { useChatStore, skillVersionLabel } from '../../stores/chat'
+import { userApi } from '../../lib/api'
 
 const chat = useChatStore()
 const draft = ref('')
 const textarea = ref<HTMLTextAreaElement | null>(null)
+
+// ---- 技能选择弹层（P07-09）----------------------------------------------
+const pickerOpen = ref(false)
+const pickerLoading = ref(false)
+const pickerError = ref<string | null>(null)
+const pickerSkills = ref<SkillListItem[]>([])
+
+/** 仅已启用技能可发起新运行（停用由后端拒绝，前端如实不列出）。 */
+const enabledSkills = computed(() => pickerSkills.value.filter((item) => item.status === 'enabled'))
+const hasDisabledSkills = computed(() => pickerSkills.value.some((item) => item.status === 'disabled'))
+
+/** 当前已选中的版本（同技能同版本再次点击 = 取消引用）。 */
+function isPicked(skillId: string, mode: 'formal' | 'draft'): boolean {
+  const current = chat.pendingSkillRef
+  return current !== null && current.skill_id === skillId && current.mode === mode
+}
+
+async function togglePicker(): Promise<void> {
+  pickerOpen.value = !pickerOpen.value
+  if (!pickerOpen.value) return
+  // 每次打开都重取：对话里可能刚制作/启停过技能
+  pickerLoading.value = true
+  pickerError.value = null
+  try {
+    const result = await userApi.listSkills()
+    pickerSkills.value = result.skills
+  } catch (err) {
+    pickerError.value = err instanceof Error ? err.message : '技能清单加载失败'
+  } finally {
+    pickerLoading.value = false
+  }
+}
+
+function pickSkill(item: SkillListItem, mode: 'formal' | 'draft'): void {
+  if (isPicked(item.skill_id, mode)) {
+    chat.pendingSkillRef = null
+    pickerOpen.value = false
+    return
+  }
+  chat.pendingSkillRef = {
+    skill_id: item.skill_id,
+    name: item.name,
+    mode,
+    revision_no: mode === 'formal' ? item.current_revision_no : null,
+    version_label: skillVersionLabel(mode, item.current_revision_no),
+  }
+  pickerOpen.value = false
+}
+
+onBeforeUnmount(() => {
+  pickerOpen.value = false
+})
 
 const canSend = computed(() => chat.composerState === 'idle' && !chat.sending && draft.value.trim().length > 0)
 const canStop = computed(() =>
@@ -76,6 +133,23 @@ defineExpose({ fill })
     <p v-if="chat.stopError" class="composer__error" role="alert">{{ chat.stopError }}</p>
     <p v-if="chat.streamDisconnected" class="composer__notice" role="status">连接中断，正在自动重连…草稿已保留，运行状态以服务端恢复结果为准</p>
     <div class="composer__box" :class="{ 'composer__box--blocked': chat.composerState !== 'idle' }">
+      <div v-if="chat.pendingSkillRef" class="composer__refs">
+        <span class="composer__ref">
+          <span class="composer__ref-name">{{ chat.pendingSkillRef.name }}</span>
+          <span class="composer__ref-version">{{ chat.pendingSkillRef.version_label }}</span>
+          <button
+            type="button"
+            class="composer__ref-remove"
+            title="移除技能引用"
+            aria-label="移除技能引用"
+            @click="chat.pendingSkillRef = null"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </span>
+      </div>
       <textarea
         ref="textarea"
         v-model="draft"
@@ -86,7 +160,58 @@ defineExpose({ fill })
         @keydown="onKeydown"
       ></textarea>
       <div class="composer__bar">
-        <span class="composer__hint">{{ hint }}</span>
+        <div class="composer__bar-left">
+          <div class="composer__picker-anchor">
+            <button
+              type="button"
+              class="composer__pick"
+              :class="{
+                'composer__pick--active': pickerOpen || chat.pendingSkillRef !== null,
+              }"
+              :aria-expanded="pickerOpen"
+              @click="togglePicker"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+              <span>选择技能</span>
+            </button>
+            <div v-if="pickerOpen" class="composer__picker" role="dialog" aria-label="选择技能与版本">
+              <p v-if="pickerLoading" class="composer__picker-note">技能清单加载中…</p>
+              <p v-else-if="pickerError" class="composer__picker-note composer__picker-note--error" role="alert">{{ pickerError }}</p>
+              <p v-else-if="enabledSkills.length === 0" class="composer__picker-note">暂无已启用技能（停用技能不能发起运行）</p>
+              <template v-else>
+                <ul class="composer__picker-list">
+                  <li v-for="item in enabledSkills" :key="item.skill_id" class="composer__picker-row">
+                    <span class="composer__picker-name" :title="item.name">{{ item.name }}</span>
+                    <span class="composer__picker-versions">
+                      <button
+                        v-if="item.current_revision_no !== null"
+                        type="button"
+                        class="composer__picker-version"
+                        :class="{ 'composer__picker-version--active': isPicked(item.skill_id, 'formal') }"
+                        @click="pickSkill(item, 'formal')"
+                      >
+                        修订 {{ item.current_revision_no }}
+                      </button>
+                      <button
+                        v-if="item.has_draft"
+                        type="button"
+                        class="composer__picker-version"
+                        :class="{ 'composer__picker-version--active': isPicked(item.skill_id, 'draft') }"
+                        @click="pickSkill(item, 'draft')"
+                      >
+                        草稿
+                      </button>
+                    </span>
+                  </li>
+                </ul>
+                <p v-if="hasDisabledSkills" class="composer__picker-note">已停用技能不列出：停用后不能发起新运行</p>
+              </template>
+            </div>
+          </div>
+          <span class="composer__hint">{{ hint }}</span>
+        </div>
         <div class="composer__actions">
           <button
             v-if="canStop"
@@ -174,6 +299,161 @@ defineExpose({ fill })
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+.composer__bar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+/* ---- 技能引用标签与选择弹层（P07-09）---- */
+.composer__refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 2px 8px;
+}
+.composer__ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  border: 1px solid #e5e7eb;
+  background: #f9fafb;
+  border-radius: 8px;
+  padding: 3px 6px 3px 10px;
+  font-size: 12.5px;
+  color: #374151;
+}
+.composer__ref-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer__ref-version {
+  flex: none;
+  color: #6b7280;
+  white-space: nowrap;
+}
+.composer__ref-remove {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: #9ca3af;
+  cursor: pointer;
+}
+.composer__ref-remove svg {
+  width: 11px;
+  height: 11px;
+}
+.composer__ref-remove:hover {
+  background: #e5e7eb;
+  color: #374151;
+}
+.composer__picker-anchor {
+  position: relative;
+  flex: none;
+}
+.composer__pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid #e5e7eb;
+  border-radius: 999px;
+  background: #ffffff;
+  padding: 4px 12px;
+  font-size: 12.5px;
+  color: #4b5563;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.composer__pick svg {
+  width: 12px;
+  height: 12px;
+}
+.composer__pick:hover {
+  border-color: #c7c9d1;
+  color: #1f2937;
+}
+.composer__pick--active {
+  border-color: #171717;
+  color: #171717;
+}
+.composer__picker {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 10px);
+  width: 340px;
+  max-height: 300px;
+  overflow-y: auto;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.14);
+  padding: 6px;
+  z-index: 50;
+}
+.composer__picker-note {
+  margin: 8px 10px;
+  font-size: 12.5px;
+  color: #9ca3af;
+}
+.composer__picker-note--error {
+  color: #b91c1c;
+}
+.composer__picker-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.composer__picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: 8px;
+}
+.composer__picker-row:hover {
+  background: #f9fafb;
+}
+.composer__picker-name {
+  min-width: 0;
+  font-size: 13px;
+  color: #1f2937;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer__picker-versions {
+  flex: none;
+  display: inline-flex;
+  gap: 6px;
+}
+.composer__picker-version {
+  border: 1px solid #e5e7eb;
+  border-radius: 999px;
+  background: #ffffff;
+  padding: 3px 10px;
+  font-size: 12px;
+  color: #4b5563;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.composer__picker-version:hover {
+  border-color: #c7c9d1;
+  color: #1f2937;
+}
+.composer__picker-version--active {
+  border-color: #171717;
+  background: #171717;
+  color: #ffffff;
 }
 .composer__hint {
   font-size: 12px;
