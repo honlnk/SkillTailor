@@ -319,6 +319,7 @@ def skill_summary(
         "skill_id": skill.id,
         "name": skill.name,
         "status": skill.status,
+        "has_draft": bool(skill.draft_files),
         "revision_id": revision.id,
         "revision_no": revision.revision_no,
         "protocol_version": revision.protocol_version,

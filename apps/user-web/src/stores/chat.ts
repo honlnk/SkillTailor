@@ -14,6 +14,8 @@ import type {
   EventEnvelope,
   EventStreamHandle,
   RunStatus,
+  SkillUpdatedEventPayload,
+  SkillValidatedEventPayload,
 } from '@agent-platform/api-client'
 import { userApi } from '../lib/api'
 
@@ -25,9 +27,31 @@ interface RunOutcome {
   error?: { code: string; message?: string }
 }
 
+/** 技能成果（P07-03）：skill_updated 事件的最新视图（每技能一条）。 */
+export interface SkillArtifact {
+  skill_id: string
+  name: string
+  action: SkillUpdatedEventPayload['action']
+  revision_no?: number
+  run_id: string
+  /** 事件序（跨运行按时间轴排卡片位置）。 */
+  sequence: number
+}
+
+/** 校验结果（P07-03 校验标签）：skill_validated 事件视图（时间正序）。 */
+export interface SkillCheckResult {
+  run_id: string
+  sequence: number
+  valid: boolean
+  issues: SkillValidatedEventPayload['issues']
+  truncated: boolean
+}
+
 /** 模块级：事件流不需要响应式（句柄含自建重连，close 一并释放）。 */
 let stream: EventStreamHandle | null = null
 let streamRunId: string | null = null
+/** 事件补拉中（刷新恢复）：抑制首次生成自动展开（P07-03）。 */
+let hydrating = false
 
 export const useChatStore = defineStore('chat-workspace', () => {
   // ---- 工作区结构 ------------------------------------------------------
@@ -52,6 +76,12 @@ export const useChatStore = defineStore('chat-workspace', () => {
   /** 事件流给出的运行收敛状态（终态/waiting_user），快照之外的前端记忆。 */
   const outcomeByRun = reactive<Record<string, RunOutcome>>({})
 
+  // ---- 技能成果（P07-03）-------------------------------------------------
+  /** 工作区当前展示的技能（成果卡片/自动展开写入；null = 无选中）。 */
+  const activeSkillId = ref<string | null>(null)
+  /** 本会话是否已因首次生成自动展开过工作区（每会话一次，刷新不强制）。 */
+  let artifactAutoOpened = false
+
   const sending = ref(false)
   const sendError = ref<string | null>(null)
   /** 停止请求已受理（running → stopping，等节点边界收敛）；取消失败自动复位。 */
@@ -66,6 +96,58 @@ export const useChatStore = defineStore('chat-workspace', () => {
   const submittedQuestions = reactive<Record<string, { answer: string; at: number }>>({})
 
   const activeRun = computed(() => snapshot.value?.active_run ?? null)
+
+  /** 每个运行产出的技能成果（P07-03）：每技能取最新事件，按事件序排列。 */
+  const artifactsByRun = computed<Record<string, SkillArtifact[]>>(() => {
+    const byRun: Record<string, SkillArtifact[]> = {}
+    for (const [runId, envelopes] of Object.entries(eventsByRun)) {
+      const latest = new Map<string, SkillArtifact>()
+      for (const envelope of envelopes) {
+        if (envelope.type !== 'skill_updated') continue
+        const payload = envelope.payload as unknown as SkillUpdatedEventPayload
+        if (!payload.skill_id) continue
+        latest.set(payload.skill_id, {
+          skill_id: payload.skill_id,
+          name: payload.name || payload.skill_id,
+          action: payload.action,
+          revision_no: payload.revision_no,
+          run_id: runId,
+          sequence: envelope.sequence,
+        })
+      }
+      if (latest.size > 0) {
+        byRun[runId] = [...latest.values()].sort((a, b) => a.sequence - b.sequence)
+      }
+    }
+    return byRun
+  })
+
+  /** 会话内校验结果（P07-03 校验标签）：按发生时间正序，最新在末尾。 */
+  const checkResults = computed<SkillCheckResult[]>(() => {
+    const rows: Array<SkillCheckResult & { at: string }> = []
+    for (const [runId, envelopes] of Object.entries(eventsByRun)) {
+      for (const envelope of envelopes) {
+        if (envelope.type !== 'skill_validated') continue
+        const payload = envelope.payload as unknown as SkillValidatedEventPayload
+        rows.push({
+          run_id: runId,
+          sequence: envelope.sequence,
+          valid: payload.valid === true,
+          issues: Array.isArray(payload.issues) ? payload.issues : [],
+          truncated: payload.truncated === true,
+          at: envelope.occurred_at,
+        })
+      }
+    }
+    rows.sort((a, b) => a.at.localeCompare(b.at) || a.sequence - b.sequence)
+    return rows
+  })
+
+  /** 成果卡片/工作区入口：选中技能并展开右侧（用户主动动作）。 */
+  function openSkillWorkspace(skillId: string): void {
+    activeSkillId.value = skillId
+    workspaceOpen.value = true
+  }
   /**
    * 输入区状态：空闲 / 执行中 / 等待回答 / 正在停止（对齐 ui-design 输入区行为表）。
    * 正在停止不新增对外运行状态——是停止请求已落库、节点边界收敛前的窗口。
@@ -186,6 +268,18 @@ export const useChatStore = defineStore('chat-workspace', () => {
     if (list.length === 0 || list[list.length - 1].sequence < envelope.sequence) {
       list.push(envelope)
     }
+    // 首次生成自动展开右侧（P07-03）：仅实时流触发——刷新/补拉不夺回
+    // 用户关闭的面板状态；每会话只自动展开一次，后续修改只更新内容。
+    if (envelope.type === 'skill_updated' && !hydrating) {
+      const payload = envelope.payload as unknown as SkillUpdatedEventPayload
+      if (!artifactAutoOpened && payload.skill_id) {
+        artifactAutoOpened = true
+        activeSkillId.value = payload.skill_id
+        workspaceOpen.value = true
+      } else if (activeSkillId.value === null && payload.skill_id) {
+        activeSkillId.value = payload.skill_id // 面板未选中时跟随最新成果
+      }
+    }
     if (envelope.type === 'run_finished') {
       const status = (envelope.payload as { status?: RunStatus }).status ?? 'succeeded'
       outcomeByRun[runId] = { status }
@@ -256,6 +350,7 @@ export const useChatStore = defineStore('chat-workspace', () => {
    */
   async function hydrateRunEvents(snap: ConversationSnapshot): Promise<void> {
     const activeRunId = snap.active_run?.run_id ?? null
+    hydrating = true
     const runIds = new Set<string>()
     for (const message of snap.messages) {
       if (message.run_id && message.run_id !== activeRunId) runIds.add(message.run_id)
@@ -277,12 +372,21 @@ export const useChatStore = defineStore('chat-workspace', () => {
         // 单个历史运行补拉失败不阻塞会话展示
       }
     }
+    hydrating = false
+    // 刷新恢复：不自动展开（尊重用户上次的关闭状态），但面板已打开且
+    // 无选中时跟随最新成果，避免空白工作区。
+    if (workspaceOpen.value && activeSkillId.value === null) {
+      const all = Object.values(artifactsByRun.value).flat()
+      if (all.length > 0) activeSkillId.value = all[all.length - 1].skill_id
+    }
   }
 
   function resetRunMemory(): void {
     for (const key of Object.keys(eventsByRun)) delete eventsByRun[key]
     for (const key of Object.keys(outcomeByRun)) delete outcomeByRun[key]
     for (const key of Object.keys(submittedQuestions)) delete submittedQuestions[key]
+    activeSkillId.value = null
+    artifactAutoOpened = false
     stopping.value = false
     stoppingRunId.value = null
     stopError.value = null
@@ -445,6 +549,10 @@ export const useChatStore = defineStore('chat-workspace', () => {
     submittedQuestions,
     runState,
     questionHistoryOf,
+    activeSkillId,
+    artifactsByRun,
+    checkResults,
+    openSkillWorkspace,
     closeStream,
   }
 })

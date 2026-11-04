@@ -277,8 +277,10 @@ def _build_app(saver, *, run: Run, actor: ActorScope):
             ASK_TOOL: make_ask_user_executor(),  # 执行器零数据库副作用
             RUN_WORKFLOW_TOOL: make_run_workflow_executor(  # P06-10 幂等子运行
                 actor, parent_run_id=run.id, conversation_id=run.conversation_id),
-            VALIDATE_TOOL: make_validate_workflow_executor(actor, guard),  # P07-01/02
-            MANAGE_TOOL: make_manage_workflows_executor(actor, guard),  # P07-01/02
+            VALIDATE_TOOL: make_validate_workflow_executor(  # P07-01/02/03
+                actor, guard, emit_run_id=run.id),
+            MANAGE_TOOL: make_manage_workflows_executor(  # P07-01/02/03
+                actor, guard, emit_run_id=run.id),
         },
         saver=saver,
         cancel_check=lambda: _cancel_requested(run.id),  # P05-07 节点边界

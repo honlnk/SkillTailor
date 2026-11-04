@@ -71,6 +71,10 @@ export type EventType =
   | 'run_finished'
   | 'task_finished'
   | 'error'
+  /** P07-03 技能成果：create/save_draft/save_revision 成功（对话任务事件）。 */
+  | 'skill_updated'
+  /** P07-03 校验结果：validate_workflow 出结果（对话任务事件）。 */
+  | 'skill_validated'
 
 /** run_finished payload：运行收敛的终态。 */
 export interface RunFinishedPayload {
@@ -89,6 +93,32 @@ export interface UserQuestionEventPayload {
 export interface ErrorEventPayload {
   code: string
   message?: string
+}
+
+/** skill_updated payload：对话内技能产生/更新（P07-03 成果入口）。 */
+export interface SkillUpdatedEventPayload {
+  action: 'create' | 'save_draft' | 'save_revision'
+  skill_id: string
+  name: string
+  /** create/save_revision 带新修订；save_draft（纯草稿）无此键。 */
+  revision_id?: string
+  revision_no?: number
+}
+
+/** 校验问题（与统一校验器 ValidationIssue 同构；P07-02/03）。 */
+export interface SkillValidationIssue {
+  code: string
+  node_id?: string | null
+  config_path: string
+  reason: string
+  fix_hint?: string
+}
+
+/** skill_validated payload：validate_workflow 的纯校验结果。 */
+export interface SkillValidatedEventPayload {
+  valid: boolean
+  issues: SkillValidationIssue[]
+  truncated?: boolean
 }
 
 /** 服务端在以下事件后收线（waiting_user/终态且排空）：客户端主动关闭免重连。 */
@@ -197,3 +227,82 @@ export interface WorkflowLiteral<T = unknown> {
 }
 
 export type WorkflowValue = WorkflowRef | WorkflowLiteral | string | number | boolean | null
+
+// ---- 技能读取视图（P07-03；GET /api/user/skills*，与 manage_workflows 同一服务） ----
+
+/** 本人技能清单行。 */
+export interface SkillListItem {
+  skill_id: string
+  name: string
+  status: 'enabled' | 'disabled'
+  has_draft: boolean
+  current_revision_no: number | null
+  display_version: string | null
+  protocol_version: string | null
+  workflow_id: string | null
+  content_hash: string | null
+  updated_at: string | null
+}
+
+/** 技能摘要（元数据 + 文件清单，不含内容）。 */
+export interface SkillSummary {
+  skill_id: string
+  name: string
+  status: 'enabled' | 'disabled'
+  has_draft: boolean
+  revision_id: string
+  revision_no: number
+  protocol_version: string
+  workflow_id: string
+  display_version: string | null
+  content_hash: string
+  total_bytes: number
+  created_at: string
+  files: Array<{ path: string; bytes: number }>
+}
+
+/** 修订历史行（不含文件内容）。 */
+export interface SkillRevisionItem {
+  revision_id: string
+  revision_no: number
+  display_version: string | null
+  protocol_version: string
+  workflow_id: string
+  content_hash: string
+  file_count: number
+  total_bytes: number
+  is_current: boolean
+  created_at: string | null
+}
+
+/** 单个包文件内容（说明 / 原始配置入口）。 */
+export interface SkillFileContent {
+  path: string
+  content: string
+}
+
+/** workflow.json 节点定义（流程预览数据源；受限值引用见 WorkflowValue）。 */
+export interface WorkflowNode {
+  id: string
+  type: WorkflowNodeType
+  tool?: string
+  next?: string
+  true?: string
+  false?: string
+  on_accept?: string
+  on_reject?: string
+  arguments?: Record<string, unknown>
+  test?: Record<string, unknown>
+  value?: Record<string, unknown>
+  question?: string
+}
+
+/** 解析后的 workflow.json。 */
+export interface WorkflowDefinition {
+  schema_version: string
+  id: string
+  inputs_schema?: Record<string, unknown>
+  dependencies?: Array<{ tool: string; contract_version?: string }>
+  entry: string
+  nodes: WorkflowNode[]
+}

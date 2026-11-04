@@ -8,7 +8,12 @@ import type {
   QueryDatabaseInput,
   QueryDatabaseResult,
   RunStatus,
+  SkillFileContent,
+  SkillListItem,
+  SkillRevisionItem,
+  SkillSummary,
   UserQuestion,
+  WorkflowDefinition,
 } from './contracts'
 
 /** 流上可能出现的具名事件类型（与 docs/contracts/runtime.md 事件集一致）。 */
@@ -24,6 +29,8 @@ export const EVENT_LISTENER_TYPES: readonly EventType[] = [
   'run_finished',
   'task_finished',
   'error',
+  'skill_updated',
+  'skill_validated',
 ]
 
 /**
@@ -201,6 +208,33 @@ export class UserApi {
 
   runEvents(runId: string, after = 0, limit = 500): Promise<RunEventsPage> {
     return this.api.get(`/api/user/runs/${runId}/events`, { after, limit })
+  }
+
+  // 技能读取（P07-03：对话成果展示只读面；写路径走对话工具，页面在 P07-07）
+  listSkills(): Promise<{ skills: SkillListItem[] }> {
+    return this.api.get('/api/user/skills')
+  }
+
+  /** 技能摘要；revision_id 缺省为当前修订。 */
+  skillSummary(skillId: string, revisionId?: string): Promise<SkillSummary> {
+    const query = revisionId === undefined ? '' : `?revision_id=${encodeURIComponent(revisionId)}`
+    return this.api.get(`/api/user/skills/${skillId}${query}`)
+  }
+
+  skillRevisions(skillId: string): Promise<{ revisions: SkillRevisionItem[] }> {
+    return this.api.get(`/api/user/skills/${skillId}/revisions`)
+  }
+
+  /** 解析后的 workflow.json（流程预览数据源）。 */
+  skillWorkflow(skillId: string, revisionId?: string): Promise<{ workflow: WorkflowDefinition }> {
+    const query = revisionId === undefined ? '' : `?revision_id=${encodeURIComponent(revisionId)}`
+    return this.api.get(`/api/user/skills/${skillId}/workflow${query}`)
+  }
+
+  /** 单个包文件（SKILL.md 说明 / workflow.json 原始配置等）。 */
+  skillFile(skillId: string, path: string, revisionId?: string): Promise<SkillFileContent> {
+    const params = revisionId === undefined ? '' : `&revision_id=${encodeURIComponent(revisionId)}`
+    return this.api.get(`/api/user/skills/${skillId}/files/${encodeURIComponent(path)}?${params}`)
   }
 
   /**

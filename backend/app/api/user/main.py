@@ -5,11 +5,13 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from app.api.user.conversations import router as conversations_router
+from app.api.user.skills import router as skills_router
 from app.infrastructure.security import require_user_session
 from app.modules.identity import models
 
 router = APIRouter()
 router.include_router(conversations_router)
+router.include_router(skills_router)
 
 
 @router.get("/ping")

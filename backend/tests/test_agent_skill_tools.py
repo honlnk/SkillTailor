@@ -534,3 +534,67 @@ def test_authoring_prompt_states_limits_and_spec():
     # 真实工具契约：业务节点只有 query_database，禁止虚构工具
     assert "query_database" in text
     assert "SKILL.md" in text and "workflow.json" in text
+
+
+# ---------------------------------------------------------------- P07-03 成果事件
+
+
+def test_skill_events_emitted_on_conversation_path(users):
+    """对话路径（emit_run_id）发 skill_updated / skill_validated；无 run 零事件。"""
+    from app.modules.runtime_models import RunEvent
+
+    owner, _ = users
+    run_id = f"t7e-{uuid.uuid4().hex[:30]}"
+    plain_run_id = f"t7e-{uuid.uuid4().hex[:30]}"
+    vexec = make_validate_workflow_executor(_actor(owner), emit_run_id=run_id)
+    mexec = make_manage_workflows_executor(_actor(owner), emit_run_id=run_id)
+    vplain = make_validate_workflow_executor(_actor(owner))  # 页面/测试路径
+
+    session = get_session_factory()()
+    try:
+        def _events(task_id: str) -> list[RunEvent]:
+            return session.execute(
+                select(RunEvent).where(RunEvent.task_id == task_id)
+                .order_by(RunEvent.sequence)).scalars().all()
+
+        # 校验事件：坏图带 issues，好图 valid
+        assert _call(vexec, _name=VALIDATE_TOOL,
+                     files=_files(_wf_broken_entry()))["valid"] is False
+        assert _call(vexec, _name=VALIDATE_TOOL,
+                     files=_files(_wf_lookup()))["valid"] is True
+        # 修改事件：create → save_draft → save_revision
+        created = _call(mexec, action="create", name="事件技能",
+                        files=_files(_wf_lookup()))
+        skill_id = created["skill_id"]
+        assert _call(mexec, action="save_draft", skill_id=skill_id,
+                     files=_files(_wf_lookup()))["name"] == "事件技能"
+        saved = _call(mexec, action="save_revision", skill_id=skill_id,
+                      display_version="v2")
+        assert saved["skill_id"] == skill_id and saved["name"] == "事件技能"
+
+        rows = _events(run_id)
+        assert [r.event_type for r in rows] == [
+            "skill_validated", "skill_validated",
+            "skill_updated", "skill_updated", "skill_updated"]
+        first = json.loads(json.dumps(rows[0].payload))
+        assert first["valid"] is False
+        assert any(i["code"] == "entry_missing" for i in first["issues"])
+        updates = [json.loads(json.dumps(r.payload)) for r in rows[2:]]
+        assert [u["action"] for u in updates] == [
+            "create", "save_draft", "save_revision"]
+        assert updates[0]["skill_id"] == skill_id
+        assert updates[0]["revision_no"] == 1 and updates[0]["name"] == "事件技能"
+        assert updates[1]["name"] == "事件技能" and "revision_no" not in updates[1]
+        assert updates[2]["revision_no"] == 2
+
+        # 无 emit_run_id 的执行器零事件（页面/测试路径不产生成果事件）
+        assert _call(vplain, _name=VALIDATE_TOOL,
+                     files=_files(_wf_lookup()))["valid"] is True
+        assert _events(plain_run_id) == []
+
+        # 清理：本测试自建的事件行（task_id 无外键，按前缀删除）
+        session.execute(delete(RunEvent).where(
+            RunEvent.task_id.like("t7e-%")))
+        session.commit()
+    finally:
+        session.close()

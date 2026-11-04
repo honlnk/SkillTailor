@@ -13,6 +13,11 @@ P07-02 制作循环（描述需求 → 生成草稿 → 程序校验 → 对话�
 SkillAuthoringGuard 执行（校验与修正分别计数，超限结构化拒绝并指示模型停止
 修改、如实汇报）；循环纪律与文件规范在系统提示（skills.prompt.authoring_prompt）。
 
+P07-03 成果事件：对话路径（emit_run_id 传入）下 create/save_draft/save_revision
+成功发 skill_updated、validate_workflow 出结果发 skill_validated（经
+records.emit_event 独立短事务，在执行器事务提交之后）——前端据此展示技能
+成果入口与右侧工作区的修改/校验标签。页面/测试路径不传 emit_run_id，零事件。
+
 执行器每调用独立短事务（成功 commit / AppError rollback）；无 interrupt，
 不需要幂等键。技能循环的次数上限由 AgentLimits.max_tool_calls 兜底。
 """
@@ -276,12 +281,23 @@ def validate_files_structured(files: object) -> list[dict]:
 # ---------------------------------------------------------------- 执行器
 
 
+def _emit(run_id: str | None, event_type: str, payload: dict) -> None:
+    """对话路径发成果事件（P07-03）；run_id 为 None 时零事件。"""
+    if run_id is None:
+        return
+    from app.modules.runtime.records import emit_event
+
+    emit_event(run_id, event_type, run_id=run_id, payload=payload)
+
+
 def make_validate_workflow_executor(
     actor: ActorScope, guard: SkillAuthoringGuard | None = None,
+    *, emit_run_id: str | None = None,
 ) -> ToolExecutor:
     """validate_workflow 执行器：纯校验，返回 valid/issues，零状态变更。
 
     guard 传入时占用校验额度（P07-02 上限）；超限结果携带停止指示。
+    emit_run_id 传入时结果同步发 skill_validated 事件（P07-03 校验标签）。
     """
 
     def executor(name: str, arguments: str, call_id: str = "") -> str:
@@ -300,11 +316,13 @@ def make_validate_workflow_executor(
                 return _out(limited)
         issues = validate_files_structured(files)
         truncated = len(issues) > MAX_ISSUES
-        return _out({
+        result = {
             "valid": not issues,
             "issues": issues[:MAX_ISSUES],
             **({"truncated": True} if truncated else {}),
-        })
+        }
+        _emit(emit_run_id, "skill_validated", result)
+        return _out(result)
 
     return executor
 
@@ -364,7 +382,9 @@ def _dispatch(session, actor_user_id: str, args: dict) -> dict:
         files = args.get("files")
         crud.save_draft(session, actor_user_id=actor_user_id,
                         skill_id=skill_id, files=files)
-        return {"saved": True, "file_count": len(files)}
+        skill = storage.get_owned_skill(session, actor_user_id=actor_user_id,
+                                        skill_id=skill_id)
+        return {"saved": True, "file_count": len(files), "name": skill.name}
     if action == "discard_draft":
         crud.discard_draft(session, actor_user_id=actor_user_id, skill_id=skill_id)
         return {"discarded": True}
@@ -372,7 +392,10 @@ def _dispatch(session, actor_user_id: str, args: dict) -> dict:
         revision = crud.save_revision_from_draft(
             session, actor_user_id=actor_user_id, skill_id=skill_id,
             display_version=_require_str(args, "display_version") or None)
-        return {"revision_id": revision.id, "revision_no": revision.revision_no,
+        skill = storage.get_owned_skill(session, actor_user_id=actor_user_id,
+                                        skill_id=skill_id)
+        return {"skill_id": skill.id, "name": skill.name,
+                "revision_id": revision.id, "revision_no": revision.revision_no,
                 "display_version": revision.display_version}
     if action == "list_revisions":
         return {"revisions": crud.list_revisions(
@@ -393,12 +416,15 @@ def _dispatch(session, actor_user_id: str, args: dict) -> dict:
 
 def make_manage_workflows_executor(
     actor: ActorScope, guard: SkillAuthoringGuard | None = None,
+    *, emit_run_id: str | None = None,
 ) -> ToolExecutor:
     """manage_workflows 执行器：与页面共用 skills 服务，本人技能范围。
 
     每调用独立短事务：成功 commit；AppError（归属/不存在/冲突/校验拒绝）
     rollback 并以结构化错误作为该调用的结果回填，循环继续。
     guard 传入时 create/save_draft 占用修正额度（P07-02 上限）。
+    emit_run_id 传入时 create/save_draft/save_revision 成功发 skill_updated
+    事件（P07-03 成果入口；提交之后独立短事务发，失败不影响已提交结果）。
     """
 
     def executor(name: str, arguments: str, call_id: str = "") -> str:
@@ -413,12 +439,22 @@ def make_manage_workflows_executor(
         try:
             result = _dispatch(session, actor.user, args)
             session.commit()
-            return _out(result)
         except AppError as exc:
             session.rollback()
             return _out({"error": exc.code, "message": exc.message})
         finally:
             session.close()
+        if args["action"] in ("create", "save_draft", "save_revision"):
+            _emit(emit_run_id, "skill_updated", {
+                k: v for k, v in {
+                    "action": args["action"],
+                    "skill_id": result.get("skill_id"),
+                    "name": result.get("name"),
+                    "revision_id": result.get("revision_id"),
+                    "revision_no": result.get("revision_no"),
+                }.items() if v is not None
+            })
+        return _out(result)
 
     return executor
 

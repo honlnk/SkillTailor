@@ -15,6 +15,7 @@ import Composer from './Composer.vue'
 import ProcessGroup from './ProcessGroup.vue'
 import QuestionCard from './QuestionCard.vue'
 import QuestionForm from './QuestionForm.vue'
+import SkillArtifactCard from './SkillArtifactCard.vue'
 
 const chat = useChatStore()
 const scroller = ref<HTMLElement | null>(null)
@@ -22,10 +23,11 @@ const composer = ref<InstanceType<typeof Composer> | null>(null)
 
 interface TimelineItem {
   key: string
-  kind: 'user' | 'assistant' | 'process' | 'question'
+  kind: 'user' | 'assistant' | 'process' | 'question' | 'artifact'
   message?: ConversationMessageView
   runId?: string
   question?: { question_id: string; question: string; choices: string[]; answer: string | null }
+  artifact?: { skill_id: string; name: string; action: 'create' | 'save_draft' | 'save_revision'; revision_no?: number; run_id: string; sequence: number }
 }
 
 const timeline = computed<TimelineItem[]>(() => {
@@ -38,6 +40,10 @@ const timeline = computed<TimelineItem[]>(() => {
     items.push({ key: message.id, kind: message.role, message })
     if (message.role === 'user' && message.run_id && knownRuns.has(message.run_id)) {
       items.push({ key: `process:${message.run_id}`, kind: 'process', runId: message.run_id })
+      // 技能成果入口（P07-03）：该运行创建/修改的技能，过程组后展示
+      for (const artifact of chat.artifactsByRun[message.run_id] ?? []) {
+        items.push({ key: `artifact:${message.run_id}:${artifact.skill_id}`, kind: 'artifact', artifact, runId: message.run_id })
+      }
       // 问题保留正文历史位置（事件推导，含答案；刷新恢复与实时同源）
       for (const q of chat.questionHistoryOf(message.run_id)) {
         items.push({ key: `question:${q.question_id}`, kind: 'question', question: q, runId: message.run_id })
@@ -226,6 +232,7 @@ function toggleWorkspace(): void {
               :answer="item.question.answer"
               :invalidated="questionInvalidated(item.runId ?? '', item.question.answer)"
             />
+            <SkillArtifactCard v-else-if="item.kind === 'artifact' && item.artifact" :artifact="item.artifact" />
           </template>
         </div>
       </div>
