@@ -11,6 +11,8 @@ import type {
   RunStatus,
   SaveSkillRevisionResult,
   SkillDiff,
+  CopySkillResult,
+  UpdateSkillResult,
   SkillFileContent,
   SkillListItem,
   SkillRevisionItem,
@@ -260,6 +262,26 @@ export class UserApi {
   saveSkillRevision(skillId: string, displayVersion?: string): Promise<SaveSkillRevisionResult> {
     return this.api.post(`/api/user/skills/${skillId}/revisions`, {
       ...(displayVersion !== undefined ? { display_version: displayVersion } : {}),
+    })
+  }
+
+  /** 改名/启停（P07-07 我的技能；启停只影响新运行，历史运行不受影响）。 */
+  updateSkill(skillId: string, patch: { name?: string; status?: 'enabled' | 'disabled' }): Promise<UpdateSkillResult> {
+    return this.api.patch(`/api/user/skills/${skillId}`, patch)
+  }
+
+  /** 删除本人技能（P07-07；级联修订/文件/草稿，历史运行用自身快照）。 */
+  deleteSkill(skillId: string): Promise<{ deleted: boolean }> {
+    return this.api.delete(`/api/user/skills/${skillId}`)
+  }
+
+  /**
+   * 复制修改（P07-07）：当前修订文件集复制为本人新技能（草稿起步），
+   * 新名缺省「原名 副本」；同名冲突 409。
+   */
+  copySkill(skillId: string, name?: string): Promise<CopySkillResult> {
+    return this.api.post(`/api/user/skills/${skillId}/copy`, {
+      ...(name !== undefined ? { name } : {}),
     })
   }
 

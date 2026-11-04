@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 最左图标导航（56px）：对话/我的技能/技能仓库/运行记录 + 底部账户。
- * 首版仅对话入口可用；其余入口落位但不伪造内容（对应功能在后继阶段接入）。
+ * 对话与我的技能（P07-07）入口可用；仓库/运行记录落位但不伪造内容。
  */
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -20,7 +20,7 @@ const accountOpen = ref(false)
 
 const entries: Array<{ key: NavEntry; label: string; available: boolean }> = [
   { key: 'chat', label: '对话', available: true },
-  { key: 'skills', label: '我的技能', available: false },
+  { key: 'skills', label: '我的技能', available: true },
   { key: 'repository', label: '技能仓库', available: false },
   { key: 'runs', label: '运行记录', available: false },
 ]
@@ -28,6 +28,11 @@ const entries: Array<{ key: NavEntry; label: string; available: boolean }> = [
 function select(key: NavEntry): void {
   emit('update:modelValue', key)
   accountOpen.value = false
+  if (key === 'chat') {
+    void router.push({ name: 'chat' })
+  } else if (key === 'skills') {
+    void router.push({ name: 'skills' })
+  }
 }
 
 async function logout(): Promise<void> {

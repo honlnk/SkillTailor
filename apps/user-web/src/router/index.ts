@@ -29,6 +29,13 @@ export const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
+      // P07-07：我的技能（列表 + 详情）；选中技能 id 进路由，刷新可恢复
+      path: '/skills/:skillId?',
+      name: 'skills',
+      component: () => import('../views/SkillsView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/:pathMatch(.*)*',
       name: 'not-found',
       component: () => import('../views/NotFoundView.vue'),

@@ -1,11 +1,11 @@
-"""用户端技能路由（P07-03..06）：对话技能成果展示 + 页面保存/试运行。
+"""用户端技能路由（P07-03..07）：对话技能成果展示 + 我的技能页面。
 
 与 manage_workflows 工具共用同一 skills 服务（crud/storage/inspection），
 归属过滤在服务层（ensure_owned）——他人技能 permission_denied（403）、不存在
-的技能 404，与工具路径同一语义。写路径目前仅保存修订与发起运行（P07-05/06，
-与工具同一服务）；启停/删除/改名不走本路由：P07-07「我的技能」页面再补。
-P07-04 增补：草稿来源的流程/文件视图（制作中盯草稿）、运行列表（执行路径
-对照）与内容差异（业务摘要 + 文件差异）。
+的技能 404，与工具路径同一语义。写路径与工具同源：保存修订/发起运行
+（P07-05/06）、改名/启停/删除/复制（P07-07）。P07-04 增补：草稿来源的
+流程/文件视图（制作中盯草稿）、运行列表（执行路径对照）与内容差异
+（业务摘要 + 文件差异）。
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from app.infrastructure.errors import ValidationAppError
 from app.infrastructure.security import require_user_session
 from app.modules.identity import models
 from app.modules.skills import crud, inspection, runner, storage
+from app.modules.skills import models as models_skill
 
 router = APIRouter()
 
@@ -181,6 +182,82 @@ async def save_revision(
             "revision_no": revision.revision_no,
             "display_version": revision.display_version,
         }
+
+
+@router.patch("/skills/{skill_id}")
+async def update_skill(
+    skill_id: str,
+    body: dict,
+    user: models.User = Depends(require_user_session),
+) -> dict:
+    """改名 / 启停（P07-07 我的技能页面）：与对话 manage_workflows 工具
+    同一 crud 服务。name（1~200 字符，同一所有者内唯一）与 status
+    （enabled/disabled，幂等，只影响新运行）二选一或都传；启停/删除
+    均不触碰历史运行（运行自带内容快照）。"""
+    name = body.get("name")
+    status = body.get("status")
+    if name is not None and not isinstance(name, str):
+        raise ValidationAppError("name 必须是字符串")
+    if status is not None and status not in ("enabled", "disabled"):
+        raise ValidationAppError("status 只允许 enabled/disabled")
+    if name is None and status is None:
+        raise ValidationAppError("name 与 status 至少提供一项")
+    with session_scope() as session:
+        if name is not None:
+            crud.rename_skill(session, actor_user_id=user.id,
+                              skill_id=skill_id, name=name)
+        if status is not None:
+            crud.set_skill_status(session, actor_user_id=user.id,
+                                  skill_id=skill_id, status=status)
+        skill = storage.get_owned_skill(
+            session, actor_user_id=user.id, skill_id=skill_id)
+        return {"skill_id": skill.id, "name": skill.name, "status": skill.status}
+
+
+@router.delete("/skills/{skill_id}", status_code=200)
+async def delete_skill(
+    skill_id: str,
+    user: models.User = Depends(require_user_session),
+) -> dict:
+    """删除本人技能（P07-07）：级联修订/文件/草稿；历史运行使用自身内容
+    快照不受影响。与工具同一 crud.delete_skill 服务。"""
+    with session_scope() as session:
+        storage.get_owned_skill(session, actor_user_id=user.id,
+                                skill_id=skill_id)
+        crud.delete_skill(session, actor_user_id=user.id, skill_id=skill_id)
+        return {"deleted": True}
+
+
+@router.post("/skills/{skill_id}/copy")
+async def copy_skill(
+    skill_id: str,
+    body: dict,
+    user: models.User = Depends(require_user_session),
+) -> dict:
+    """复制修改（P07-07）：把该技能当前修订的文件集复制为本人新技能（从
+    草稿起步——P07-08 仓库安装同语义；复制后在新技能上对话修改/试运行/
+    保存修订）。新名缺省「原名 副本」，空白拒绝；同名冲突 409。"""
+    name = body.get("name")
+    if name is not None and not isinstance(name, str):
+        raise ValidationAppError("name 必须是字符串")
+    name = name.strip() if isinstance(name, str) else None
+    with session_scope() as session:
+        source = storage.get_owned_skill(
+            session, actor_user_id=user.id, skill_id=skill_id)
+        if not name:
+            name = f"{source.name} 副本"
+        rev = session.get(models_skill.SkillRevision,
+                          source.current_revision_id) \
+            if source.current_revision_id else None
+        files = inspection.revision_files_for_copy(session, revision=rev)
+        new_skill, _ = storage.create_skill(
+            session, owner_user_id=user.id, name=name, files=files)
+        # 复制目标从草稿起步：修订 1 = 复制内容，草稿 = 同内容——对话修改/
+        # 试运行/保存修订都走已有通路（草稿上改，保存产生修订 2）
+        crud.save_draft(session, actor_user_id=user.id,
+                        skill_id=new_skill.id, files=files)
+        return {"skill_id": new_skill.id, "name": new_skill.name,
+                "revision_no": 1}
 
 
 @router.get("/skills/{skill_id}/diff")

@@ -1,11 +1,12 @@
-"""P07-03..06 回归：用户端技能 API（真实 MySQL + 真实 HTTP）。
+"""P07-03..07 回归：用户端技能 API（真实 MySQL + 真实 HTTP）。
 
 覆盖：本人清单/摘要/修订历史/流程/文件读取；has_draft 标记；草稿来源
 流程/文件视图（P07-04）；运行列表（含试运行快照关联与执行路径，P07-04）；
 内容差异（缺省对照 + 显式引用 + 业务摘要，P07-04）；页面发起运行与运行
-详情、ask_user 拒绝（P07-05）；保存草稿为新个人修订（P07-06）；他人对象
-一律 403 permission_denied（归属过滤在服务层 ensure_owned，与工具路径同一
-语义）；不存在的技能与白名单外路径 404；未登录 401。
+详情、ask_user 拒绝（P07-05）；保存草稿为新个人修订（P07-06）；改名/启停/
+删除/复制（P07-07）；他人对象一律 403 permission_denied（归属过滤在服务层
+ensure_owned，与工具路径同一语义）；不存在的技能与白名单外路径 404；未登录
+401。
 """
 
 from __future__ import annotations
@@ -500,4 +501,80 @@ def test_save_revision_endpoint_and_guards(env):
         headers=env["other_headers"], json={}).status_code == 403
     assert env["client"].post(
         "/api/user/skills/no-such-skill/revisions",
+        headers=headers, json={}).status_code == 404
+
+
+def test_my_skills_manage_endpoints(env):
+    """P07-07 我的技能写路径：改名/启停/删除/复制——与工具同一 crud 服务，
+    归属与存在性同语义。"""
+    headers, skill, session = env["headers"], env["skill"], env["session"]
+
+    # 改名 + 启停一次到位；同名他人技能不冲突（同所有者内唯一）
+    res = env["client"].patch(f"/api/user/skills/{skill.id}", headers=headers,
+                              json={"name": "改后的查询技能", "status": "disabled"})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["name"] == "改后的查询技能" and body["status"] == "disabled"
+    # 同名（同所有者）冲突 409
+    dup, _ = storage.create_skill(
+        session, owner_user_id=env["user"].id, name="占位技能", files=_files())
+    session.commit()
+    res = env["client"].patch(f"/api/user/skills/{skill.id}", headers=headers,
+                              json={"name": "占位技能"})
+    assert res.status_code == 409
+    # 参数校验与空请求
+    assert env["client"].patch(
+        f"/api/user/skills/{skill.id}", headers=headers,
+        json={"status": "paused"}).status_code == 422
+    assert env["client"].patch(
+        f"/api/user/skills/{skill.id}", headers=headers,
+        json={}).status_code == 422
+    # 启停幂等；改名后启停指针不漂移
+    res = env["client"].patch(f"/api/user/skills/{skill.id}", headers=headers,
+                              json={"status": "disabled"})
+    assert res.status_code == 200 and res.json()["status"] == "disabled"
+
+    # 复制修改：当前修订文件集 → 新技能（草稿起步），名称缺省「原名 副本」
+    res = env["client"].post(f"/api/user/skills/{skill.id}/copy",
+                             headers=headers, json={})
+    assert res.status_code == 200
+    copied = res.json()
+    assert copied["name"] == "改后的查询技能 副本" and copied["revision_no"] == 1
+    copy_id = copied["skill_id"]
+    s = env["client"].get(f"/api/user/skills/{copy_id}", headers=headers).json()
+    assert s["has_draft"] is True and s["revision_no"] == 1
+    assert [f["path"] for f in s["files"]] == ["SKILL.md", "workflow.json"]
+    # 显式名复制 + 同名冲突 409
+    res = env["client"].post(f"/api/user/skills/{skill.id}/copy",
+                             headers=headers, json={"name": "我的定制版"})
+    assert res.status_code == 200 and res.json()["name"] == "我的定制版"
+    assert env["client"].post(
+        f"/api/user/skills/{skill.id}/copy", headers=headers,
+        json={"name": "我的定制版"}).status_code == 409
+
+    # 删除：级联修订/文件；他人技能不受影响
+    res = env["client"].delete(f"/api/user/skills/{copy_id}", headers=headers)
+    assert res.status_code == 200 and res.json()["deleted"] is True
+    assert session.get(skill_models.Skill, copy_id) is None
+    assert env["client"].get(
+        f"/api/user/skills/{copy_id}", headers=headers).status_code == 404
+    assert session.get(skill_models.Skill, dup.id) is not None
+
+    # 归属与存在性（写路径）
+    assert env["client"].patch(
+        f"/api/user/skills/{skill.id}", headers=env["other_headers"],
+        json={"status": "enabled"}).status_code == 403
+    assert env["client"].delete(
+        f"/api/user/skills/{skill.id}",
+        headers=env["other_headers"]).status_code == 403
+    assert env["client"].post(
+        f"/api/user/skills/{skill.id}/copy",
+        headers=env["other_headers"], json={}).status_code == 403
+    assert env["client"].patch(
+        "/api/user/skills/no-such-skill", headers=headers,
+        json={"status": "enabled"}).status_code == 404
+    assert env["client"].delete(
+        "/api/user/skills/no-such-skill", headers=headers).status_code == 404
+    assert env["client"].post(
+        "/api/user/skills/no-such-skill/copy",
         headers=headers, json={}).status_code == 404

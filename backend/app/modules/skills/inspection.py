@@ -156,6 +156,23 @@ def skill_run_detail(session: Session, *, actor_user_id: str, skill_id: str,
     }
 
 
+# ---------------------------------------------------------------- 复制源文件集
+
+
+def revision_files_for_copy(
+    session: Session, *, revision: models.SkillRevision | None,
+) -> dict[str, str]:
+    """复制源：读取修订的全部文件内容（path -> content），供复制为本人
+    新技能（P07-07 复制修改）。调用方已完成归属校验。"""
+    if revision is None:
+        return {}
+    rows = session.execute(
+        select(models.SkillFile.path, models.SkillFile.content)
+        .where(models.SkillFile.revision_id == revision.id)
+        .order_by(models.SkillFile.path)).all()
+    return {path: content for path, content in rows}
+
+
 # ---------------------------------------------------------------- 内容差异
 
 

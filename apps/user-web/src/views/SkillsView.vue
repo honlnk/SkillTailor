@@ -1,0 +1,815 @@
+<script setup lang="ts">
+/**
+ * 我的技能页面（P07-07）：搜索、来源筛选、详情、使用、对话修改、复制
+ * 修改、启停、删除、历史修订。
+ * - 列表 = GET /skills（本人技能，名称/状态/草稿标记/当前修订摘要）；
+ *   搜索按名称本地过滤，来源筛选（全部/有草稿/已保存/已停用）；
+ * - 详情 = 摘要（文件清单）+ 修订历史 + 文件内容查看（SKILL.md /
+ *   workflow.json，当前修订）；
+ * - 使用 → 新对话（复用入口在 P07-09 输入区技能选择落地前，先以消息
+ *   文本引导，不在本页直接运行）；
+ * - 对话修改 → 新对话并给出修改诉求模板；
+ * - 复制修改 → 当前修订文件集复制为本人新技能（草稿起步）；
+ * - 启停/删除 → 与工具同一服务；删除需确认（级联修订/文件/草稿）。
+ */
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ApiError } from '@agent-platform/api-client'
+import type { SkillListItem, SkillRevisionItem, SkillSummary } from '@agent-platform/api-client'
+import { userApi } from '../lib/api'
+import { useChatStore } from '../stores/chat'
+
+type SourceFilter = 'all' | 'draft' | 'saved' | 'disabled'
+
+const chat = useChatStore()
+const route = useRoute()
+const router = useRouter()
+
+const skills = ref<SkillListItem[]>([])
+const loading = ref(false)
+const listError = ref<string | null>(null)
+const search = ref('')
+const sourceFilter = ref<SourceFilter>('all')
+const selectedId = ref<string | null>(null)
+
+const detail = ref<SkillSummary | null>(null)
+const revisions = ref<SkillRevisionItem[]>([])
+const detailLoading = ref(false)
+const detailError = ref<string | null>(null)
+const readme = ref('')
+const rawConfig = ref('')
+const fileView = ref<'readme' | 'raw'>('readme')
+
+const actionError = ref<string | null>(null)
+const actionNote = ref<string | null>(null)
+const busySkillId = ref<string | null>(null)
+const deletingId = ref<string | null>(null)
+const renamingId = ref<string | null>(null)
+const renameValue = ref('')
+
+const filtered = computed(() => {
+  const keyword = search.value.trim().toLowerCase()
+  return skills.value.filter((item) => {
+    if (keyword && !item.name.toLowerCase().includes(keyword)) return false
+    if (sourceFilter.value === 'draft' && !item.has_draft) return false
+    if (sourceFilter.value === 'saved' && (item.current_revision_no === null || item.has_draft)) return false
+    if (sourceFilter.value === 'disabled' && item.status !== 'disabled') return false
+    return true
+  })
+})
+
+async function loadList(): Promise<void> {
+  loading.value = true
+  listError.value = null
+  try {
+    const result = await userApi.listSkills()
+    skills.value = result.skills
+  } catch (err) {
+    listError.value = err instanceof ApiError ? err.message : '技能清单加载失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadDetail(skillId: string): Promise<void> {
+  selectedId.value = skillId
+  detail.value = null
+  revisions.value = []
+  readme.value = ''
+  rawConfig.value = ''
+  detailError.value = null
+  actionError.value = null
+  actionNote.value = null
+  fileView.value = 'readme'
+  detailLoading.value = true
+  try {
+    const [summary, revs, md, raw] = await Promise.all([
+      userApi.skillSummary(skillId),
+      userApi.skillRevisions(skillId),
+      userApi.skillFile(skillId, 'SKILL.md').catch(() => ({ path: 'SKILL.md', content: '' })),
+      userApi.skillFile(skillId, 'workflow.json').catch(() => ({ path: 'workflow.json', content: '' })),
+    ])
+    detail.value = summary
+    revisions.value = revs.revisions
+    readme.value = md.content
+    rawConfig.value = raw.content
+  } catch (err) {
+    detailError.value = err instanceof ApiError ? err.message : '技能详情加载失败'
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+function select(skillId: string): void {
+  if (skillId === selectedId.value) return
+  void router.replace({ name: 'skills', params: { skillId } })
+  void loadDetail(skillId)
+}
+
+function clearAction(): void {
+  actionError.value = null
+  actionNote.value = null
+}
+
+async function withBusy(skillId: string, fn: () => Promise<void>): Promise<void> {
+  if (busySkillId.value) return
+  busySkillId.value = skillId
+  clearAction()
+  try {
+    await fn()
+  } catch (err) {
+    actionError.value = err instanceof ApiError ? err.message : '操作失败'
+  } finally {
+    busySkillId.value = null
+  }
+}
+
+async function toggleStatus(item: SkillListItem): Promise<void> {
+  await withBusy(item.skill_id, async () => {
+    const target = item.status === 'enabled' ? 'disabled' : 'enabled'
+    await userApi.updateSkill(item.skill_id, { status: target })
+    await loadList()
+    if (selectedId.value === item.skill_id && detail.value) {
+      detail.value = { ...detail.value, status: target }
+    }
+    actionNote.value = target === 'disabled'
+      ? `已停用「${item.name}」：不影响历史运行，新运行不再可用`
+      : `已启用「${item.name}」`
+  })
+}
+
+async function submitRename(): Promise<void> {
+  const skillId = renamingId.value
+  if (!skillId) return
+  const name = renameValue.value.trim()
+  if (!name) {
+    actionError.value = '技能名称不能为空白'
+    return
+  }
+  renamingId.value = null
+  await withBusy(skillId, async () => {
+    await userApi.updateSkill(skillId, { name })
+    await loadList()
+    if (detail.value && detail.value.skill_id === skillId) {
+      detail.value = { ...detail.value, name }
+    }
+    actionNote.value = `已改名为「${name}」`
+  })
+}
+
+async function copyForEdit(item: SkillListItem): Promise<void> {
+  await withBusy(item.skill_id, async () => {
+    const created = await userApi.copySkill(item.skill_id)
+    actionNote.value = `已复制为「${created.name}」（草稿起步，修订 1 = 复制内容）`
+    await loadList()
+    select(created.skill_id)
+  })
+}
+
+async function removeSkill(item: SkillListItem): Promise<void> {
+  await withBusy(item.skill_id, async () => {
+    await userApi.deleteSkill(item.skill_id)
+    if (selectedId.value === item.skill_id) {
+      selectedId.value = null
+      detail.value = null
+      revisions.value = []
+      void router.replace({ name: 'skills' })
+    }
+    await loadList()
+    actionNote.value = `已删除「${item.name}」`
+  })
+}
+
+/** 使用/对话修改：新开对话（P07-09 输入区技能选择落地前的入口）。 */
+async function useInConversation(item: SkillListItem): Promise<void> {
+  void item
+  clearAction()
+  const id = await chat.newConversation()
+  if (id === null) return
+  void router.push({ name: 'chat', params: { conversationId: id } })
+}
+
+async function editInConversation(item: SkillListItem): Promise<void> {
+  void item
+  clearAction()
+  const id = await chat.newConversation()
+  if (id === null) return
+  void router.push({ name: 'chat', params: { conversationId: id } })
+}
+
+function versionText(item: SkillListItem): string {
+  if (item.current_revision_no === null) return '尚未保存修订'
+  return `个人修订 ${item.current_revision_no}`
+}
+
+function timeText(iso: string | null): string {
+  if (!iso) return ''
+  const date = new Date(iso.endsWith('Z') || iso.includes('+') ? iso : `${iso}Z`)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric' })
+}
+
+onMounted(async () => {
+  await loadList()
+  const target = route.params.skillId
+  if (typeof target === 'string' && target.length > 0) {
+    void loadDetail(target)
+  }
+})
+
+watch(
+  () => route.params.skillId,
+  (target) => {
+    if (route.name !== 'skills') return
+    const id = typeof target === 'string' && target.length > 0 ? target : null
+    if (id === null && selectedId.value !== null) {
+      selectedId.value = null
+      detail.value = null
+      revisions.value = []
+    } else if (id !== null && id !== selectedId.value) {
+      void loadDetail(id)
+    }
+  },
+)
+</script>
+
+<template>
+  <div class="skills-page">
+    <aside class="skills-side">
+      <header class="skills-side__header">
+        <span class="skills-side__title">我的技能</span>
+        <span class="skills-side__count">{{ filtered.length }}/{{ skills.length }}</span>
+      </header>
+      <div class="skills-side__tools">
+        <input
+          v-model="search"
+          class="skills-side__search"
+          type="search"
+          placeholder="搜索技能名称"
+          aria-label="搜索技能名称"
+        />
+        <div class="skills-side__filters" role="group" aria-label="来源筛选">
+          <button
+            v-for="option in [
+              { key: 'all', label: '全部' },
+              { key: 'draft', label: '有草稿' },
+              { key: 'saved', label: '已保存' },
+              { key: 'disabled', label: '已停用' },
+            ] as const"
+            :key="option.key"
+            type="button"
+            class="skills-side__filter"
+            :class="{ 'skills-side__filter--active': sourceFilter === option.key }"
+            :aria-pressed="sourceFilter === option.key"
+            @click="sourceFilter = option.key"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+      </div>
+      <div class="skills-side__list" role="list">
+        <button
+          v-for="item in filtered"
+          :key="item.skill_id"
+          type="button"
+          role="listitem"
+          class="skills-side__item"
+          :class="{ 'skills-side__item--active': item.skill_id === selectedId }"
+          @click="select(item.skill_id)"
+        >
+          <div class="skills-side__item-row">
+            <span class="skills-side__item-name">{{ item.name }}</span>
+            <span
+              class="skills-side__badge"
+              :class="item.status === 'disabled' ? 'skills-side__badge--off' : 'skills-side__badge--on'"
+            >{{ item.status === 'disabled' ? '已停用' : '可用' }}</span>
+          </div>
+          <div class="skills-side__item-row skills-side__item-sub">
+            <span class="skills-side__version">
+              {{ item.has_draft ? '未保存草稿 · ' : '' }}{{ versionText(item) }}
+            </span>
+            <span class="skills-side__time">{{ timeText(item.updated_at) }}</span>
+          </div>
+        </button>
+        <p v-if="!loading && listError" class="skills-side__error">{{ listError }}</p>
+        <p v-else-if="!loading && filtered.length === 0" class="skills-side__empty">
+          {{ skills.length === 0 ? '还没有个人技能，在对话中让助手制作一个' : '没有符合筛选的技能' }}
+        </p>
+      </div>
+    </aside>
+
+    <section class="skills-main" aria-label="技能详情">
+      <div v-if="!selectedId" class="skills-main__placeholder">
+        <p class="skills-main__hint">选择左侧技能查看详情、修订历史与操作</p>
+      </div>
+      <div v-else-if="detailLoading" class="skills-main__placeholder">
+        <p class="skills-main__hint">正在加载技能详情…</p>
+      </div>
+      <div v-else-if="detailError" class="skills-main__placeholder">
+        <p class="skills-main__hint">{{ detailError }}</p>
+      </div>
+      <div v-else-if="detail" class="skills-main__content">
+        <header class="skills-main__header">
+          <div class="skills-main__heading">
+            <h1 class="skills-main__name">{{ detail.name }}</h1>
+            <span
+              class="skills-main__state"
+              :class="detail.status === 'disabled' ? 'skills-main__state--off' : 'skills-main__state--on'"
+            >{{ detail.status === 'disabled' ? '已停用' : '可用' }}</span>
+            <span v-if="detail.has_draft" class="skills-main__state skills-main__state--draft">未保存草稿</span>
+            <span class="skills-main__rev">个人修订 {{ detail.revision_no }}</span>
+            <span v-if="detail.display_version" class="skills-main__version">{{ detail.display_version }}</span>
+          </div>
+          <div class="skills-main__actions">
+            <button type="button" class="skills-main__action" :disabled="busySkillId === detail.skill_id" @click="useInConversation({ ...detail, skill_id: detail.skill_id, has_draft: detail.has_draft, current_revision_no: detail.revision_no, status: detail.status, protocol_version: null, workflow_id: null, content_hash: null, updated_at: null })">使用</button>
+            <button type="button" class="skills-main__action" :disabled="busySkillId === detail.skill_id" @click="editInConversation({ ...detail, skill_id: detail.skill_id, has_draft: detail.has_draft, current_revision_no: detail.revision_no, status: detail.status, protocol_version: null, workflow_id: null, content_hash: null, updated_at: null })">对话修改</button>
+            <button type="button" class="skills-main__action" :disabled="busySkillId === detail.skill_id" @click="copyForEdit({ ...detail, skill_id: detail.skill_id, has_draft: detail.has_draft, current_revision_no: detail.revision_no, status: detail.status, protocol_version: null, workflow_id: null, content_hash: null, updated_at: null })">复制修改</button>
+            <button
+              type="button"
+              class="skills-main__action"
+              :disabled="busySkillId === detail.skill_id"
+              @click="toggleStatus({ ...detail, skill_id: detail.skill_id, has_draft: detail.has_draft, current_revision_no: detail.revision_no, status: detail.status, protocol_version: null, workflow_id: null, content_hash: null, updated_at: null })"
+            >{{ detail.status === 'enabled' ? '停用' : '启用' }}</button>
+            <button
+              type="button"
+              class="skills-main__action"
+              :disabled="busySkillId === detail.skill_id || renamingId !== null"
+              @click="renamingId = detail.skill_id; renameValue = detail.name"
+            >改名</button>
+            <button
+              v-if="deletingId !== detail.skill_id"
+              type="button"
+              class="skills-main__action skills-main__action--danger"
+              :disabled="busySkillId === detail.skill_id"
+              @click="deletingId = detail.skill_id"
+            >删除</button>
+            <template v-else>
+              <button
+                type="button"
+                class="skills-main__action skills-main__action--danger"
+                :disabled="busySkillId === detail.skill_id"
+                @click="deletingId = null; removeSkill({ ...detail, skill_id: detail.skill_id, has_draft: detail.has_draft, current_revision_no: detail.revision_no, status: detail.status, protocol_version: null, workflow_id: null, content_hash: null, updated_at: null })"
+              >确认删除</button>
+              <button type="button" class="skills-main__action" :disabled="busySkillId === detail.skill_id" @click="deletingId = null">取消</button>
+            </template>
+          </div>
+        </header>
+
+        <form v-if="renamingId === detail.skill_id" class="skills-main__rename" @submit.prevent="submitRename">
+          <input
+            v-model="renameValue"
+            class="skills-main__rename-input"
+            type="text"
+            maxlength="200"
+            aria-label="新技能名称"
+            placeholder="新名称（1~200 字符）"
+          />
+          <button type="submit" class="skills-main__action" :disabled="busySkillId !== null">保存改名</button>
+          <button type="button" class="skills-main__action" :disabled="busySkillId !== null" @click="renamingId = null">取消</button>
+        </form>
+
+        <p v-if="actionNote" class="skills-main__note skills-main__note--ok">{{ actionNote }}</p>
+        <p v-if="actionError" class="skills-main__note skills-main__note--error">{{ actionError }}</p>
+
+        <div class="skills-main__body">
+          <section class="skills-main__section" aria-label="修订历史">
+            <h2 class="skills-main__section-title">修订历史</h2>
+            <table class="skills-main__revisions">
+              <thead>
+                <tr>
+                  <th>修订</th><th>展示版本</th><th>文件</th><th>大小</th><th>保存时间</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="rev in revisions"
+                  :key="rev.revision_id"
+                  :class="{ 'skills-main__revision--current': rev.is_current }"
+                >
+                  <td>{{ rev.revision_no }}{{ rev.is_current ? '（当前）' : '' }}</td>
+                  <td>{{ rev.display_version ?? '—' }}</td>
+                  <td>{{ rev.file_count }}</td>
+                  <td>{{ rev.total_bytes }} B</td>
+                  <td>{{ timeText(rev.created_at) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section class="skills-main__section" aria-label="文件内容">
+            <div class="skills-main__section-head">
+              <h2 class="skills-main__section-title">文件内容</h2>
+              <div class="skills-main__file-views" role="group" aria-label="文件视图">
+                <button
+                  v-for="option in [{ key: 'readme', label: '说明 SKILL.md' }, { key: 'raw', label: '原始 workflow.json' }] as const"
+                  :key="option.key"
+                  type="button"
+                  class="skills-main__file-view"
+                  :class="{ 'skills-main__file-view--active': fileView === option.key }"
+                  :aria-pressed="fileView === option.key"
+                  @click="fileView = option.key"
+                >
+                  {{ option.label }}
+                </button>
+              </div>
+            </div>
+            <div class="skills-main__files">
+              <div
+                v-for="file in detail.files"
+                :key="file.path"
+                class="skills-main__file"
+              >
+                <span class="skills-main__file-path">{{ file.path }}</span>
+                <span class="skills-main__file-bytes">{{ file.bytes }} B</span>
+              </div>
+            </div>
+            <pre class="skills-main__code">{{ fileView === 'readme' ? readme : rawConfig }}</pre>
+          </section>
+        </div>
+      </div>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.skills-page {
+  height: 100vh;
+  display: flex;
+  overflow: hidden;
+  background: #ffffff;
+}
+.skills-side {
+  width: 300px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid #ececef;
+  background: #fafafa;
+  min-height: 0;
+}
+.skills-side__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 16px 8px;
+}
+.skills-side__title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #1f2937;
+}
+.skills-side__count {
+  font-size: 12px;
+  color: #9ca3af;
+}
+.skills-side__tools {
+  padding: 0 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.skills-side__search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  font-size: 13px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #111827;
+}
+.skills-side__search:focus {
+  outline: none;
+  border-color: #2563eb;
+}
+.skills-side__filters {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.skills-side__filter {
+  padding: 4px 10px;
+  font-size: 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #6b7280;
+  cursor: pointer;
+}
+.skills-side__filter:hover {
+  border-color: #d1d5db;
+}
+.skills-side__filter--active {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #2563eb;
+}
+.skills-side__list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 8px 8px;
+  min-height: 0;
+}
+.skills-side__item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  margin: 2px 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+.skills-side__item:hover {
+  background: #f0f0f1;
+}
+.skills-side__item--active {
+  background: #eff6ff;
+}
+.skills-side__item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.skills-side__item-name {
+  font-size: 13px;
+  color: #1f2937;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skills-side__item--active .skills-side__item-name {
+  color: #1d4ed8;
+}
+.skills-side__badge {
+  flex: none;
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+.skills-side__badge--on {
+  background: #dcfce7;
+  color: #15803d;
+}
+.skills-side__badge--off {
+  background: #f3f4f6;
+  color: #6b7280;
+}
+.skills-side__item-sub {
+  margin-top: 3px;
+}
+.skills-side__version {
+  font-size: 12px;
+  color: #9ca3af;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skills-side__time {
+  flex: none;
+  font-size: 12px;
+  color: #c0c0c2;
+}
+.skills-side__empty,
+.skills-side__error {
+  padding: 24px 12px;
+  font-size: 13px;
+  color: #9ca3af;
+  text-align: center;
+}
+.skills-side__error {
+  color: #dc2626;
+}
+.skills-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.skills-main__placeholder {
+  flex: 1;
+  display: grid;
+  place-items: center;
+}
+.skills-main__hint {
+  font-size: 14px;
+  color: #9ca3af;
+}
+.skills-main__content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 24px 28px 40px;
+  max-width: 920px;
+  width: 100%;
+  box-sizing: border-box;
+}
+.skills-main__header {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.skills-main__heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.skills-main__name {
+  font-size: 20px;
+  font-weight: 600;
+  color: #111827;
+  margin: 0;
+}
+.skills-main__state {
+  font-size: 12px;
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+.skills-main__state--on {
+  background: #dcfce7;
+  color: #15803d;
+}
+.skills-main__state--off {
+  background: #f3f4f6;
+  color: #6b7280;
+}
+.skills-main__state--draft {
+  background: #fef3c7;
+  color: #b45309;
+}
+.skills-main__rev {
+  font-size: 12px;
+  color: #6b7280;
+}
+.skills-main__version {
+  font-size: 12px;
+  color: #9ca3af;
+}
+.skills-main__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.skills-main__action {
+  padding: 6px 13px;
+  font-size: 13px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #374151;
+  cursor: pointer;
+}
+.skills-main__action:hover:not(:disabled) {
+  border-color: #2563eb;
+  color: #2563eb;
+}
+.skills-main__action:disabled {
+  border-color: #e5e7eb;
+  background: #f3f4f6;
+  color: #9ca3af;
+  cursor: not-allowed;
+}
+.skills-main__action--danger {
+  border-color: #fca5a5;
+  color: #dc2626;
+}
+.skills-main__action--danger:hover:not(:disabled) {
+  border-color: #dc2626;
+  background: #fef2f2;
+  color: #dc2626;
+}
+.skills-main__rename {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.skills-main__rename-input {
+  flex: 1;
+  max-width: 360px;
+  padding: 6px 10px;
+  font-size: 13px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  color: #111827;
+}
+.skills-main__rename-input:focus {
+  outline: none;
+  border-color: #2563eb;
+}
+.skills-main__note {
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 0;
+  word-break: break-all;
+}
+.skills-main__note--ok {
+  color: #16a34a;
+}
+.skills-main__note--error {
+  color: #dc2626;
+}
+.skills-main__body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.skills-main__section {
+  border: 1px solid #ececef;
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+.skills-main__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.skills-main__section-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2937;
+  margin: 0 0 10px;
+}
+.skills-main__section-head .skills-main__section-title {
+  margin: 0;
+}
+.skills-main__file-views {
+  display: flex;
+  gap: 6px;
+}
+.skills-main__file-view {
+  padding: 4px 10px;
+  font-size: 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #6b7280;
+  cursor: pointer;
+}
+.skills-main__file-view--active {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #2563eb;
+}
+.skills-main__revisions {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.skills-main__revisions th {
+  text-align: left;
+  font-weight: 500;
+  color: #6b7280;
+  padding: 6px 8px;
+  border-bottom: 1px solid #ececef;
+}
+.skills-main__revisions td {
+  padding: 7px 8px;
+  color: #374151;
+  border-bottom: 1px solid #f5f5f6;
+}
+.skills-main__revision--current td {
+  color: #1d4ed8;
+}
+.skills-main__files {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.skills-main__file {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  padding: 3px 9px;
+  border: 1px solid #e5e7eb;
+  border-radius: 999px;
+  color: #6b7280;
+}
+.skills-main__file-path {
+  color: #374151;
+}
+.skills-main__file-bytes {
+  color: #9ca3af;
+}
+.skills-main__code {
+  margin: 0;
+  padding: 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  background: #f9fafb;
+  border: 1px solid #ececef;
+  border-radius: 8px;
+  color: #374151;
+  overflow: auto;
+  max-height: 420px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+</style>

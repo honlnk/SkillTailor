@@ -363,6 +363,20 @@ export interface SaveSkillRevisionResult {
   display_version: string | null
 }
 
+/** 改名/启停结果（P07-07 我的技能）。 */
+export interface UpdateSkillResult {
+  skill_id: string
+  name: string
+  status: 'enabled' | 'disabled'
+}
+
+/** 复制修改结果（P07-07：新技能草稿起步，修订 1 = 复制内容）。 */
+export interface CopySkillResult {
+  skill_id: string
+  name: string
+  revision_no: number
+}
+
 /** 内容差异的文件行（unified diff 文本，超限截断如实标记）。 */
 export interface SkillDiffFile {
   path: string
