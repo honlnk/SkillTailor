@@ -170,8 +170,15 @@ def _run_workflow_tool_schema() -> dict:
 
 
 def build_tool_schemas() -> list[dict]:
-    """agent 可用的工具 Schema（OpenAI function 格式，传给模型入口）。"""
-    return [_query_tool_schema(), _ask_user_tool_schema(), _run_workflow_tool_schema()]
+    """agent 可用的工具 Schema（OpenAI function 格式，传给模型入口）。
+
+    P07-01 起包含技能管理工具（manage_workflows/validate_workflow）。延迟
+    导入：skill_tools 依赖 skills 服务，skills 契约注册表又导入本模块。
+    """
+    from app.modules.agent.skill_tools import build_skill_tool_schemas
+
+    return ([_query_tool_schema(), _ask_user_tool_schema(),
+             _run_workflow_tool_schema()] + build_skill_tool_schemas())
 
 
 # ---------------------------------------------------------------- 资源说明

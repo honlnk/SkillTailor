@@ -57,7 +57,9 @@ TEMPLATE_IDS = (
 
 def test_tool_schemas_match_catalog():
     schemas = {t["function"]["name"]: t for t in build_tool_schemas()}
-    assert set(schemas) == {QUERY_TOOL, ASK_TOOL, RUN_WORKFLOW_TOOL}
+    # P07-01 起含技能管理工具（详见 test_agent_skill_tools.py 的专项断言）
+    assert set(schemas) == {QUERY_TOOL, ASK_TOOL, RUN_WORKFLOW_TOOL,
+                            "manage_workflows", "validate_workflow"}
 
     query_params = schemas[QUERY_TOOL]["function"]["parameters"]
     assert query_params["required"] == ["resource"]
