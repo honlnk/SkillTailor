@@ -1,4 +1,4 @@
-"""P07-01 技能管理工具：manage_workflows / validate_workflow 接入 Agent。
+"""P07-01/02 技能管理工具：manage_workflows / validate_workflow 接入 Agent。
 
 页面操作与对话工具共用同一 skills 服务（storage/crud），行为一致：
 - validate_workflow：纯校验、零状态变更。把保存路径（validate_file_set）的
@@ -8,6 +8,10 @@
   修订历史/改名/启停/删除。草稿只做文件限制，save_revision 必过全图校验
   （与页面保存同一入口）；已保存修订不可变，修改=存新修订。
   AppError 统一转为结构化错误结果回填给模型，循环继续。
+
+P07-02 制作循环（描述需求 → 生成草稿 → 程序校验 → 对话修正）的次数上限由
+SkillAuthoringGuard 执行（校验与修正分别计数，超限结构化拒绝并指示模型停止
+修改、如实汇报）；循环纪律与文件规范在系统提示（skills.prompt.authoring_prompt）。
 
 执行器每调用独立短事务（成功 commit / AppError rollback）；无 interrupt，
 不需要幂等键。技能循环的次数上限由 AgentLimits.max_tool_calls 兜底。
@@ -26,8 +30,16 @@ MANAGE_TOOL = "manage_workflows"
 VALIDATE_TOOL = "validate_workflow"
 
 INVALID_ARGUMENTS = "invalid_arguments"
+VALIDATION_LIMIT_CODE = "validation_limit_reached"
+CORRECTION_LIMIT_CODE = "correction_limit_reached"
 
 MAX_ISSUES = 20  # 单次校验返回的 issue 上限，超出截断并标记
+
+# P07-02 制作循环次数上限：校验与修正（create/save_draft 文件集提交）分别计数。
+# 作用域 = 一次图执行段（与 P05-07 预算按段重置一致；每次重置都需用户交互驱动，
+# 模型无法自行刷新预算）。全局兜底仍是 AgentLimits.max_tool_calls。
+MAX_VALIDATIONS_PER_RUN = 5
+MAX_SUBMISSIONS_PER_RUN = 5
 
 MANAGE_ACTIONS = (
     "list",            # 本人技能清单（含当前修订摘要与草稿标记）
@@ -43,6 +55,45 @@ MANAGE_ACTIONS = (
     "set_status",      # 启停（enabled/disabled），只影响新运行
     "delete",          # 删除本人技能（级联修订/文件/草稿；历史运行用自身快照）
 )
+
+
+class SkillAuthoringGuard:
+    """制作循环次数上限（P07-02）：校验与模型修正分别计数，超限结构化拒绝。
+
+    校验=validate_workflow 调用；修正=create/save_draft 的文件集提交（被服务
+    拒绝也算一次尝试）。超限不是异常：作为该调用的结果回填，并指示模型停止
+    修改、向用户如实说明——系统提示与之配套。
+    """
+
+    def __init__(self, *, max_validations: int = MAX_VALIDATIONS_PER_RUN,
+                 max_submissions: int = MAX_SUBMISSIONS_PER_RUN) -> None:
+        self.max_validations = max_validations
+        self.max_submissions = max_submissions
+        self.validations = 0
+        self.submissions = 0
+
+    def try_validate(self) -> dict | None:
+        """占用一次校验额度；超限返回结构化错误（否则 None 放行）。"""
+        if self.validations >= self.max_validations:
+            return {
+                "error": VALIDATION_LIMIT_CODE,
+                "message": (f"已达到本轮校验次数上限（{self.max_validations}）。"
+                            "停止修改文件，向用户如实说明当前未通过的校验问题"
+                            "与已尝试的修正。"),
+            }
+        self.validations += 1
+        return None
+
+    def try_submit(self) -> dict | None:
+        """占用一次修正额度（create/save_draft）；超限返回结构化错误。"""
+        if self.submissions >= self.max_submissions:
+            return {
+                "error": CORRECTION_LIMIT_CODE,
+                "message": (f"已达到本轮修改次数上限（{self.max_submissions}）。"
+                            "停止修改文件，向用户如实说明当前状态与未解决的问题。"),
+            }
+        self.submissions += 1
+        return None
 
 
 # ---------------------------------------------------------------- 工具 Schema
@@ -225,8 +276,13 @@ def validate_files_structured(files: object) -> list[dict]:
 # ---------------------------------------------------------------- 执行器
 
 
-def make_validate_workflow_executor(actor: ActorScope) -> ToolExecutor:
-    """validate_workflow 执行器：纯校验，返回 valid/issues，零状态变更。"""
+def make_validate_workflow_executor(
+    actor: ActorScope, guard: SkillAuthoringGuard | None = None,
+) -> ToolExecutor:
+    """validate_workflow 执行器：纯校验，返回 valid/issues，零状态变更。
+
+    guard 传入时占用校验额度（P07-02 上限）；超限结果携带停止指示。
+    """
 
     def executor(name: str, arguments: str, call_id: str = "") -> str:
         try:
@@ -238,6 +294,10 @@ def make_validate_workflow_executor(actor: ActorScope) -> ToolExecutor:
         files = args.get("files")
         if not isinstance(files, dict):
             return _out({"error": INVALID_ARGUMENTS, "detail": "files 必须是对象"})
+        if guard is not None:
+            limited = guard.try_validate()
+            if limited is not None:
+                return _out(limited)
         issues = validate_files_structured(files)
         truncated = len(issues) > MAX_ISSUES
         return _out({
@@ -331,17 +391,24 @@ def _dispatch(session, actor_user_id: str, args: dict) -> dict:
     return {"deleted": True}
 
 
-def make_manage_workflows_executor(actor: ActorScope) -> ToolExecutor:
+def make_manage_workflows_executor(
+    actor: ActorScope, guard: SkillAuthoringGuard | None = None,
+) -> ToolExecutor:
     """manage_workflows 执行器：与页面共用 skills 服务，本人技能范围。
 
     每调用独立短事务：成功 commit；AppError（归属/不存在/冲突/校验拒绝）
     rollback 并以结构化错误作为该调用的结果回填，循环继续。
+    guard 传入时 create/save_draft 占用修正额度（P07-02 上限）。
     """
 
     def executor(name: str, arguments: str, call_id: str = "") -> str:
         args, error = _parse_args(arguments)
         if error is not None:
             return _out({"error": error, "detail": "action 必须是 manage_workflows 支持的操作"})
+        if guard is not None and args["action"] in ("create", "save_draft"):
+            limited = guard.try_submit()
+            if limited is not None:
+                return _out(limited)
         session = get_session_factory()()
         try:
             result = _dispatch(session, actor.user, args)

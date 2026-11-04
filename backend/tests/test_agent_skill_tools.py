@@ -1,4 +1,4 @@
-"""P07-01 技能管理工具测试：manage_workflows / validate_workflow 接入 Agent。
+"""P07-01/02 技能管理工具测试：manage_workflows / validate_workflow 接入 Agent。
 
 - Schema 汇总：build_tool_schemas 含 5 个工具，manage 的 action 枚举完整；
 - validate_workflow：纯校验零状态变更，issue 与统一校验器同构
@@ -7,7 +7,9 @@
   新建 → 查看/读文件 → 草稿（不校验图）→ 存修订（必过校验，坏图被拒）→
   修订历史 → 改名/启停（幂等）→ 删除 的完整生命周期；
 - 归属：他人技能读写/删除一律 permission_denied；错误结构化回填不抛出；
-- 循环级：validate_workflow 结果以 ToolMessage 回填给下一轮模型。
+- 循环级：validate_workflow 结果以 ToolMessage 回填给下一轮模型；
+- P07-02 制作循环：起草→校验→修正→保存闭环；校验与修正次数上限
+  （SkillAuthoringGuard）超限结构化拒绝、模型如实收尾不假装成功。
 """
 
 from __future__ import annotations
@@ -29,7 +31,10 @@ from app.modules.agent.loop import (
 )
 from app.modules.agent.skill_tools import (
     MANAGE_TOOL,
+    MAX_SUBMISSIONS_PER_RUN,
+    MAX_VALIDATIONS_PER_RUN,
     VALIDATE_TOOL,
+    SkillAuthoringGuard,
     build_skill_tool_schemas,
     make_manage_workflows_executor,
     make_validate_workflow_executor,
@@ -310,3 +315,222 @@ def test_validate_workflow_result_reaches_next_model_round(users):
     assert any(i["code"] == "entry_missing" for i in payload["issues"])
     # 第 2 轮模型看到的是同一份结构化结果
     assert json.loads(chat.seen[1][2]["content"])["valid"] is False
+
+
+# ---------------------------------------------------------------- P07-02 制作循环
+
+
+def _skill_count(owner_id: str) -> int:
+    session = get_session_factory()()
+    try:
+        return session.execute(
+            select(func.count()).select_from(models.Skill)
+            .where(models.Skill.owner_user_id == owner_id)).scalar_one()
+    finally:
+        session.close()
+
+
+def test_guard_limits_validation_and_submissions(users):
+    owner, _ = users
+    plain = make_manage_workflows_executor(_actor(owner))
+    created = _call(plain, action="create", name="守卫基线",
+                    files=_files(_wf_lookup()))
+    skill_id = created["skill_id"]
+
+    guard = SkillAuthoringGuard()
+    vexec = make_validate_workflow_executor(_actor(owner), guard)
+    mexec = make_manage_workflows_executor(_actor(owner), guard)
+    bad_files = _files(_wf_broken_entry())
+
+    # 校验额度：前 N 次正常出结果，第 N+1 次结构化拒绝
+    for _ in range(MAX_VALIDATIONS_PER_RUN):
+        assert _call(vexec, _name=VALIDATE_TOOL, files=bad_files)["valid"] is False
+    limited = _call(vexec, _name=VALIDATE_TOOL, files=bad_files)
+    assert limited["error"] == "validation_limit_reached"
+    assert "上限" in limited["message"]
+    # 参数错误不占校验额度（没构成一次校验）
+    assert json.loads(vexec(VALIDATE_TOOL, "不是json"))["error"] == "invalid_arguments"
+
+    # 修正额度：create/save_draft 各占一次（含被服务拒绝的尝试），其余 action 不占
+    for _ in range(MAX_SUBMISSIONS_PER_RUN):
+        assert _call(mexec, action="save_draft", skill_id=skill_id,
+                     files=bad_files)["saved"] is True
+    blocked = _call(mexec, action="save_draft", skill_id=skill_id,
+                    files=bad_files)
+    assert blocked["error"] == "correction_limit_reached"
+    assert _call(mexec, action="list")["skills"]  # 读操作不受影响
+    assert guard.validations == MAX_VALIDATIONS_PER_RUN
+    assert guard.submissions == MAX_SUBMISSIONS_PER_RUN
+
+
+class _AuthoringChat:
+    """制作循环脚本：起草坏图 → 校验出 issue → 修正 → 校验通过 → create → 收尾。"""
+
+    def __init__(self, name: str) -> None:
+        self.seen: list[list[dict]] = []
+        self.name = name
+
+    def __call__(self, messages: list[dict]) -> AgentTurnResult:
+        self.seen.append(list(messages))
+        n = len(self.seen)
+        if n == 1:
+            files = _files(_wf_broken_entry())
+        else:
+            files = _files(_wf_lookup())
+        if n <= 2:
+            return AgentTurnResult(ok=True, content="", tool_calls=[
+                ToolCallAggregated(id=f"v{n}", name=VALIDATE_TOOL, arguments=json.dumps(
+                    {"files": files}, ensure_ascii=False))])
+        if n == 3:
+            return AgentTurnResult(ok=True, content="", tool_calls=[
+                ToolCallAggregated(id="c1", name=MANAGE_TOOL, arguments=json.dumps(
+                    {"action": "create", "name": self.name,
+                     "files": files}, ensure_ascii=False))])
+        return AgentTurnResult(ok=True, content="技能已创建并通过校验。")
+
+
+def test_authoring_loop_draft_validate_fix_save(users):
+    owner, _ = users
+    name = f"循环技能-{uuid.uuid4().hex[:6]}"
+    chat = _AuthoringChat(name)
+    guard = SkillAuthoringGuard()
+    app = build_agent_graph(
+        chat=chat,
+        tool_executors={
+            VALIDATE_TOOL: make_validate_workflow_executor(_actor(owner), guard),
+            MANAGE_TOOL: make_manage_workflows_executor(_actor(owner), guard),
+        },
+        limits=AgentLimits(max_model_rounds=8, max_tool_calls=8,
+                           total_budget_seconds=60),
+        saver=MemorySaver(),
+    )
+    result = app.invoke(initial_state("帮我做一个订单查询技能"),
+                        {"configurable": {"thread_id": "t"}})
+    assert result["stop_reason"] == STOP_COMPLETED
+    assert result["final_answer"].startswith("技能已创建")
+    assert guard.validations == 2 and guard.submissions == 1
+
+    # 每轮模型看到的上一调用结果：issue → valid → create 成功
+    first_issues = json.loads(chat.seen[1][-1]["content"])
+    assert first_issues["valid"] is False
+    assert any(i["code"] == "entry_missing" for i in first_issues["issues"])
+    second = json.loads(chat.seen[2][-1]["content"])
+    assert second["valid"] is True
+    created = json.loads(chat.seen[3][-1]["content"])
+    assert created["skill_id"] and created["revision_no"] == 1
+
+    # 技能真实落库（owner 名下 1 行，名字一致）
+    session = get_session_factory()()
+    try:
+        row = session.execute(
+            select(models.Skill).where(
+                models.Skill.owner_user_id == owner,
+                models.Skill.name == name)).scalar_one()
+        assert row.current_revision_id is not None
+    finally:
+        session.close()
+
+
+class _StubbornValidateChat:
+    """每轮都用同一坏图校验；收到上限错误后停止修改、如实收尾。"""
+
+    def __init__(self) -> None:
+        self.seen: list[list[dict]] = []
+
+    def __call__(self, messages: list[dict]) -> AgentTurnResult:
+        self.seen.append(list(messages))
+        if len(self.seen) > 1:
+            last = json.loads(messages[-1]["content"])
+            if last.get("error") == "validation_limit_reached":
+                return AgentTurnResult(
+                    ok=True,
+                    content="已达校验次数上限，停止修改。当前问题：入口节点不存在。")
+        return AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id=f"v{len(self.seen)}", name=VALIDATE_TOOL,
+                               arguments=json.dumps(
+                                   {"files": _files(_wf_broken_entry())},
+                                   ensure_ascii=False))])
+
+
+def test_authoring_loop_validation_limit_reports_honestly(users):
+    owner, _ = users
+    chat = _StubbornValidateChat()
+    guard = SkillAuthoringGuard()
+    app = build_agent_graph(
+        chat=chat,
+        tool_executors={
+            VALIDATE_TOOL: make_validate_workflow_executor(_actor(owner), guard),
+        },
+        limits=AgentLimits(max_model_rounds=8, max_tool_calls=8,
+                           total_budget_seconds=60),
+        saver=MemorySaver(),
+    )
+    result = app.invoke(initial_state("做一个永远校验不过的技能"),
+                        {"configurable": {"thread_id": "t"}})
+    # 模型收到上限错误后自行收尾（不是全局 tool_limit 强停）
+    assert result["stop_reason"] == STOP_COMPLETED
+    assert "上限" in result["final_answer"]
+    assert guard.validations == MAX_VALIDATIONS_PER_RUN
+    assert _skill_count(owner) == 0  # 从未通过校验，零落库
+
+
+class _StubbornCreateChat:
+    """绕过校验直接 create 坏图（create 自带校验必拒）；额度耗尽后如实收尾。"""
+
+    def __init__(self, name: str) -> None:
+        self.seen: list[list[dict]] = []
+        self.name = name
+
+    def __call__(self, messages: list[dict]) -> AgentTurnResult:
+        self.seen.append(list(messages))
+        if len(self.seen) > 1:
+            last = json.loads(messages[-1]["content"])
+            if last.get("error") == "correction_limit_reached":
+                return AgentTurnResult(
+                    ok=True,
+                    content="已达修改次数上限，停止提交。创建未成功：入口节点不存在。")
+        return AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id=f"c{len(self.seen)}", name=MANAGE_TOOL,
+                               arguments=json.dumps(
+                                   {"action": "create", "name": self.name,
+                                    "files": _files(_wf_broken_entry())},
+                                   ensure_ascii=False))])
+
+
+def test_authoring_loop_correction_limit_reports_honestly(users):
+    owner, _ = users
+    chat = _StubbornCreateChat(f"硬创-{uuid.uuid4().hex[:6]}")
+    guard = SkillAuthoringGuard()
+    app = build_agent_graph(
+        chat=chat,
+        tool_executors={
+            MANAGE_TOOL: make_manage_workflows_executor(_actor(owner), guard),
+        },
+        limits=AgentLimits(max_model_rounds=8, max_tool_calls=8,
+                           total_budget_seconds=60),
+        saver=MemorySaver(),
+    )
+    result = app.invoke(initial_state("直接保存这个技能"),
+                        {"configurable": {"thread_id": "t"}})
+    assert result["stop_reason"] == STOP_COMPLETED
+    assert "上限" in result["final_answer"]
+    assert guard.submissions == MAX_SUBMISSIONS_PER_RUN
+    assert guard.validations == 0
+    assert _skill_count(owner) == 0  # 全部被校验拒绝，零落库
+
+
+def test_authoring_prompt_states_limits_and_spec():
+    from app.modules.skills.prompt import authoring_prompt
+    from app.modules.skills import storage
+
+    text = authoring_prompt()
+    # 上限与文件规范数值来自同一常量（单一事实来源，运行时插值）
+    assert str(MAX_VALIDATIONS_PER_RUN) in text
+    assert str(MAX_SUBMISSIONS_PER_RUN) in text
+    assert str(storage.MAX_REFERENCE_FILES) in text
+    assert str(storage.MAX_TOTAL_BYTES // 1024) in text
+    assert "validation_limit_reached" in text
+    assert "correction_limit_reached" in text
+    # 真实工具契约：业务节点只有 query_database，禁止虚构工具
+    assert "query_database" in text
+    assert "SKILL.md" in text and "workflow.json" in text

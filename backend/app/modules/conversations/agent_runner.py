@@ -47,6 +47,7 @@ from app.modules.agent import (
 from app.modules.agent.skill_tools import (
     MANAGE_TOOL,
     VALIDATE_TOOL,
+    SkillAuthoringGuard,
     make_manage_workflows_executor,
     make_validate_workflow_executor,
 )
@@ -267,6 +268,8 @@ def _cancel_open_questions(run_id: str) -> None:
 def _build_app(saver, *, run: Run, actor: ActorScope):
     tools = build_tool_schemas()
     chat = chat_factory(actor=actor, run=run, tools=tools)
+    # P07-02 制作循环上限：同一段执行内 validate 与 create/save_draft 共用守卫
+    guard = SkillAuthoringGuard()
     return build_agent_graph(
         chat=chat,
         tool_executors={
@@ -274,8 +277,8 @@ def _build_app(saver, *, run: Run, actor: ActorScope):
             ASK_TOOL: make_ask_user_executor(),  # 执行器零数据库副作用
             RUN_WORKFLOW_TOOL: make_run_workflow_executor(  # P06-10 幂等子运行
                 actor, parent_run_id=run.id, conversation_id=run.conversation_id),
-            VALIDATE_TOOL: make_validate_workflow_executor(actor),  # P07-01 纯校验
-            MANAGE_TOOL: make_manage_workflows_executor(actor),  # P07-01 共用服务
+            VALIDATE_TOOL: make_validate_workflow_executor(actor, guard),  # P07-01/02
+            MANAGE_TOOL: make_manage_workflows_executor(actor, guard),  # P07-01/02
         },
         saver=saver,
         cancel_check=lambda: _cancel_requested(run.id),  # P05-07 节点边界
@@ -283,8 +286,8 @@ def _build_app(saver, *, run: Run, actor: ActorScope):
 
 
 def _initial_state(session: Session, run: Run, actor: ActorScope) -> AgentState:
-    """初始消息 = 系统说明（含可用技能列表）+ 会话历史 + 本轮用户输入。"""
-    from app.modules.skills.prompt import skills_prompt
+    """初始消息 = 系统说明（含可用技能列表与制作规范）+ 会话历史 + 本轮用户输入。"""
+    from app.modules.skills.prompt import authoring_prompt, skills_prompt
 
     history = session.execute(
         select(ConversationMessage)
@@ -292,8 +295,11 @@ def _initial_state(session: Session, run: Run, actor: ActorScope) -> AgentState:
                ConversationMessage.run_id != run.id)
         .order_by(ConversationMessage.id)
     ).scalars().all()
-    system = build_system_prompt(
-        actor, skills_prompt=skills_prompt(session, owner_user_id=run.owner_user_id))
+    skill_section = "\n\n".join(
+        p for p in (
+            skills_prompt(session, owner_user_id=run.owner_user_id),
+            authoring_prompt()) if p)
+    system = build_system_prompt(actor, skills_prompt=skill_section)
     messages: list[dict] = [{"role": "system", "content": system}]
     messages.extend({"role": m.role, "content": m.content} for m in history)
     messages.append({"role": "user", "content": run.inputs["user_text"]})
