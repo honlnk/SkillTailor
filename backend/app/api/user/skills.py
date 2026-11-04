@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, Query
 from app.infrastructure.db import session_scope
 from app.infrastructure.security import require_user_session
 from app.modules.identity import models
-from app.modules.skills import crud, inspection, storage
+from app.modules.skills import crud, inspection, runner, storage
 
 router = APIRouter()
 
@@ -108,6 +108,51 @@ async def skill_runs(
     with session_scope() as session:
         return {"runs": inspection.list_skill_runs(
             session, actor_user_id=user.id, skill_id=skill_id, limit=limit)}
+
+
+@router.get("/skills/{skill_id}/runs/{run_id}")
+async def skill_run_detail(
+    skill_id: str,
+    run_id: str,
+    user: models.User = Depends(require_user_session),
+) -> dict:
+    """运行详情（P07-05 试运行结果）：摘要 + 输入/输出/错误 + 步骤明细；
+    归属校验在服务层（非本人或不属于该技能统一 404）。"""
+    with session_scope() as session:
+        return inspection.skill_run_detail(
+            session, actor_user_id=user.id, skill_id=skill_id, run_id=run_id)
+
+
+@router.post("/skills/{skill_id}/runs", status_code=202)
+async def create_skill_run(
+    skill_id: str,
+    body: dict,
+    user: models.User = Depends(require_user_session),
+) -> dict:
+    """页面发起技能运行（P07-05 试运行入口）：与对话 run_workflow 工具同一
+    create_skill_run 服务（同校验/同快照锁定/同 Worker 执行）；trial 有草稿
+    固定草稿快照，不改已保存修订。页面路径无对话上下文：含 ask_user 节点的
+    流程拒绝创建（等待回答无提交通道，请在对话中运行——P07-08 运行详情页
+    再补答案通道）；拒绝在事务内回滚运行与任务行，不产生孤儿。"""
+    inputs = body.get("inputs")
+    mode = body.get("mode", "trial")
+    if not isinstance(inputs, dict):
+        raise runner.SkillRunRejected("inputs 必须是对象")
+    with session_scope() as session:
+        run = runner.create_skill_run(
+            session, actor_user_id=user.id, skill_id=skill_id,
+            inputs=inputs, mode=mode)
+        nodes = ((run.skill_snapshot or {}).get("workflow") or {}).get("nodes", [])
+        if any(isinstance(n, dict) and n.get("type") == "ask_user" for n in nodes):
+            raise runner.SkillRunRejected("流程包含用户交互节点，请在对话中运行")
+        snapshot = run.skill_snapshot or {}
+        return {
+            "run_id": run.id,
+            "status": run.status,
+            "mode": run.mode,
+            "source": snapshot.get("source"),
+            "revision_no": snapshot.get("revision_no"),
+        }
 
 
 @router.get("/skills/{skill_id}/diff")

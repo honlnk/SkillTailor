@@ -15,7 +15,7 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from app.infrastructure.db import get_session_factory
 from app.main import create_app
@@ -23,7 +23,7 @@ from app.modules.identity import models as identity_models
 from app.modules.identity import service as identity_service, sessions
 from app.modules.jobs_models import Job, TaskNotification
 from app.modules.runtime_models import Run, RunEvent, RunStep
-from app.modules.skills import crud, runner, storage
+from app.modules.skills import crud, inspection, runner, storage
 from app.modules.skills import models as skill_models
 
 PASSWORD = "t-P703-pw-abcdef-123456"
@@ -332,3 +332,106 @@ def test_skill_diff_summary_and_file_changes(env):
         headers=headers).status_code == 404
     assert env["client"].get(f"/api/user/skills/{skill.id}/diff",
                              headers=env["other_headers"]).status_code == 403
+
+def _ask_wf() -> dict:
+    """含 information 型 ask_user 的合法流程（页面路径应拒绝创建运行）。"""
+    wf = _wf()
+    wf["entry"] = "ask"
+    wf["nodes"] = [
+        {"id": "ask", "type": "ask_user", "kind": "information",
+         "question": "订单号确认",
+         "response_schema": {"type": "integer", "minimum": 1},
+         "next": "lookup"},
+        *wf["nodes"],
+    ]
+    return wf
+
+
+def test_page_run_create_detail_and_guards(env):
+    """P07-05 页面发起运行：同一 create_skill_run 服务、试运行锁草稿快照
+    不改已保存修订、详情含步骤明细、ask_user 流程拒绝、归属隔离。"""
+    headers, skill, session = env["headers"], env["skill"], env["session"]
+
+    crud.save_draft(session, actor_user_id=env["user"].id, skill_id=skill.id,
+                    files=_draft_files())
+    session.commit()
+    locked_revision = skill.current_revision_id
+
+    res = env["client"].post(f"/api/user/skills/{skill.id}/runs",
+                             headers=headers,
+                             json={"inputs": {"order_id": 7}, "mode": "trial"})
+    assert res.status_code == 202
+    body = res.json()
+    assert body["status"] == "queued" and body["mode"] == "trial"
+    assert body["source"] == "draft" and body["revision_no"] is None
+    run_id = body["run_id"]
+
+    # 试运行固定草稿快照：修订指针/修订数/草稿均未变
+    assert skill.current_revision_id == locked_revision
+    assert skill.draft_files is not None
+    rev_count = session.execute(
+        select(func.count()).select_from(skill_models.SkillRevision)
+        .where(skill_models.SkillRevision.skill_id == skill.id)).scalar_one()
+    assert rev_count == 1
+
+    # 模拟 Worker 完成：终态 + 执行路径 + 步骤行
+    run = session.get(Run, run_id)
+    run.status = "succeeded"
+    run.finished_at = dt.datetime.now()
+    run.executed_path = ["lookup", "check", "missing"]
+    run.output = {"mode": "not_found"}
+    session.add_all([
+        RunStep(id=uuid.uuid4().hex, run_id=run_id, node_id="lookup",
+                node_type="tool", status="succeeded", order_index=0,
+                output_summary="rows=0"),
+        RunStep(id=uuid.uuid4().hex, run_id=run_id, node_id="check",
+                node_type="condition", status="succeeded", order_index=1),
+        RunStep(id=uuid.uuid4().hex, run_id=run_id, node_id="missing",
+                node_type="output", status="succeeded", order_index=2),
+    ])
+    session.commit()
+
+    detail = env["client"].get(
+        f"/api/user/skills/{skill.id}/runs/{run_id}", headers=headers)
+    assert detail.status_code == 200
+    payload = detail.json()
+    assert payload["run_id"] == run_id
+    assert payload["mode"] == "trial" and payload["source"] == "draft"
+    assert payload["inputs"] == {"order_id": 7}
+    assert payload["executed_path"] == ["lookup", "check", "missing"]
+    assert payload["output"] == {"mode": "not_found"}
+    assert payload["snapshot"]["skill_name"] == "订单存在性查询"
+    assert [s["node_id"] for s in payload["steps"]] == ["lookup", "check", "missing"]
+    assert payload["steps"][0]["node_type"] == "tool"
+    assert payload["steps"][0]["output_summary"] == "rows=0"
+
+    # formal 模式同服务可用（锁当前修订）
+    res = env["client"].post(f"/api/user/skills/{skill.id}/runs",
+                             headers=headers,
+                             json={"inputs": {"order_id": 3}, "mode": "formal"})
+    assert res.status_code == 202
+    assert res.json()["source"] == "current_revision"
+
+    # ask_user 流程：页面路径拒绝（等待回答无通道），不产生运行
+    skill2, _ = storage.create_skill(
+        session, owner_user_id=env["user"].id, name="交互查询技能",
+        files={"SKILL.md": "# 交互查询\n",
+               "workflow.json": json.dumps(_ask_wf(), ensure_ascii=False)})
+    session.commit()
+    res = env["client"].post(f"/api/user/skills/{skill2.id}/runs",
+                             headers=headers, json={"inputs": {"order_id": 1}})
+    assert res.status_code == 422
+    assert "用户交互" in res.json()["error"]["message"]
+    assert inspection.list_skill_runs(
+        session, actor_user_id=env["user"].id, skill_id=skill2.id) == []
+
+    # 归属与存在性
+    assert env["client"].post(
+        f"/api/user/skills/{skill.id}/runs", headers=env["other_headers"],
+        json={"inputs": {}}).status_code == 403
+    assert env["client"].get(
+        f"/api/user/skills/{skill.id}/runs/{run_id}",
+        headers=env["other_headers"]).status_code == 403
+    assert env["client"].get(
+        f"/api/user/skills/{skill.id}/runs/no-such-run",
+        headers=headers).status_code == 404

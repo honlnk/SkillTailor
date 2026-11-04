@@ -18,7 +18,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.infrastructure.errors import NotFoundError
-from app.modules.runtime_models import Run
+from app.modules.runtime_models import Run, RunStep
 from app.modules.skills import models, runner, storage
 
 # 差异负载上限：防大文件/多文件撑爆响应；截断时如实标记，不静默丢内容。
@@ -87,23 +87,73 @@ def list_skill_runs(session: Session, *, actor_user_id: str, skill_id: str,
         .order_by(Run.created_at.desc(), Run.id.desc())
         .limit(bounded)
     )
-    rows = session.execute(stmt).scalars().all()
-    out = []
-    for run in rows:
-        snapshot = run.skill_snapshot or {}
-        error = run.error if isinstance(run.error, dict) else None
-        out.append({
-            "run_id": run.id,
-            "status": run.status,
-            "mode": run.mode,
+    return [_run_row(run) for run in session.execute(stmt).scalars().all()]
+
+
+def _run_row(run: Run) -> dict:
+    """运行行（列表与详情共用的摘要字段）。"""
+    snapshot = run.skill_snapshot or {}
+    error = run.error if isinstance(run.error, dict) else None
+    return {
+        "run_id": run.id,
+        "status": run.status,
+        "mode": run.mode,
+        "source": snapshot.get("source"),
+        "revision_no": snapshot.get("revision_no"),
+        "executed_path": list(run.executed_path or []),
+        "error_code": error.get("code") if error else None,
+        "created_at": run.created_at.isoformat() if run.created_at else None,
+        "finished_at": run.finished_at.isoformat() if run.finished_at else None,
+    }
+
+
+def skill_run_detail(session: Session, *, actor_user_id: str, skill_id: str,
+                     run_id: str) -> dict:
+    """单个运行详情（P07-05 试运行结果）：摘要 + 输入/输出/错误 + 步骤明细。
+
+    归属=本人运行且属于该技能（修订关联或快照关联），不满足统一 404
+    （不给可探测边界）。步骤按 order_index 排序（同节点重试多行保留）。
+    """
+    skill = storage.get_owned_skill(
+        session, actor_user_id=actor_user_id, skill_id=skill_id)
+    run = session.get(Run, run_id)
+    if (run is None or run.owner_user_id != actor_user_id
+            or run.kind != runner.RUN_KIND):
+        raise NotFoundError("运行不存在")
+    snapshot = run.skill_snapshot or {}
+    linked = snapshot.get("skill_id") == skill.id
+    if not linked and run.skill_revision_id:
+        revision = session.get(models.SkillRevision, run.skill_revision_id)
+        linked = revision is not None and revision.skill_id == skill.id
+    if not linked:
+        raise NotFoundError("运行不存在")
+    steps = session.execute(
+        select(RunStep).where(RunStep.run_id == run.id)
+        .order_by(RunStep.order_index, RunStep.id)
+    ).scalars().all()
+    return {
+        **_run_row(run),
+        "inputs": run.inputs,
+        "output": run.output,
+        "error": run.error if isinstance(run.error, dict) else None,
+        "snapshot": {
+            "skill_id": snapshot.get("skill_id"),
+            "skill_name": snapshot.get("skill_name"),
             "source": snapshot.get("source"),
             "revision_no": snapshot.get("revision_no"),
-            "executed_path": list(run.executed_path or []),
-            "error_code": error.get("code") if error else None,
-            "created_at": run.created_at.isoformat() if run.created_at else None,
-            "finished_at": run.finished_at.isoformat() if run.finished_at else None,
-        })
-    return out
+            "display_version": snapshot.get("display_version"),
+        },
+        "steps": [{
+            "node_id": step.node_id,
+            "node_type": step.node_type,
+            "status": step.status,
+            "input_summary": step.input_summary,
+            "output_summary": step.output_summary,
+            "error": step.error if isinstance(step.error, dict) else None,
+            "started_at": step.started_at.isoformat() if step.started_at else None,
+            "finished_at": step.finished_at.isoformat() if step.finished_at else None,
+        } for step in steps],
+    }
 
 
 # ---------------------------------------------------------------- 内容差异

@@ -16,6 +16,7 @@ import type {
   SkillDiff,
   SkillDiffFile,
   SkillRevisionItem,
+  SkillRunDetail,
   SkillRunItem,
   SkillSummary,
   WorkflowDefinition,
@@ -49,6 +50,154 @@ const expandedFiles = ref<Set<string>>(new Set())
 /** 执行对照选中的运行（声明在前：load 会在 immediate watch 中同步触达）。 */
 const selectedRunId = ref<string | null>(null)
 
+// ---- 试运行（P07-05）：收集输入 → 同一运行服务 → 轮询步骤结果 ----------
+
+const trialOpen = ref(false)
+const trialValues = ref<Record<string, string | boolean>>({})
+const trialError = ref<string | null>(null)
+const trialStarting = ref(false)
+const trialDetail = ref<SkillRunDetail | null>(null)
+let pollTimer: ReturnType<typeof setTimeout> | null = null
+let pollAttempts = 0
+/** 轮询上限（约 5 分钟）：无 Worker 消费时如实停在排队态，不无限轮询。 */
+const MAX_POLL_ATTEMPTS = 200
+const TERMINAL_STATUSES = new Set(['succeeded', 'failed', 'cancelled'])
+
+function stopPolling(): void {
+  if (pollTimer !== null) {
+    clearTimeout(pollTimer)
+    pollTimer = null
+  }
+}
+
+function resetTrial(): void {
+  stopPolling()
+  trialOpen.value = false
+  trialValues.value = {}
+  trialError.value = null
+  trialStarting.value = false
+  trialDetail.value = null
+  pollAttempts = 0
+}
+
+function toggleTrial(): void {
+  if (trialOpen.value) {
+    resetTrial()
+    return
+  }
+  // 布尔输入默认关闭，其余留空
+  const defaults: Record<string, string | boolean> = {}
+  for (const field of inputsSummary.value ?? []) {
+    if (field.type === 'boolean') defaults[field.name] = false
+  }
+  trialValues.value = defaults
+  trialError.value = null
+  trialDetail.value = null
+  trialOpen.value = true
+}
+
+/** 页面试运行前置：流程含用户交互节点时无回答通道（服务端同样拒绝）。 */
+const hasAskUserNode = computed(() =>
+  (workflow.value?.nodes ?? []).some((node) => node.type === 'ask_user'))
+
+const trialSourceLabel = computed(() => {
+  if (hasDraft.value) return '草稿快照（不改变已保存修订）'
+  return summary.value ? `修订 ${summary.value.revision_no}` : ''
+})
+
+/** 组装并按 inputs_schema 类型收窄输入；不合法就地报错不发起。 */
+function buildTrialInputs(): Record<string, unknown> | null {
+  const payload: Record<string, unknown> = {}
+  for (const field of inputsSummary.value ?? []) {
+    const raw = trialValues.value[field.name]
+    if (field.type === 'boolean') {
+      payload[field.name] = raw === true
+      continue
+    }
+    const text = typeof raw === 'string' ? raw.trim() : ''
+    if (text === '') {
+      if (field.required) {
+        trialError.value = `请填写必填输入：${field.name}`
+        return null
+      }
+      continue
+    }
+    if (field.type === 'integer' || field.type === 'number') {
+      const num = Number(text)
+      if (!Number.isFinite(num)) {
+        trialError.value = `输入 ${field.name} 不是合法数字`
+        return null
+      }
+      payload[field.name] = field.type === 'integer' ? Math.trunc(num) : num
+    } else {
+      payload[field.name] = text
+    }
+  }
+  return payload
+}
+
+async function startTrial(): Promise<void> {
+  const skillId = chat.activeSkillId
+  if (!skillId || trialStarting.value) return
+  trialError.value = null
+  const inputs = buildTrialInputs()
+  if (inputs === null) return
+  trialStarting.value = true
+  try {
+    const created = await userApi.createSkillRun(skillId, inputs, 'trial')
+    trialDetail.value = {
+      run_id: created.run_id,
+      status: created.status,
+      mode: created.mode,
+      source: created.source,
+      revision_no: created.revision_no,
+      executed_path: [],
+      error_code: null,
+      created_at: null,
+      finished_at: null,
+      inputs,
+      output: null,
+      error: null,
+      snapshot: {
+        skill_id: skillId,
+        skill_name: summary.value?.name ?? null,
+        source: created.source,
+        revision_no: created.revision_no,
+        display_version: null,
+      },
+      steps: [],
+    }
+    pollAttempts = 0
+    schedulePoll(skillId, created.run_id)
+  } catch (err) {
+    trialError.value = err instanceof Error ? err.message : '试运行发起失败'
+  } finally {
+    trialStarting.value = false
+  }
+}
+
+function schedulePoll(skillId: string, runId: string): void {
+  stopPolling()
+  pollTimer = setTimeout(async () => {
+    try {
+      const detail = await userApi.skillRunDetail(skillId, runId)
+      trialDetail.value = detail
+      if (TERMINAL_STATUSES.has(detail.status)) {
+        // 终态：刷新运行列表并把执行对照切到本次运行（命中路径立即可见）
+        const rs = await userApi.skillRuns(skillId)
+        runs.value = rs.runs
+        selectedRunId.value = runId
+        return
+      }
+    } catch {
+      // 网络抖动：继续下一轮轮询，由上限兜底
+    }
+    pollAttempts += 1
+    if (pollAttempts >= MAX_POLL_ATTEMPTS) return
+    schedulePoll(skillId, runId)
+  }, 1500)
+}
+
 async function load(skillId: string): Promise<void> {
   loading.value = true
   loadError.value = null
@@ -58,6 +207,7 @@ async function load(skillId: string): Promise<void> {
   runs.value = []
   readme.value = ''
   rawConfig.value = ''
+  resetTrial()
   diff.value = null
   diffError.value = null
   diffFrom.value = null
@@ -290,6 +440,7 @@ function locateNode(nodeId: string | undefined): void {
 
 onBeforeUnmount(() => {
   if (highlightTimer !== null) clearTimeout(highlightTimer)
+  stopPolling()
 })
 
 // ---- 修改：业务摘要 + 文件差异 -------------------------------------------
@@ -506,6 +657,93 @@ onBeforeUnmount(onPointerUp)
         </div>
 
         <template v-if="flowView === 'preview'">
+          <!-- 试运行（P07-05）：收集输入 → 同一运行服务 → 步骤结果 -->
+          <section v-if="trialOpen" class="pane__section trial" aria-label="试运行">
+            <div class="pane__section-head">
+              <h3 class="pane__section-title">试运行</h3>
+              <button type="button" class="trial__dismiss" title="收起试运行" aria-label="收起试运行" @click="resetTrial">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+                  <path d="M6 6l12 12M18 6 6 18" />
+                </svg>
+              </button>
+            </div>
+            <p class="pane__note trial__note">
+              按{{ trialSourceLabel }}执行，收集以下输入后发起；结果与命中路径同步到下方执行对照。
+            </p>
+
+            <form v-if="!trialDetail" class="trial__form" @submit.prevent="startTrial">
+              <p v-if="!inputsSummary || inputsSummary.length === 0" class="pane__note">该流程没有输入字段。</p>
+              <label v-for="field in inputsSummary" :key="field.name" class="trial__field">
+                <span class="trial__field-label">
+                  {{ field.name }}
+                  <span v-if="field.required" class="pane__input-required">必填</span>
+                </span>
+                <input
+                  v-if="field.type === 'boolean'"
+                  v-model="trialValues[field.name]"
+                  type="checkbox"
+                  class="trial__checkbox"
+                />
+                <input
+                  v-else-if="field.type === 'integer' || field.type === 'number'"
+                  v-model="trialValues[field.name]"
+                  type="number"
+                  :step="field.type === 'integer' ? 1 : 'any'"
+                  class="trial__input"
+                  :aria-label="field.name"
+                />
+                <input
+                  v-else
+                  v-model="trialValues[field.name]"
+                  type="text"
+                  class="trial__input"
+                  :aria-label="field.name"
+                />
+              </label>
+              <p v-if="trialError" class="trial__error" role="alert">{{ trialError }}</p>
+              <button type="submit" class="trial__start" :disabled="trialStarting || hasAskUserNode">
+                {{ trialStarting ? '正在发起…' : '发起试运行' }}
+              </button>
+              <p v-if="hasAskUserNode" class="pane__note">流程包含用户交互节点，请在对话中试运行。</p>
+            </form>
+
+            <div v-else class="trial__result">
+              <div class="trial__result-head">
+                <span class="trial__mode">{{ trialDetail.mode === 'trial' ? '试运行' : '正式' }}</span>
+                <span
+                  class="trial__status"
+                  :class="trialDetail.status === 'succeeded' ? 'trial__status--ok' : (trialDetail.status === 'failed' ? 'trial__status--fail' : 'trial__status--live')"
+                >
+                  {{ RUN_STATUS_LABELS[trialDetail.status] ?? trialDetail.status }}
+                </span>
+                <span v-if="trialDetail.source === 'draft'" class="trial__source">草稿快照</span>
+              </div>
+              <ol v-if="trialDetail.steps.length > 0" class="trial__steps">
+                <li
+                  v-for="(step, index) in trialDetail.steps"
+                  :key="index"
+                  class="trial__step"
+                  :class="{ 'trial__step--failed': step.status === 'failed' }"
+                >
+                  <span class="trial__step-type">{{ NODE_TYPE_LABELS[step.node_type as WorkflowNode['type']] ?? step.node_type }}</span>
+                  <code class="pane__code">{{ step.node_id }}</code>
+                  <span class="trial__step-status">{{ RUN_STATUS_LABELS[step.status] ?? step.status }}</span>
+                  <p v-if="step.output_summary" class="trial__step-summary">{{ step.output_summary }}</p>
+                  <p v-if="step.input_summary" class="trial__step-summary trial__step-summary--dim">{{ step.input_summary }}</p>
+                  <p v-if="step.error" class="trial__error">{{ step.error.code }}{{ step.error.message ? `：${step.error.message}` : '' }}</p>
+                </li>
+              </ol>
+              <p v-else class="pane__note">等待执行…（含排队与运行时间；长时间无进展请确认后台 Worker 是否在运行）</p>
+              <p v-if="trialDetail.error" class="trial__error" role="alert">
+                运行失败：{{ trialDetail.error.code }}{{ trialDetail.error.message ? `：${trialDetail.error.message}` : '' }}
+              </p>
+              <dl v-if="trialDetail.output && Object.keys(trialDetail.output).length > 0" class="trial__output">
+                <dt>输出</dt>
+                <dd><code class="pane__code">{{ JSON.stringify(trialDetail.output) }}</code></dd>
+              </dl>
+            </div>
+          </section>
+
           <!-- 执行对照：该来源的运行选择（新在前），区分定义/已执行/未执行 -->
           <section v-if="matchingRuns.length > 0" class="pane__section" aria-label="执行对照">
             <div class="pane__section-head">
@@ -686,7 +924,20 @@ onBeforeUnmount(onPointerUp)
       </div>
     </div>
     <footer class="workspace__footer">
-      <span class="workspace__footer-hint">保存到我的技能与试运行将在后续阶段接入</span>
+      <button
+        type="button"
+        class="workspace__action"
+        :class="{ 'workspace__action--active': trialOpen }"
+        :disabled="!chat.activeSkillId || loading || !workflow || hasAskUserNode"
+        :title="hasAskUserNode ? '流程包含用户交互节点，请在对话中试运行' : '按当前制作内容发起试运行'"
+        @click="toggleTrial"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M8 5.5v13l11-6.5-11-6.5Z" />
+        </svg>
+        试运行
+      </button>
+      <span class="workspace__footer-hint">保存到我的技能将在下一阶段接入</span>
     </footer>
   </aside>
 </template>
@@ -818,10 +1069,225 @@ onBeforeUnmount(onPointerUp)
   flex: none;
   padding: 10px 16px;
   border-top: 1px solid #ececef;
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 .workspace__footer-hint {
   font-size: 12px;
   color: #9ca3af;
+}
+.workspace__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #2563eb;
+  border-radius: 8px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 13px;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+.workspace__action svg {
+  width: 13px;
+  height: 13px;
+}
+.workspace__action:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+.workspace__action:disabled {
+  border-color: #e5e7eb;
+  background: #f3f4f6;
+  color: #9ca3af;
+  cursor: not-allowed;
+}
+.workspace__action--active {
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.trial {
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 12px;
+  background: #f9fafb;
+}
+.trial__dismiss {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #6b7280;
+  cursor: pointer;
+}
+.trial__dismiss svg {
+  width: 13px;
+  height: 13px;
+}
+.trial__dismiss:hover {
+  background: #e5e7eb;
+}
+.trial__note {
+  margin: 0 0 10px;
+}
+.trial__form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.trial__field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.trial__field-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #374151;
+  min-width: 0;
+}
+.trial__input {
+  width: 150px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 13px;
+  color: #1f2937;
+  background: #ffffff;
+}
+.trial__input:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+.trial__checkbox {
+  width: 16px;
+  height: 16px;
+  accent-color: #2563eb;
+}
+.trial__error {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #b91c1c;
+}
+.trial__start {
+  align-self: flex-start;
+  border: 1px solid #2563eb;
+  border-radius: 8px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 13px;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+.trial__start:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+.trial__start:disabled {
+  border-color: #e5e7eb;
+  background: #f3f4f6;
+  color: #9ca3af;
+  cursor: not-allowed;
+}
+.trial__result-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.trial__mode {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #1f2937;
+}
+.trial__status {
+  font-size: 11.5px;
+  border-radius: 999px;
+  padding: 1px 9px;
+}
+.trial__status--ok {
+  background: #dcfce7;
+  color: #15803d;
+}
+.trial__status--fail {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+.trial__status--live {
+  background: #eff6ff;
+  color: #2563eb;
+}
+.trial__source {
+  font-size: 11.5px;
+  color: #b45309;
+  background: #fef3c7;
+  border-radius: 999px;
+  padding: 1px 9px;
+}
+.trial__steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.trial__step {
+  border: 1px solid #ececef;
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 7px 9px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.trial__step--failed {
+  border-color: #fecaca;
+}
+.trial__step-type {
+  font-size: 12px;
+  font-weight: 500;
+  color: #1f2937;
+}
+.trial__step-status {
+  margin-left: auto;
+  font-size: 12px;
+  color: #6b7280;
+}
+.trial__step-summary {
+  margin: 0;
+  width: 100%;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #4b5563;
+  word-break: break-all;
+}
+.trial__step-summary--dim {
+  color: #9ca3af;
+}
+.trial__output {
+  margin: 10px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.trial__output dt {
+  font-size: 12px;
+  color: #9ca3af;
+}
+.trial__output dd {
+  margin: 0;
+  font-size: 12px;
+  word-break: break-all;
 }
 
 .pane {

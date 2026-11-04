@@ -320,6 +320,42 @@ export interface SkillRunItem {
   finished_at: string | null
 }
 
+/** 运行步骤行（节点级状态与摘要；同节点重试多行）。 */
+export interface SkillRunStepItem {
+  node_id: string
+  node_type: string
+  status: string
+  input_summary: string | null
+  output_summary: string | null
+  error: { code: string; message?: string; [key: string]: unknown } | null
+  started_at: string | null
+  finished_at: string | null
+}
+
+/** 运行详情（P07-05 试运行结果视图）。 */
+export interface SkillRunDetail extends SkillRunItem {
+  inputs: Record<string, unknown> | null
+  output: Record<string, unknown> | null
+  error: { code: string; message?: string; [key: string]: unknown } | null
+  snapshot: {
+    skill_id: string | null
+    skill_name: string | null
+    source: string | null
+    revision_no: number | null
+    display_version: string | null
+  }
+  steps: SkillRunStepItem[]
+}
+
+/** 页面发起运行受理结果（202：异步执行）。 */
+export interface CreateSkillRunResult {
+  run_id: string
+  status: string
+  mode: 'formal' | 'trial'
+  source: 'current_revision' | 'draft' | null
+  revision_no: number | null
+}
+
 /** 内容差异的文件行（unified diff 文本，超限截断如实标记）。 */
 export interface SkillDiffFile {
   path: string

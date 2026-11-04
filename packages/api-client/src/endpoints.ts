@@ -3,6 +3,7 @@ import { ApiClient } from './client'
 import type { ApiError } from './client'
 import { CLOSING_EVENT_TYPES } from './contracts'
 import type {
+  CreateSkillRunResult,
   EventEnvelope,
   EventType,
   QueryDatabaseInput,
@@ -12,6 +13,7 @@ import type {
   SkillFileContent,
   SkillListItem,
   SkillRevisionItem,
+  SkillRunDetail,
   SkillRunItem,
   SkillSummary,
   UserQuestion,
@@ -248,6 +250,24 @@ export class UserApi {
   /** 本人该技能的运行列表（新在前；P07-04 执行路径对照）。 */
   skillRuns(skillId: string, limit = 20): Promise<{ runs: SkillRunItem[] }> {
     return this.api.get(`/api/user/skills/${skillId}/runs`, { limit })
+  }
+
+  /** 运行详情（P07-05 试运行结果：输入/输出/错误 + 步骤明细）。 */
+  skillRunDetail(skillId: string, runId: string): Promise<SkillRunDetail> {
+    return this.api.get(`/api/user/skills/${skillId}/runs/${runId}`)
+  }
+
+  /**
+   * 页面发起运行（P07-05 试运行入口）：与对话 run_workflow 同一执行服务；
+   * trial 有草稿固定草稿快照（不改已保存修订）。含 ask_user 节点的流程
+   * 422 拒绝（无回答通道，请在对话中运行）。
+   */
+  createSkillRun(
+    skillId: string,
+    inputs: Record<string, unknown>,
+    mode: 'formal' | 'trial' = 'trial',
+  ): Promise<CreateSkillRunResult> {
+    return this.api.post(`/api/user/skills/${skillId}/runs`, { inputs, mode })
   }
 
   /**
