@@ -118,9 +118,12 @@ def _submit_message(session: Session, *, conversation_id: str, owner_user_id: st
 
     conversation = load_conversation(session, conversation_id,
                                      owner_user_id=owner_user_id, for_update=True)
+    # 只认 conversation_task 本身占会话；子运行（run_workflow 发起）虽带
+    # conversation_id 血缘，但由父任务管辖，不构成会话级串行约束（P06-10）。
     active = session.execute(
         select(Run).where(
             Run.conversation_id == conversation_id,
+            Run.kind == CONVERSATION_RUN_KIND,
             Run.status.in_(ACTIVE_RUN_STATUSES),
         ).order_by(Run.created_at.desc()).limit(1)
     ).scalar_one_or_none()
@@ -286,6 +289,7 @@ def _cancel_locked_run(session: Session, run: Run) -> str:
     session.execute(
         Run.__table__.update().where(Run.id == run.id).values(
             status="cancelled", cancel_requested_at=dt.datetime.utcnow(),
+            waiting_on_run_id=None,  # 终态不再等待任何子运行（P06-10）
             finished_at=dt.datetime.utcnow())
     )
     session.add(RunEvent(
@@ -417,9 +421,11 @@ def question_summary(question: UserQuestion) -> dict:
 
 
 def _active_run(session: Session, conversation_id: str) -> Run | None:
+    """会话的当前对话任务；子运行不在此列（由父任务管辖，P06-10）。"""
     return session.execute(
         select(Run).where(
             Run.conversation_id == conversation_id,
+            Run.kind == CONVERSATION_RUN_KIND,
             Run.status.in_(ACTIVE_RUN_STATUSES),
         ).order_by(Run.created_at.desc()).limit(1)
     ).scalar_one_or_none()

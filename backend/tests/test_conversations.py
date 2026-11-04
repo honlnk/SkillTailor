@@ -810,10 +810,10 @@ def test_stop_landing_during_interrupt_closes_at_waiting_transition(env, saver, 
     holder: dict = {}
     real_executor = agent_runner.make_ask_user_executor()
 
-    def executor_with_cancel(name, arguments):
+    def executor_with_cancel(name, arguments, call_id=""):
         _request_cancel(session, holder["run_id"])  # 停止落在 interrupt 抛出前
         try:
-            return real_executor(name, arguments)  # 正常路径：抛 GraphInterrupt
+            return real_executor(name, arguments, call_id)  # 正常路径：抛 GraphInterrupt
         except GraphInterrupt:
             raise
 

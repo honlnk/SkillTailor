@@ -78,7 +78,7 @@ def test_tool_round_backfills_tool_message_with_matching_id():
     ])
     seen_args: list[str] = []
 
-    def executor(name: str, arguments: str) -> str:
+    def executor(name: str, arguments: str, call_id: str = "") -> str:
         seen_args.append(arguments)
         return json.dumps({"rows": [{"id": 30}]})
 
@@ -112,7 +112,7 @@ def test_parallel_tool_calls_each_get_paired_tool_message():
         AgentTurnResult(ok=True, content="查询完成。"),
     ])
 
-    def executor(name: str, arguments: str) -> str:
+    def executor(name: str, arguments: str, call_id: str = "") -> str:
         resource = json.loads(arguments)["resource"]
         return json.dumps({"resource": resource})
 
@@ -134,7 +134,7 @@ def test_empty_tool_call_id_is_normalized_consistently():
         ]),
         AgentTurnResult(ok=True, content="done"),
     ])
-    state = run_loop(chat, executors={"query_database": lambda n, a: '{"ok": true}'})
+    state = run_loop(chat, executors={"query_database": lambda n, a, c="": '{"ok": true}'})
 
     assistant_call = state["messages"][1]["tool_calls"][0]
     tool_message = state["messages"][2]
@@ -148,7 +148,7 @@ def test_tool_exception_becomes_result_and_loop_continues():
         AgentTurnResult(ok=True, content="工具失败，但我可以回答。"),
     ])
 
-    def executor(name: str, arguments: str) -> str:
+    def executor(name: str, arguments: str, call_id: str = "") -> str:
         raise RuntimeError("数据库不可用")
 
     state = run_loop(chat, executors={"boom": executor})
@@ -165,7 +165,7 @@ def test_unknown_tool_returns_error_result_and_loop_continues():
         AgentTurnResult(ok=True, content="", tool_calls=[tool_call("c1", "nope_tool")]),
         AgentTurnResult(ok=True, content="没有该工具。"),
     ])
-    state = run_loop(chat, executors={"query_database": lambda n, a: "{}"})
+    state = run_loop(chat, executors={"query_database": lambda n, a, c="": "{}"})
 
     assert state["stop_reason"] == STOP_COMPLETED
     payload = json.loads(state["messages"][2]["content"])
@@ -190,7 +190,7 @@ def test_model_round_limit_stops_before_extra_call():
     chat = ScriptedChat([always_tools, always_tools, always_tools])
     state = run_loop(
         chat,
-        executors={"query_database": lambda n, a: "{}"},
+        executors={"query_database": lambda n, a, c="": "{}"},
         limits=AgentLimits(max_model_rounds=2, max_tool_calls=10, total_budget_seconds=60),
     )
 
@@ -209,7 +209,7 @@ def test_tool_call_limit_backfills_paired_error_messages():
     ])
     calls: list[str] = []
 
-    def executor(name: str, arguments: str) -> str:
+    def executor(name: str, arguments: str, call_id: str = "") -> str:
         calls.append(name)
         return "{}"
 
@@ -237,7 +237,7 @@ def test_cancel_check_stops_at_node_boundary():
     def cancel_check() -> bool:
         return cancelled["flag"]
 
-    def executor(name: str, arguments: str) -> str:
+    def executor(name: str, arguments: str, call_id: str = "") -> str:
         cancelled["flag"] = True  # 工具执行后用户点击停止
         return "{}"
 
@@ -259,7 +259,7 @@ def test_state_not_mutated_between_nodes():
     ])
     original_user = {"role": "user", "content": "hi"}
     app = build_agent_graph(
-        chat=chat, tool_executors={"query_database": lambda n, a: "{}"})
+        chat=chat, tool_executors={"query_database": lambda n, a, c="": "{}"})
     state = app.invoke({"messages": [original_user]})
 
     assert original_user == {"role": "user", "content": "hi"}  # 输入消息未被原地修改

@@ -64,9 +64,11 @@ class AgentTurnResult:
     error_message: str | None = None
 
 
-# 注入边界：chat(messages) 同步返回一轮结果；executor(工具名, 参数 JSON 文本) 返回结果 JSON 文本
+# 注入边界：chat(messages) 同步返回一轮结果；executor(工具名, 参数 JSON 文本,
+# 工具调用 ID) 返回结果 JSON 文本——调用 ID 供 run_workflow 等按调用幂等
+# （P06-10：同一调用重放查回原子运行）
 AgentChat = Callable[[list[dict]], AgentTurnResult]
-ToolExecutor = Callable[[str, str], str]
+ToolExecutor = Callable[[str, str, str], str]
 CancelCheck = Callable[[], bool]
 
 
@@ -166,9 +168,9 @@ def _tools_node(
                     {"error": UNKNOWN_TOOL_CODE, "tool": name}, ensure_ascii=False)
             else:
                 try:
-                    content = executor(name, arguments)
+                    content = executor(name, arguments, call["id"])
                 except GraphInterrupt:
-                    raise  # ask_user 等控制流中断必须穿透，不能记为工具失败
+                    raise  # ask_user/run_workflow 等控制流中断必须穿透，不能记为工具失败
                 except Exception as exc:  # 工具失败成为该调用的结果，循环继续
                     content = json.dumps(
                         {"error": TOOL_FAILED_CODE, "detail": str(exc)}, ensure_ascii=False)

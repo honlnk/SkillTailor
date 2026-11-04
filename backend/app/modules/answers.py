@@ -164,6 +164,11 @@ def cancel_run(session: Session, *, run_id: str, owner_user_id: str) -> dict:
         event_type="run_finished", payload={"status": "cancelled"},
     ))
     session.commit()
+    if run.parent_task_id:
+        # P06-11：直接取消子运行（ask 暂停窗口）→ 幂等唤醒等待中的父任务；
+        # 函数级导入避免 answers ↔ skills.runner 循环依赖。
+        from app.modules.skills.runner import child_result_envelope, wake_parent
+        wake_parent(run.parent_task_id, child_result_envelope(run_id))
     return {"status": "cancelled"}
 
 

@@ -16,6 +16,12 @@
   取消（P05-07）：图构建注入 cancel_check（读 runs.cancel_requested_at，
   节点边界检查），STOP_CANCELLED → cancelled；任务执行入口（start/resume）
   与 waiting_user 转换前复查取消请求——停止与提问/恢复竞态时以先落库者为准。
+- 子运行（P06-10/11）：run_workflow 工具按 (父任务, 工具调用 ID) 幂等创建/查回
+  子技能运行并以 interrupt 暂停父任务；父任务停泊 waiting_user + waiting_on_run_id
+  （不占执行槽），子运行终态后经 conversation_resume（child 载荷）幂等唤醒——
+  停泊判定在父行锁下复查子运行终态：已终态则父任务内联恢复（竞态：唤醒任务
+  让位 parent_active），未终态才停泊；子运行成功/失败/取消都以终态信封回填
+  原工具调用，运行 ID 与调度成功不解释为业务执行成功。
 - 已知取舍：多工具并行 ask_user 一次产生多个待回答问题不在本期范围（工具说明
   已约束一次只问一件事）；计量 step_ref=agent-round-N 以单次任务执行为周期计数，
   start/resume 任务的轮次各自从 1 起，task_ref=run_id 保证计量行归属不混淆。
@@ -41,11 +47,13 @@ from app.modules.agent import (
 from app.modules.agent.tools import (
     ASK_TOOL,
     QUERY_TOOL,
+    RUN_WORKFLOW_TOOL,
     build_system_prompt,
     build_tool_schemas,
     make_ask_user_executor,
     make_metered_chat,
     make_query_executor,
+    make_run_workflow_executor,
 )
 from app.modules.conversations.models import Conversation, ConversationMessage
 from app.modules.models.model_entry import CallContext
@@ -102,7 +110,7 @@ chat_factory = _default_chat_factory
 
 
 def _pending_interrupts(app, config) -> list[dict]:
-    """checkpoint 当前待恢复的 interrupt 载荷（ask_user 的问题描述）。"""
+    """checkpoint 当前待恢复的 interrupt 载荷（ask_user 问题 / run_workflow 子运行）。"""
     snapshot = app.get_state(config)
     if not snapshot.next:
         return []
@@ -113,6 +121,16 @@ def _pending_interrupts(app, config) -> list[dict]:
             if isinstance(value, dict):
                 payloads.append(value)
     return payloads
+
+
+def _question_payloads(pending: list[dict]) -> list[dict]:
+    """ask_user 的 interrupt 载荷（带 question 键）。"""
+    return [p for p in pending if "question" in p]
+
+
+def _child_payloads(pending: list[dict]) -> list[dict]:
+    """run_workflow 的 interrupt 载荷（带 child_run_id 键，无 question 键）。"""
+    return [p for p in pending if "child_run_id" in p]
 
 
 def ensure_question_row(run_id: str, *, owner_user_id: str, payload: dict) -> str:
@@ -248,6 +266,8 @@ def _build_app(saver, *, run: Run, actor: ActorScope):
         tool_executors={
             QUERY_TOOL: make_query_executor(actor),
             ASK_TOOL: make_ask_user_executor(),  # 执行器零数据库副作用
+            RUN_WORKFLOW_TOOL: make_run_workflow_executor(  # P06-10 幂等子运行
+                actor, parent_run_id=run.id, conversation_id=run.conversation_id),
         },
         saver=saver,
         cancel_check=lambda: _cancel_requested(run.id),  # P05-07 节点边界
@@ -255,14 +275,18 @@ def _build_app(saver, *, run: Run, actor: ActorScope):
 
 
 def _initial_state(session: Session, run: Run, actor: ActorScope) -> AgentState:
-    """初始消息 = 系统说明 + 会话历史（本运行之前的消息）+ 本轮用户输入。"""
+    """初始消息 = 系统说明（含可用技能列表）+ 会话历史 + 本轮用户输入。"""
+    from app.modules.skills.prompt import skills_prompt
+
     history = session.execute(
         select(ConversationMessage)
         .where(ConversationMessage.conversation_id == run.conversation_id,
                ConversationMessage.run_id != run.id)
         .order_by(ConversationMessage.id)
     ).scalars().all()
-    messages: list[dict] = [{"role": "system", "content": build_system_prompt(actor)}]
+    system = build_system_prompt(
+        actor, skills_prompt=skills_prompt(session, owner_user_id=run.owner_user_id))
+    messages: list[dict] = [{"role": "system", "content": system}]
     messages.extend({"role": m.role, "content": m.content} for m in history)
     messages.append({"role": "user", "content": run.inputs["user_text"]})
     return AgentState(messages=messages, model_rounds=0, tool_calls_made=0)
@@ -355,25 +379,91 @@ def _consume_finished(run_id: str, values: dict) -> dict:
     return {"run_id": run_id, "status": "failed", "error": {"code": code}}
 
 
+def _emit_child_started(run_id: str, payload: dict) -> None:
+    """父任务停泊等待子运行时发布 tool_started（子运行关联事件，幂等）。"""
+    child_run_id = payload.get("child_run_id")
+    if not event_exists(run_id, "tool_started", child_run_id=child_run_id):
+        emit_event(run_id, "tool_started", run_id=run_id, payload={
+            "tool": RUN_WORKFLOW_TOOL, "child_run_id": child_run_id,
+            "skill_id": payload.get("skill_id"), "call_id": payload.get("call_id"),
+        })
+
+
+def _park_or_inline_child(app, config, run_id: str, payload: dict) -> tuple[str, str | None]:
+    """run_workflow interrupt 的停泊判定（父行锁下；P06-10/11）。
+
+    竞态关闭：与子唤醒任务都先抢父行锁——
+    - 子运行未终态：停泊 waiting_user + waiting_on_run_id（不占执行槽），
+      唤醒责任交给子运行终态入队的 wake 任务；
+    - 子运行已终态：抢占恢复权，父任务置 running（清等待指针）并内联
+      Command(resume=终态信封)，不再依赖 wake 任务（wake 到场时发现
+      interrupt 已消费让位 parent_active）；
+    - 父任务已终态（任务重放窗口）：不推进，返回终态。
+    返回 ("parked"|"resumed"|"terminal", 终态时的状态)。
+    """
+    from app.modules.skills.runner import child_result_envelope
+
+    child_run_id = payload["child_run_id"]
+    session = _session_factory()
+    try:
+        parent = session.execute(
+            select(Run).where(Run.id == run_id).with_for_update()
+        ).scalar_one()
+        if parent.status in TERMINAL_STATUSES:
+            status = parent.status
+            session.commit()
+            return "terminal", status
+        child = session.get(Run, child_run_id)
+        if child is None or child.status not in TERMINAL_STATUSES:
+            session.execute(
+                update(Run).where(Run.id == run_id).values(
+                    status="waiting_user", waiting_on_run_id=child_run_id))
+            session.commit()
+            _emit_child_started(run_id, payload)
+            return "parked", None
+        session.execute(
+            update(Run).where(Run.id == run_id).values(
+                status="running", waiting_on_run_id=None))
+        session.commit()
+    finally:
+        session.close()
+    app.invoke(Command(resume=child_result_envelope(child_run_id)), config)
+    return "resumed", None
+
+
 def _after_invoke(app, config, run_id: str, owner_user_id: str) -> dict:
-    """invoke 之后：再停 interrupt → 问题落库 + waiting_user；否则按终态收敛。
+    """invoke 之后循环收敛：ask → 问题落库 + waiting_user；run_workflow →
+    停泊或内联恢复（内联后继续推进图）；图结束 → 按 stop_reason 终态收敛。
 
     停止竞态关闭（P05-07）：停止请求可能落在最后一次模型调用期间（节点边界
     检查已过）——转入 waiting_user 前复查取消请求，命中则不留下开放问题，
     直接终态取消。
     """
-    snapshot = app.get_state(config)
-    if snapshot.next:
+    while True:
+        snapshot = app.get_state(config)
+        if not snapshot.next:
+            return _consume_finished(run_id, snapshot.values or {})
         if _cancel_requested(run_id):
             _finalize_cancelled(run_id)
             return {"run_id": run_id, "status": "cancelled"}
         pending = _pending_interrupts(app, config)
-        if not pending:
-            raise RuntimeError("停在 interrupt 但缺少问题载荷")
-        _persist_pending_questions(run_id, owner_user_id, pending)
-        set_run(run_id, status="waiting_user")
-        return {"run_id": run_id, "status": "waiting_user"}
-    return _consume_finished(run_id, snapshot.values or {})
+        questions = _question_payloads(pending)
+        children = _child_payloads(pending)
+        if questions:
+            _persist_pending_questions(run_id, owner_user_id, questions)
+            set_run(run_id, status="waiting_user")
+            return {"run_id": run_id, "status": "waiting_user"}
+        if children:
+            outcome, terminal_status = _park_or_inline_child(
+                app, config, run_id, children[0])
+            if outcome == "parked":
+                return {"run_id": run_id, "status": "waiting_user",
+                        "waiting_on_run_id": children[0]["child_run_id"]}
+            if outcome == "terminal":
+                return {"run_id": run_id, "status": terminal_status,
+                        "replayed": True}
+            continue  # 内联恢复成功：图已推进，继续收敛
+        raise RuntimeError("停在 interrupt 但缺少问题/子运行载荷")
 
 
 # ---------------------------------------------------------------- 任务执行
@@ -405,14 +495,28 @@ def start_conversation_run(saver, session: Session, run_id: str) -> dict:
     app = _build_app(saver, run=run, actor=actor)
     config = _thread_config(run_id)
     pending = _pending_interrupts(app, config)
-    if pending:  # 上次执行已停在 ask：问题行先行收敛，再置 waiting_user
+    if pending:
         owner_user_id = run.owner_user_id
         # 先结束本事务释放 run 行锁：问题行落库经独立会话，FK 需要父行共享锁，
         # 持锁插入会自锁等待至 innodb_lock_wait_timeout（50s，实测验证）
         session.commit()
-        _persist_pending_questions(run_id, owner_user_id, pending)
-        set_run(run_id, status="waiting_user")
-        return {"run_id": run_id, "status": "waiting_user", "recovered": True}
+        questions = _question_payloads(pending)
+        if questions:  # 上次执行已停在 ask：问题行先行收敛，再置 waiting_user
+            _persist_pending_questions(run_id, owner_user_id, questions)
+            set_run(run_id, status="waiting_user")
+            return {"run_id": run_id, "status": "waiting_user", "recovered": True}
+        # 上次执行停在 run_workflow（崩溃窗口：停泊判定未完成或 wake 任务丢失）：
+        # 复用同一停泊判定——子运行已终态则内联恢复继续收敛
+        children = _child_payloads(pending)
+        if not children:
+            raise RuntimeError("停在 interrupt 但缺少问题/子运行载荷")
+        outcome, terminal_status = _park_or_inline_child(
+            app, config, run_id, children[0])
+        if outcome == "parked":
+            return {"run_id": run_id, "status": "waiting_user", "recovered": True}
+        if outcome == "terminal":
+            return {"run_id": run_id, "status": terminal_status, "replayed": True}
+        return _after_invoke(app, config, run_id, owner_user_id)
     values = app.get_state(config).values or {}
     if values.get("stop_reason"):  # 图已完成未落库：收敛终态
         session.commit()
@@ -450,8 +554,13 @@ def execute_conversation_resume_job(saver, session: Session, job) -> str:
     崩溃窗口对账：Run 处于 running 说明上次恢复执行被中断——checkpoint 仍有
     与问题一致的待恢复 interrupt 则幂等重放 resume；答案已消费则按图进度收敛
     或续跑（resolved 事件按"答案已消费"补发，幂等）。
+
+    子运行唤醒（P06-10/11）：载荷带 child 键（子运行终态信封）时走
+    _execute_child_wake_job——父任务停泊等待子运行的恢复路径。
     """
     payload = json.loads(job.payload)
+    if "child" in payload:
+        return _execute_child_wake_job(saver, session, payload)
     run_id: str = payload["run_id"]
     question_id: str = payload["question_id"]
     answer: str = payload["answer"]
@@ -516,5 +625,62 @@ def execute_conversation_resume_job(saver, session: Session, job) -> str:
         return "executed"
     _reset_segment_clock(app, config)
     app.invoke(None, config)  # 图停在中途：从 checkpoint 续跑
+    outcome = _after_invoke(app, config, run_id, run.owner_user_id)
+    return "waiting_user" if outcome["status"] == "waiting_user" else "executed"
+
+
+def _execute_child_wake_job(saver, session: Session, payload: dict) -> str:
+    """子运行终态唤醒父任务（P06-10/11）。
+
+    父行锁下判定（与父任务的停泊判定互斥串行化）：
+    - waiting_user 且待恢复 interrupt 与目标子运行一致 → 消费信封恢复推进；
+    - running 且 interrupt 仍指向该子运行 → 上次唤醒执行被中断的崩溃窗口，
+      幂等重放恢复；interrupt 已被父任务内联消费 → 让位（parent_active）；
+    - 终态 → 空转（already_done）。
+    """
+    from app.modules.skills.runner import child_result_envelope
+
+    run_id: str = payload["run_id"]
+    child_run_id: str = payload["child"]["child_run_id"]
+
+    run = session.execute(
+        select(Run).where(Run.id == run_id).with_for_update()).scalar_one()
+    if run.status in TERMINAL_STATUSES:
+        session.commit()
+        return "already_done"
+    if run.cancel_requested_at is not None:
+        session.commit()
+        _finalize_cancelled(run_id)
+        return "cancelled"
+    if run.status not in ("waiting_user", "running"):
+        session.commit()
+        return "parent_active"  # 父任务尚未推进到等待点：唤醒早到，防御性让位
+
+    actor = get_actor_scope(run.owner_user_id)
+    if actor is None:
+        fail_run_with_error(session, run_id, code="actor_unavailable",
+                            payload={"child_run_id": child_run_id})
+        session.commit()
+        return "actor_unavailable"
+
+    app = _build_app(saver, run=run, actor=actor)
+    config = _thread_config(run_id)
+    matched = any(p.get("child_run_id") == child_run_id
+                  for p in _child_payloads(_pending_interrupts(app, config)))
+    if run.status == "waiting_user" and not matched:
+        # fail-closed：停泊等待的子运行与唤醒目标不一致——不允许恢复
+        fail_run_with_error(session, run_id, code="invalid_interrupt",
+                            payload={"child_run_id": child_run_id})
+        session.commit()
+        return "invalid_interrupt"
+    if run.status == "running" and not matched:
+        session.commit()
+        return "parent_active"  # 父任务自身持有推进权（停泊竞态父方抢先恢复）
+
+    session.execute(update(Run).where(Run.id == run_id).values(
+        status="running", waiting_on_run_id=None))
+    session.commit()
+    _reset_segment_clock(app, config)
+    app.invoke(Command(resume=child_result_envelope(child_run_id)), config)
     outcome = _after_invoke(app, config, run_id, run.owner_user_id)
     return "waiting_user" if outcome["status"] == "waiting_user" else "executed"

@@ -31,6 +31,7 @@ from app.modules.agent.loop import (
 from app.modules.agent.tools import (
     ASK_TOOL,
     QUERY_TOOL,
+    RUN_WORKFLOW_TOOL,
     build_system_prompt,
     build_tool_schemas,
     make_ask_user_executor,
@@ -56,7 +57,7 @@ TEMPLATE_IDS = (
 
 def test_tool_schemas_match_catalog():
     schemas = {t["function"]["name"]: t for t in build_tool_schemas()}
-    assert set(schemas) == {QUERY_TOOL, ASK_TOOL}
+    assert set(schemas) == {QUERY_TOOL, ASK_TOOL, RUN_WORKFLOW_TOOL}
 
     query_params = schemas[QUERY_TOOL]["function"]["parameters"]
     assert query_params["required"] == ["resource"]
@@ -70,6 +71,12 @@ def test_tool_schemas_match_catalog():
     ask_params = schemas[ASK_TOOL]["function"]["parameters"]
     assert ask_params["required"] == ["question"]
     assert ask_params["additionalProperties"] is False
+
+    # run_workflow（P06-10）：技能 ID + 输入必选；mode 限 formal/trial
+    workflow_params = schemas[RUN_WORKFLOW_TOOL]["function"]["parameters"]
+    assert workflow_params["required"] == ["skill_id", "inputs"]
+    assert workflow_params["additionalProperties"] is False
+    assert workflow_params["properties"]["mode"]["enum"] == ["formal", "trial"]
 
 
 def test_resource_prompt_clipped_by_scope():

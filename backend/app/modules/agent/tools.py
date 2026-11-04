@@ -37,11 +37,13 @@ from app.modules.tools.query_database import (
 
 QUERY_TOOL = "query_database"
 ASK_TOOL = "ask_user"
+RUN_WORKFLOW_TOOL = "run_workflow"
 DEFAULT_DATASOURCE = "demo-business"
 
 INVALID_ARGUMENTS = "invalid_arguments"
 MISSING_QUESTION = "missing_question"
 INVALID_CHOICES = "invalid_choices"
+MISSING_SKILL_ID = "missing_skill_id"
 
 
 def _out(payload: dict) -> str:
@@ -132,9 +134,44 @@ def _ask_user_tool_schema() -> dict:
     }
 
 
+def _run_workflow_tool_schema() -> dict:
+    return {
+        "type": "function",
+        "function": {
+            "name": RUN_WORKFLOW_TOOL,
+            "description": (
+                "运行一个已保存的个人技能（固定流程）：按技能定义执行查询、分支"
+                "与提问，返回该技能运行的最终输出或错误。技能内容在启动时锁定，"
+                "返回的运行状态是业务执行结果；等待期间该调用会暂停，直到子运行"
+                "成功、失败或取消后回填结果。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "skill_id": {
+                        "type": "string",
+                        "description": "技能 ID（见系统说明的可用技能列表）",
+                    },
+                    "inputs": {
+                        "type": "object",
+                        "description": "技能输入，须符合该技能声明的输入结构",
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["formal", "trial"],
+                        "description": "formal=正式运行（默认）；trial=试运行（草稿快照）",
+                    },
+                },
+                "required": ["skill_id", "inputs"],
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
 def build_tool_schemas() -> list[dict]:
     """agent 可用的工具 Schema（OpenAI function 格式，传给模型入口）。"""
-    return [_query_tool_schema(), _ask_user_tool_schema()]
+    return [_query_tool_schema(), _ask_user_tool_schema(), _run_workflow_tool_schema()]
 
 
 # ---------------------------------------------------------------- 资源说明
@@ -166,13 +203,14 @@ def build_resource_prompt(actor: ActorScope) -> str:
     return "\n".join(lines)
 
 
-def build_system_prompt(actor: ActorScope) -> str:
+def build_system_prompt(actor: ActorScope, skills_prompt: str = "") -> str:
     return (
         "你是业务数据助手。回答必须基于 query_database 的真实查询结果："
         "查不到就说查不到，绝不编造数据或字段值。用户请求缺少必要参数（如订单号）、"
         "或在多种做法之间需要用户选择时，用 ask_user 提问，不要假设。"
         "查询结果为空时如实说明可能是无数据或超出授权范围。\n\n"
         + build_resource_prompt(actor)
+        + ("\n\n" + skills_prompt if skills_prompt else "")
     )
 
 
@@ -182,7 +220,7 @@ def build_system_prompt(actor: ActorScope) -> str:
 def make_query_executor(actor: ActorScope) -> ToolExecutor:
     """query_database 执行器：结构化错误回填为该调用的结果，不抛出终止循环。"""
 
-    def executor(name: str, arguments: str) -> str:
+    def executor(name: str, arguments: str, call_id: str = "") -> str:
         try:
             args = json.loads(arguments or "{}")
         except json.JSONDecodeError:
@@ -219,7 +257,7 @@ def make_ask_user_executor(
     on_question 在重放路径会再次被调用，钩子必须幂等（先查后写，同题不重复落库）。
     """
 
-    def executor(name: str, arguments: str) -> str:
+    def executor(name: str, arguments: str, call_id: str = "") -> str:
         try:
             args = json.loads(arguments or "{}")
         except json.JSONDecodeError:
@@ -241,6 +279,54 @@ def make_ask_user_executor(
             on_question(payload)
         answer = interrupt(payload)
         return _out({"answer": answer})
+
+    return executor
+
+
+def make_run_workflow_executor(
+    actor: ActorScope,
+    *,
+    parent_run_id: str,
+    conversation_id: str | None = None,
+) -> ToolExecutor:
+    """run_workflow 执行器（P06-10/11）：按工具调用幂等键创建或查回子运行，
+    interrupt 暂停父任务等子运行终态，最终结果（成功输出/失败错误/取消）作为
+    本调用的结果回填——运行 ID 与调度成功不是业务执行成功。
+
+    - 幂等键 = (父任务, 工具调用 ID)：同一调用重放（Worker 崩溃/任务重试/图
+      节点重放）查回原子运行，不创建第二个子运行；
+    - 创建被拒（技能停用/不存在/输入不合法/他人技能）返回结构化错误作为该
+      调用的结果，循环继续；
+    - interrupt 载荷带 child_run_id（无 question 键，与 ask_user 的等待区分）；
+      恢复值是子运行终态信封，原样回填给模型。
+    """
+
+    def executor(name: str, arguments: str, call_id: str = "") -> str:
+        from app.modules.skills import runner as skill_runner
+
+        try:
+            args = json.loads(arguments or "{}")
+        except json.JSONDecodeError:
+            return _out({"error": INVALID_ARGUMENTS, "detail": "参数不是合法 JSON"})
+        if not isinstance(args, dict):
+            return _out({"error": INVALID_ARGUMENTS, "detail": "参数必须是对象"})
+        skill_id = str(args.get("skill_id") or "").strip()
+        if not skill_id:
+            return _out({"error": MISSING_SKILL_ID, "detail": "缺少 skill_id"})
+        inputs = args.get("inputs")
+        if not isinstance(inputs, dict):
+            return _out({"error": INVALID_ARGUMENTS, "detail": "inputs 必须是对象"})
+        mode = args.get("mode") or "formal"
+        child, error = skill_runner.find_or_create_child_run(
+            actor_user_id=actor.user, parent_run_id=parent_run_id,
+            conversation_id=conversation_id, parent_call_key=call_id,
+            skill_id=skill_id, inputs=inputs, mode=mode)
+        if error is not None:
+            return _out(error)  # 创建被拒：错误也是该调用的结果，不终止循环
+        interrupt({"child_run_id": child.id, "skill_id": skill_id,
+                   "call_id": call_id})
+        # 到这里说明恢复值已送达：wake 任务按子运行终态构造信封回填
+        return _out(skill_runner.child_result_envelope(child.id))
 
     return executor
 

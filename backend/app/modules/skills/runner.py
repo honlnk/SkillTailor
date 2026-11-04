@@ -99,6 +99,10 @@ class SkillRunError(RuntimeError):
         return body
 
 
+class SkillRunCancelled(RuntimeError):
+    """节点边界发现取消请求：收敛 cancelled（不是失败）。"""
+
+
 def _new_session() -> Session:
     return get_session_factory()()
 
@@ -180,13 +184,18 @@ def _build_snapshot(skill: models.Skill, *, files: dict[str, str],
 
 
 def create_skill_run(session: Session, *, actor_user_id: str, skill_id: str,
-                     inputs: Any, mode: str = "formal") -> Run:
+                     inputs: Any, mode: str = "formal",
+                     parent_task_id: str | None = None,
+                     parent_call_key: str | None = None,
+                     conversation_id: str | None = None) -> Run:
     """创建技能运行并入队执行任务（同事务；提交由调用方负责）。
 
     - formal：锁定当前修订（快照文件集与修订哈希一致）；
     - trial：有草稿跑草稿快照（不改已保存修订），无草稿跑当前修订；
     - 新运行（含试运行）要求技能处于 enabled；
-    - 输入按流程 inputs_schema 校验，不合法拒绝创建。
+    - 输入按流程 inputs_schema 校验，不合法拒绝创建；
+    - parent_task_id/parent_call_key/conversation_id：对话任务经 run_workflow
+      工具发起时记录父子关联（调用幂等键由 (父任务, 调用 ID) 唯一约束兜底）。
     """
     if mode not in ("formal", "trial"):
         raise SkillRunRejected("mode 只允许 formal/trial")
@@ -219,6 +228,8 @@ def create_skill_run(session: Session, *, actor_user_id: str, skill_id: str,
     run = Run(
         id=uuid.uuid4().hex, kind=RUN_KIND, status="queued", mode=mode,
         owner_user_id=actor_user_id,
+        parent_task_id=parent_task_id, parent_call_key=parent_call_key,
+        conversation_id=conversation_id,
         skill_revision_id=rev.id if rev else None,
         content_hash=snapshot.content_hash,
         inputs=inputs, skill_snapshot=snapshot.as_json(), executed_path=[])
@@ -229,6 +240,116 @@ def create_skill_run(session: Session, *, actor_user_id: str, skill_id: str,
         payload=json.dumps({"run_id": run.id}, ensure_ascii=False),
         run_id=run.id, idempotency_key=f"skill-run:{run.id}")
     return run
+
+
+# ---------------------------------------------------------------- 父子关联（P06-10/11）
+
+
+def find_or_create_child_run(session: Session | None = None, *,
+                              actor_user_id: str, parent_run_id: str,
+                              conversation_id: str | None,
+                              parent_call_key: str, skill_id: str,
+                              inputs: Any, mode: str = "formal") -> tuple[Run | None, dict | None]:
+    """按 (父任务, 工具调用 ID) 查回或创建子运行。
+
+    同一工具调用重放（Worker 崩溃/任务重试/图节点重放）查回原子运行，不创建
+    第二个子运行。创建被拒返回 (None, 错误信封)；成功返回 (子运行, None)。
+    """
+    from app.infrastructure.db import get_session_factory
+
+    own = session is None
+    session = session or get_session_factory()()
+    try:
+        existing = session.execute(
+            select(Run).where(
+                Run.parent_task_id == parent_run_id,
+                Run.parent_call_key == parent_call_key)
+        ).scalar_one_or_none()
+        if existing is not None:
+            if own:
+                session.commit()
+            return existing, None
+        try:
+            child = create_skill_run(
+                session, actor_user_id=actor_user_id, skill_id=skill_id,
+                inputs=inputs, mode=mode, parent_task_id=parent_run_id,
+                parent_call_key=parent_call_key, conversation_id=conversation_id)
+            if own:
+                session.commit()
+            return child, None
+        except IntegrityError:
+            # 并发重放：唯一约束兜底，查回已存在的原子运行
+            session.rollback()
+            existing = session.execute(
+                select(Run).where(
+                    Run.parent_task_id == parent_run_id,
+                    Run.parent_call_key == parent_call_key)
+            ).scalar_one_or_none()
+            if existing is not None:
+                return existing, None
+            raise
+    except AppError as exc:
+        session.rollback()
+        return None, {"error": exc.code, "message": exc.message}
+    finally:
+        if own:
+            session.close()
+
+
+def child_result_envelope(child_run_id: str) -> dict:
+    """子运行终态信封：回填原工具调用的最终结果（成功输出/失败错误/取消）。
+
+    运行 ID 与调度成功不是业务执行成功——信封始终携带明确的 status。
+    """
+    session = _new_session()
+    try:
+        run = session.get(Run, child_run_id)
+        if run is None:
+            return {"child_run_id": child_run_id, "status": "failed",
+                    "error": {"code": "child_run_missing"}}
+        envelope: dict[str, Any] = {"child_run_id": run.id, "status": run.status}
+        if run.status == "succeeded":
+            envelope["output"] = run.output
+        elif run.status == "failed":
+            envelope["error"] = run.error or {"code": "unknown"}
+        return envelope
+    finally:
+        session.close()
+
+
+def wake_parent(parent_run_id: str, child_envelope: dict) -> None:
+    """子运行终态后幂等唤醒父任务（conversation_resume 子运行载荷）。
+
+    父任务已终态时恢复任务自然空转（already_done）；幂等键保证重复终态
+    收敛（如崩溃重放）不重复入队。
+    """
+    session = _new_session()
+    try:
+        enqueue_job_in_tx(
+            session, kind="conversation_resume",
+            payload=json.dumps({"run_id": parent_run_id, "child": child_envelope},
+                               ensure_ascii=False),
+            run_id=parent_run_id,
+            idempotency_key=f"child-wake:{child_envelope['child_run_id']}")
+        session.commit()
+    except IntegrityError:
+        session.rollback()  # 唤醒任务已在队列：幂等
+    finally:
+        session.close()
+
+
+def _wake_parent_if_any(run_id: str) -> None:
+    """运行收敛终态后，若为子运行则唤醒父任务。"""
+    session = _new_session()
+    try:
+        run = session.get(Run, run_id)
+        if run is not None and run.parent_task_id:
+            parent_id = run.parent_task_id
+        else:
+            return
+    finally:
+        session.close()
+    wake_parent(parent_id, child_result_envelope(run_id))
 
 
 # ---------------------------------------------------------------- 图编译
@@ -327,8 +448,11 @@ def _summary(value: Any, limit: int = 400) -> str:
 
 
 def _guard_step(ctx: RunContext, nid: str, node_type: str, fn):
-    """节点守卫：running 先落行；SkillRunError 收敛为 failed 步骤（错误码随行）。"""
+    """节点守卫：running 先落行；取消收敛 cancelled（不是失败）；
+    SkillRunError 收敛为 failed 步骤（错误码随行）。"""
     def wrapper(state: SkillRunState) -> SkillRunState:
+        if _cancel_requested(ctx.run_id):
+            raise SkillRunCancelled()
         record_step(ctx.run_id, nid, node_type, "running")
         try:
             return fn(state)
@@ -635,7 +759,48 @@ def _finalize(run_id: str, values: dict) -> dict:
     if not event_exists(run_id, "run_finished", status="succeeded"):
         emit_event(run_id, "run_finished", run_id=run_id,
                    payload={"status": "succeeded"})
+    _wake_parent_if_any(run_id)
     return {"run_id": run_id, "status": "succeeded", "output": final}
+
+
+def _cancel_requested(run_id: str) -> bool:
+    session = _new_session()
+    try:
+        return session.execute(
+            select(Run.cancel_requested_at).where(Run.id == run_id)
+        ).scalar_one_or_none() is not None
+    finally:
+        session.close()
+
+
+def _finalize_cancelled(run_id: str, app=None) -> dict:
+    """收敛 cancelled（节点边界发现取消请求）：不是失败，不伪造输出。
+
+    终态幂等（已终态不重复收敛）；未完成问题作废；子运行需唤醒父任务
+    （唤醒入队带幂等键，重复调用安全）。
+    """
+    session = _new_session()
+    try:
+        run = session.execute(
+            select(Run).where(Run.id == run_id).with_for_update()).scalar_one()
+        if run.status not in ("succeeded", "failed", "cancelled"):
+            if app is not None:
+                _persist_path(run_id, _graph_values(app, run_id))
+            for question in session.execute(
+                    select(UserQuestion).where(
+                        UserQuestion.run_id == run_id,
+                        UserQuestion.status == "open")).scalars():
+                question.status = "cancelled"
+            run.status, run.finished_at = "cancelled", func.now()
+            session.commit()
+            emit_event(run_id, "run_finished", run_id=run_id,
+                       payload={"status": "cancelled"})
+        else:
+            session.commit()
+    finally:
+        session.close()
+    _wake_parent_if_any(run_id)
+    return {"run_id": run_id, "status": "cancelled"}
 
 
 def _fail(run_id: str, app, exc: SkillRunError) -> dict:
@@ -648,6 +813,7 @@ def _fail(run_id: str, app, exc: SkillRunError) -> dict:
         session.commit()
     finally:
         session.close()
+    _wake_parent_if_any(run_id)
     return {"run_id": run_id, "status": "failed", "error": exc.as_error()}
 
 
@@ -670,7 +836,8 @@ def _after_invoke(run_id: str, app) -> dict:
 
 def _invoke_and_settle(app, run_id: str, *, resume: Any = None,
                        fresh: SkillRunState | None = None) -> dict:
-    """一次图推进并收敛；SkillRunError 已收敛为 failed（不向 Worker 逃逸）。"""
+    """一次图推进并收敛；SkillRunError → failed、取消 → cancelled
+    （都不向 Worker 逃逸为崩溃任务）。"""
     try:
         if resume is not None:
             app.invoke(Command(resume=resume), _thread_config(run_id))
@@ -680,6 +847,8 @@ def _invoke_and_settle(app, run_id: str, *, resume: Any = None,
             app.invoke(None, _thread_config(run_id))  # 中途崩溃后的续跑
     except SkillRunError as exc:
         return _fail(run_id, app, exc)
+    except SkillRunCancelled:
+        return _finalize_cancelled(run_id, app)
     return _after_invoke(run_id, app)
 
 
@@ -706,6 +875,11 @@ def execute_skill_run_job(saver, session: Session, job) -> dict:
         fail_run_with_error(session, run_id, code=exc.code, payload=exc.as_error())
         session.commit()
         return {"run_id": run_id, "status": "failed", "error": exc.as_error()}
+
+    if run.cancel_requested_at is not None:
+        # 崩溃窗口补偿：取消请求已落但节点边界还没收敛（先释放行锁再收敛）
+        session.commit()
+        return _finalize_cancelled(run_id, app)
 
     payloads = _pending_payloads(app, run_id)
     if payloads:
@@ -771,6 +945,11 @@ def execute_skill_resume_job(saver, session: Session, job) -> str:
         return "cancelled"
     if run.status == "failed":
         return "failed_noop"
+    if run.cancel_requested_at is not None:
+        # 取消请求已落：不消费答案，收敛 cancelled（崩溃窗口补偿）
+        session.commit()
+        _finalize_cancelled(run_id)
+        return "cancelled"
     if get_actor_scope(run.owner_user_id) is None:
         fail_run_with_error(session, run_id, code="actor_unavailable",
                             payload={"question_id": question_id})

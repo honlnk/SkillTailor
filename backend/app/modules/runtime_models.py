@@ -35,6 +35,8 @@ class Run(Base):
     owner_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     conversation_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     parent_task_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    """父任务内触发本子运行的工具调用 ID（P06-10 幂等键的一半，与父任务唯一）。"""
+    parent_call_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
     """父任务等待的子运行（调度依赖，不新增对外状态）。"""
     waiting_on_run_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("runs.id"), nullable=True)
     skill_revision_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
@@ -58,6 +60,8 @@ class Run(Base):
     __table_args__ = (
         Index("ix_runs_status_owner", "status", "owner_user_id"),
         Index("ix_runs_conversation", "conversation_id"),
+        UniqueConstraint("parent_task_id", "parent_call_key",
+                         name="uq_runs_parent_call"),
     )
 
 
