@@ -54,6 +54,8 @@ const switchError = ref('')
 const testingRevisionId = ref('')
 const testResult = ref<AdminConnectionTestResult | null>(null)
 const testError = ref('')
+// 被测修订上下文（P09-02：结果卡片标明测的是哪个 Provider 的哪个修订）
+const testSubject = ref('')
 
 // 用量与费用视图已拆分至 UsageView（P09-01 独立模块页）
 
@@ -105,8 +107,8 @@ async function saveConfigRevision() {
       note: configForm.value.note || null,
       ...(configForm.value.api_key ? { api_key: configForm.value.api_key } : {}),
     })
-    configSaved.value = `已保存修订 #${resp.revision.revision_no}（不自动切换；${
-      resp.revision.has_api_key ? `Key 指纹 ${resp.revision.key_fingerprint ?? '—'}` : '未保存 Key'}）`
+    configSaved.value = `已保存修订 #${resp.revision.revision_no}（不自动切换，旧任务保持原配置；${
+      resp.revision.has_api_key ? `Key 指纹 ${resp.revision.key_fingerprint ?? '—'}` : '该修订未保存 Key'}）`
     configForm.value.api_key = ''
     await loadAll()
   } catch (exc) {
@@ -136,7 +138,7 @@ async function savePriceRevision() {
             cache_miss_price: priceForm.value.cache_miss_price || null,
           }),
     })
-    priceSaved.value = `已保存价格修订 #${resp.price_revision.revision_no}（不自动切换；历史计量金额不变）`
+    priceSaved.value = `已保存价格修订 #${resp.price_revision.revision_no}（不自动切换，旧任务保持原配置；历史计量金额不变）`
     await loadAll()
   } catch (exc) {
     priceError.value = exc instanceof ApiError ? exc.message : '保存失败'
@@ -186,6 +188,7 @@ async function runTest(provider: AdminProviderView, revision: AdminProviderRevis
   testingRevisionId.value = revision.revision_id
   testError.value = ''
   testResult.value = null
+  testSubject.value = `${provider.name} 修订 #${revision.revision_no}（${revision.model}）`
   try {
     testResult.value = await adminApi.runConnectionTest(provider.provider_id, {
       revision_id: revision.revision_id,
@@ -201,6 +204,12 @@ async function runTest(provider: AdminProviderView, revision: AdminProviderRevis
 function trimPrice(value?: string | null): string {
   if (value === null || value === undefined || value === '') return '—'
   return value.includes('.') ? value.replace(/0+$/, '').replace(/\.$/, '') : value
+}
+
+/** ISO 时间 → 本地可读（页内统一格式，与 UsageView 一致）。 */
+function fmtTime(iso?: string | null): string {
+  if (!iso) return '—'
+  return iso.replace('T', ' ').slice(0, 19)
 }
 
 onMounted(loadAll)
@@ -248,7 +257,7 @@ onMounted(loadAll)
             <h3 class="pv-subsection">配置修订</h3>
             <table class="pv-table">
               <thead>
-                <tr><th>#</th><th>Base URL</th><th>模型</th><th>超时/重试</th><th>Key</th><th>备注</th><th>操作</th></tr>
+                <tr><th>#</th><th>Base URL</th><th>模型</th><th>超时/重试</th><th>Key</th><th>备注</th><th>创建时间</th><th>操作</th></tr>
               </thead>
               <tbody>
                 <tr v-for="r in p.config_revisions" :key="r.revision_id">
@@ -258,6 +267,7 @@ onMounted(loadAll)
                   <td>{{ r.timeout_ms / 1000 }}s / {{ r.max_retries }}</td>
                   <td>{{ r.has_api_key ? `指纹 ${r.key_fingerprint ?? '—'}` : '未保存' }}</td>
                   <td>{{ r.note || '—' }}</td>
+                  <td class="pv-dim">{{ fmtTime(r.created_at) }}</td>
                   <td class="pv-actions">
                     <AppButton :disabled="!r.has_api_key || testingRevisionId === r.revision_id"
                       @click="runTest(p, r)">
@@ -271,7 +281,7 @@ onMounted(loadAll)
             <h3 class="pv-subsection">价格修订（不可变；修改价格不改历史计量）</h3>
             <table class="pv-table">
               <thead>
-                <tr><th>#</th><th>模型</th><th>币种</th><th>计价单位</th><th>模式</th><th>价格</th><th>备注</th></tr>
+                <tr><th>#</th><th>模型</th><th>币种</th><th>计价单位</th><th>模式</th><th>价格</th><th>备注</th><th>创建时间</th></tr>
               </thead>
               <tbody>
                 <tr v-for="pr in p.price_revisions" :key="pr.price_revision_id">
@@ -286,12 +296,13 @@ onMounted(loadAll)
                       : `${trimPrice(pr.input_price)} / 输出 ${trimPrice(pr.output_price)}` }}
                   </td>
                   <td>{{ pr.note || '—' }}</td>
+                  <td class="pv-dim">{{ fmtTime(pr.created_at) }}</td>
                 </tr>
               </tbody>
             </table>
           </div>
         </div>
-        <EmptyState v-if="!providers.length" description="还没有 Provider" />
+        <EmptyState v-if="!providers.length" text="还没有 Provider" hint="先用下方表单创建一个。" />
       </section>
 
       <!-- 表单 -->
@@ -321,8 +332,9 @@ onMounted(loadAll)
               <label class="pv-field"><span>最大重试</span><input v-model="configForm.max_retries" type="number" min="0" max="10" required /></label>
             </div>
             <label class="pv-field"><span>API Key（仅本次提交，保存后只显示指纹）</span>
-              <input v-model="configForm.api_key" type="password" autocomplete="new-password" minlength="8" placeholder="留空 = 本次不保存 Key" />
+              <input v-model="configForm.api_key" type="password" autocomplete="new-password" minlength="8" placeholder="留空 = 该修订不带 Key" />
             </label>
+            <p class="pv-hint">每个修订独立保存 Key（不继承上一修订）；替换 Key = 保存带新 Key 的新修订后显式切换。</p>
             <label class="pv-field"><span>备注</span><input v-model="configForm.note" maxlength="255" /></label>
             <p v-if="configError" class="pv-error" role="alert">{{ configError }}</p>
             <p v-if="configSaved" class="pv-ok">{{ configSaved }}</p>
@@ -394,9 +406,11 @@ onMounted(loadAll)
       <!-- 连接测试结果 -->
       <section v-if="testResult || testError" class="pv-card">
         <h2 class="pv-section">连接测试结果（真实请求；每次请求计量为系统归属）</h2>
-        <p v-if="testError" class="pv-error" role="alert">{{ testError }}</p>
+        <p v-if="testError" class="pv-error" role="alert">{{ testSubject ? `被测 ${testSubject}：` : '' }}{{ testError }}</p>
         <template v-else-if="testResult">
           <p class="pv-hint">
+            被测 <strong>{{ testSubject }}</strong> ·
+            测试时间 {{ fmtTime(testResult.tested_at) }} ·
             总体 <strong>{{ testResult.result.ok ? '通过' : '未通过' }}</strong> ·
             计量落库 {{ testResult.recorded_calls }} 条（归属系统管理，金额待确定——价格快照未知，绝不显示确定零）
           </p>
@@ -485,6 +499,10 @@ onMounted(loadAll)
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
   word-break: break-all;
+}
+.pv-dim {
+  color: #6b7280;
+  white-space: nowrap;
 }
 .pv-provider {
   border: 1px solid #f0f1f3;
