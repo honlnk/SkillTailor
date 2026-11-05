@@ -1,0 +1,182 @@
+"""共享仓库存储原语（P08-01）：共享技能、不可变版本、推荐指针、安装记录。
+
+- 文件集校验复用个人技能同一实现（skills.storage.validate_file_set：
+  路径白名单/必选文件/数量大小限制/真实契约流程校验/内容哈希算法）——
+  上传包与个人修订同一规范，单一事实来源；
+- 版本内容不可变：create_version 只插入；状态流转（P08-05）经
+  set_version_status 显式更新 status/status_note，内容列无任何更新路径；
+- 推荐版本是显式指针：set_recommended_version 校验版本属于该技能且已
+  发布（推荐必须指向可安装内容）；
+- 安装记录为事实行：record_installation 只插入；副本删除时
+  mark_removed 仅改 status（历史保留，P08-09）。
+"""
+
+from __future__ import annotations
+
+import uuid
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.infrastructure.errors import ConflictError, NotFoundError
+from app.modules.repository import models
+from app.modules.skills import storage as skill_storage
+
+
+class RepositorySkillRejected(ConflictError):
+    """共享技能创建被拒（名称冲突等）。"""
+
+
+class RepositoryVersionRejected(ConflictError):
+    """共享版本操作被拒（状态流转/推荐指针不合法）。"""
+
+
+def create_skill(session: Session, *, name: str, uploaded_by: str,
+                 summary: str | None = None) -> models.RepositorySkill:
+    """新建共享技能（名称全局唯一）；首版上传者记为作者。"""
+    if not name or not name.strip():
+        raise RepositorySkillRejected("共享技能名不能为空")
+    name = name.strip()
+    exists = session.execute(
+        select(models.RepositorySkill.id)
+        .where(models.RepositorySkill.name == name)).scalar_one_or_none()
+    if exists is not None:
+        raise RepositorySkillRejected(f"共享技能名已存在：{name}")
+    skill = models.RepositorySkill(
+        id=uuid.uuid4().hex, name=name,
+        summary=(summary or "").strip()[:300] or None, created_by=uploaded_by)
+    session.add(skill)
+    session.flush()
+    return skill
+
+
+def get_skill(session: Session, skill_id: str) -> models.RepositorySkill:
+    skill = session.get(models.RepositorySkill, skill_id)
+    if skill is None:
+        raise NotFoundError("共享技能不存在")
+    return skill
+
+
+def get_skill_by_name(session: Session, name: str) -> models.RepositorySkill:
+    skill = session.execute(
+        select(models.RepositorySkill)
+        .where(models.RepositorySkill.name == name)).scalar_one_or_none()
+    if skill is None:
+        raise NotFoundError("共享技能不存在")
+    return skill
+
+
+def _next_version_no(session: Session, skill_id: str) -> int:
+    current = session.execute(
+        select(func.max(models.RepositoryVersion.version_no))
+        .where(models.RepositoryVersion.repository_skill_id == skill_id)
+    ).scalar_one()
+    return (current or 0) + 1
+
+
+def create_version(
+    session: Session, *, skill: models.RepositorySkill,
+    files: dict[str, str], uploaded_by: str,
+    display_version: str | None = None,
+    source_revision_id: str | None = None,
+) -> models.RepositoryVersion:
+    """上传一个不可变共享版本：同一文件集校验 → 复制文件副本 → 插入行。
+
+    新版本固定 status='pending'（待验证，P08-05 由管理员流转）。
+    同一内容重复上传也会得到新 version_no——共享版本按上传事实递增，
+    内容去重由上层（P08-02）决定是否拒绝。
+    """
+    info = skill_storage.validate_file_set(files)
+    version = models.RepositoryVersion(
+        id=uuid.uuid4().hex, repository_skill_id=skill.id,
+        version_no=_next_version_no(session, skill.id), status="pending",
+        protocol_version=info.protocol_version, workflow_id=info.workflow_id,
+        display_version=display_version, content_hash=info.content_hash,
+        file_count=len(info.files), total_bytes=info.total_bytes,
+        uploaded_by=uploaded_by, source_revision_id=source_revision_id)
+    session.add(version)
+    session.flush()
+    session.add_all(
+        models.RepositoryFile(
+            version_id=version.id, path=path, content=content,
+            bytes=len(content.encode("utf-8")))
+        for path, content in sorted(info.files.items()))
+    session.flush()
+    return version
+
+
+def get_version(session: Session, version_id: str) -> models.RepositoryVersion:
+    version = session.get(models.RepositoryVersion, version_id)
+    if version is None:
+        raise NotFoundError("共享版本不存在")
+    return version
+
+
+def list_versions(session: Session, skill_id: str) -> list[models.RepositoryVersion]:
+    return list(session.execute(
+        select(models.RepositoryVersion)
+        .where(models.RepositoryVersion.repository_skill_id == skill_id)
+        .order_by(models.RepositoryVersion.version_no.desc())
+    ).scalars())
+
+
+def set_recommended_version(session: Session, *, skill_id: str,
+                            version_id: str) -> models.RepositorySkill:
+    """推荐版本指针：版本必须属于该技能且已发布。"""
+    skill = get_skill(session, skill_id)
+    version = get_version(session, version_id)
+    if version.repository_skill_id != skill.id:
+        raise RepositoryVersionRejected("推荐版本不属于该共享技能")
+    if version.status != "published":
+        raise RepositoryVersionRejected("只能推荐已发布的版本")
+    skill.recommended_version_id = version.id
+    session.flush()
+    return skill
+
+
+def record_installation(session: Session, *, user_id: str,
+                        version: models.RepositoryVersion,
+                        skill_id: str | None = None) -> models.Installation:
+    """记录一次安装事实：固定共享版本与内容哈希（P08-08 接服务层）。"""
+    installation = models.Installation(
+        id=uuid.uuid4().hex, user_id=user_id,
+        repository_skill_id=version.repository_skill_id,
+        repository_version_id=version.id, skill_id=skill_id,
+        content_hash=version.content_hash, status="installed")
+    session.add(installation)
+    session.flush()
+    return installation
+
+
+def list_installations(session: Session, *, user_id: str,
+                       repository_skill_id: str | None = None,
+) -> list[models.Installation]:
+    stmt = select(models.Installation).where(
+        models.Installation.user_id == user_id)
+    if repository_skill_id is not None:
+        stmt = stmt.where(
+            models.Installation.repository_skill_id == repository_skill_id)
+    return list(session.execute(
+        stmt.order_by(models.Installation.installed_at.desc())).scalars())
+
+
+def mark_installation_removed(session: Session,
+                              installation_id: str) -> models.Installation:
+    """安装副本被删除时标记 removed：只改状态，事实行与历史保留。"""
+    installation = session.get(models.Installation, installation_id)
+    if installation is None:
+        raise NotFoundError("安装记录不存在")
+    if installation.status == "removed":
+        return installation  # 幂等
+    installation.status = "removed"
+    session.flush()
+    return installation
+
+
+def version_files(session: Session, version_id: str) -> dict[str, str]:
+    """版本文件副本全集（路径 -> 内容）；下载/安装复制用（P08-08）。"""
+    return {
+        row.path: row.content
+        for row in session.execute(
+            select(models.RepositoryFile)
+            .where(models.RepositoryFile.version_id == version_id)
+            .order_by(models.RepositoryFile.path)).scalars()}
