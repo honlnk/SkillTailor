@@ -1,23 +1,41 @@
 <script setup lang="ts">
 /**
- * P09-01 用量费用页骨架：从 ProvidersView 拆出的独立页——按币种汇总 +
- * 近期调用明细。展示规则（P04-07）：final 为 NULL 一律「待确定」，绝不
- * 显示确定的零；不完整用量带原因清单。按用户/Provider/模型的筛选与
- * 服务端筛选参数在 P09-03 深化（当前 API 为 limit 近期行）。
+ * P09-03 用量费用页筛选完善：按用户/日期/Provider/模型筛选 + 币种卡片下钻，
+ * 筛选同时作用于明细与汇总（服务端在全量匹配行上算汇总，不受 limit 影响）。
+ * 展示规则（P04-07）：final 为 NULL 一律「待确定」，绝不显示确定的零；
+ * 不完整用量带原因清单。不提供充值、扣款或硬配额。
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ApiError } from '@agent-platform/api-client'
 import type {
   AdminModelCallView,
+  AdminProviderView,
   AdminUsageSummaryItem,
+  AdminUserView,
 } from '@agent-platform/api-client'
 import { adminApi } from '../lib/api'
 
 const calls = ref<AdminModelCallView[]>([])
 const summary = ref<Record<string, AdminUsageSummaryItem>>({})
+const modelOptions = ref<string[]>([])
 const loading = ref(true)
 const loadError = ref('')
+const filterNote = ref('')
+
+// 筛选状态（'' = 不筛选）；下拉选项来自用户/Provider 接口与响应内去重模型
 const limit = ref(50)
+const filterUserId = ref('')
+const filterProviderId = ref('')
+const filterModel = ref('')
+const filterDateFrom = ref('')
+const filterDateTo = ref('')
+const filterCurrency = ref('')
+const users = ref<AdminUserView[]>([])
+const providers = ref<AdminProviderView[]>([])
+
+const hasActiveFilter = computed(() =>
+  Boolean(filterUserId.value || filterProviderId.value || filterModel.value
+    || filterDateFrom.value || filterDateTo.value || filterCurrency.value))
 
 function fmtTime(iso?: string | null): string {
   if (!iso) return '—'
@@ -40,13 +58,40 @@ function summaryText(item: AdminUsageSummaryItem): string {
   return `待确定（已知 ≥ ${item.known ?? '0'}）`
 }
 
+/** 汇总标签 ↔ 服务端币种参数：未计价行（无价格快照）两处同用 UNKNOWN 口径 */
+function currencyParamOf(label: string): string {
+  return label === '未知币种' ? 'UNKNOWN' : label
+}
+
+function toggleCurrency(label: string): void {
+  const param = currencyParamOf(label)
+  filterCurrency.value = filterCurrency.value === param ? '' : param
+}
+
+function buildQuery(): Record<string, string | number> {
+  return {
+    limit: limit.value,
+    ...(filterUserId.value ? { user_id: filterUserId.value } : {}),
+    ...(filterProviderId.value ? { provider_id: filterProviderId.value } : {}),
+    ...(filterModel.value ? { model: filterModel.value } : {}),
+    ...(filterDateFrom.value ? { date_from: filterDateFrom.value } : {}),
+    ...(filterDateTo.value ? { date_to: filterDateTo.value } : {}),
+    ...(filterCurrency.value ? { currency: filterCurrency.value } : {}),
+  }
+}
+
 async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const body = await adminApi.listModelCalls({ limit: limit.value })
+    const body = await adminApi.listModelCalls(buildQuery())
     calls.value = body.calls
     summary.value = body.summary
+    modelOptions.value = body.filter_options.models
+    // 当前模型不在新选项集时回退到全部，避免留下无行的悬空选择
+    if (filterModel.value && !modelOptions.value.includes(filterModel.value)) {
+      filterModel.value = ''
+    }
   } catch (exc) {
     loadError.value = exc instanceof ApiError ? `${exc.status} ${exc.code}` : '加载失败'
   } finally {
@@ -54,15 +99,90 @@ async function load() {
   }
 }
 
-onMounted(load)
+async function loadFilterOptions() {
+  try {
+    const [userRows, providerBody] = await Promise.all([
+      adminApi.listUsers(),
+      adminApi.listProviders(),
+    ])
+    users.value = userRows
+    providers.value = providerBody.providers
+  } catch {
+    filterNote.value = '筛选选项（用户/Provider）加载失败，可刷新重试'
+  }
+}
+
+function clearFilters(): void {
+  const had = hasActiveFilter.value
+  filterUserId.value = ''
+  filterProviderId.value = ''
+  filterModel.value = ''
+  filterDateFrom.value = ''
+  filterDateTo.value = ''
+  filterCurrency.value = ''
+  // watch 在同批修改后触发一次 load；无筛选可清时 watch 不触发，手动补一次
+  if (!had) void load()
+}
+
+// 任一筛选或行数变化即重新加载（select/date 输入均为原子提交，无逐键请求）
+watch(
+  [limit, filterUserId, filterProviderId, filterModel, filterDateFrom, filterDateTo, filterCurrency],
+  () => void load(),
+)
+
+onMounted(() => {
+  void loadFilterOptions()
+  void load()
+})
 </script>
 
 <template>
   <PageHeader
     title="用量费用"
-    description="模型调用计量与按币种汇总（P09-03 完成按用户/日期/Provider/模型筛选；不提供充值、扣款或硬配额）"
+    description="模型调用计量与按币种汇总（P09-03：按用户/日期/Provider/模型筛选与币种下钻；不提供充值、扣款或硬配额）"
   />
   <div class="usage-toolbar">
+    <label class="usage-filter">
+      <span>用户</span>
+      <select v-model="filterUserId" class="usage-input" data-test="usage-filter-user">
+        <option value="">全部用户</option>
+        <option v-for="u in users" :key="u.user_id" :value="u.user_id">{{ u.username }}</option>
+      </select>
+    </label>
+    <label class="usage-filter">
+      <span>Provider</span>
+      <select v-model="filterProviderId" class="usage-input" data-test="usage-filter-provider">
+        <option value="">全部 Provider</option>
+        <option v-for="p in providers" :key="p.provider_id" :value="p.provider_id">
+          {{ p.name }}
+        </option>
+      </select>
+    </label>
+    <label class="usage-filter">
+      <span>模型</span>
+      <select v-model="filterModel" class="usage-input" data-test="usage-filter-model">
+        <option value="">全部模型</option>
+        <option v-for="m in modelOptions" :key="m" :value="m">{{ m }}</option>
+      </select>
+    </label>
+    <label class="usage-filter">
+      <span>起始日期</span>
+      <input
+        v-model="filterDateFrom"
+        type="date"
+        class="usage-input"
+        data-test="usage-filter-date-from"
+      />
+    </label>
+    <label class="usage-filter">
+      <span>结束日期</span>
+      <input
+        v-model="filterDateTo"
+        type="date"
+        class="usage-input"
+        data-test="usage-filter-date-to"
+      />
+    </label>
     <label class="usage-filter">
       <span>行数</span>
       <select v-model="limit" class="usage-input" data-test="usage-limit">
@@ -71,33 +191,52 @@ onMounted(load)
         <option :value="200">200</option>
       </select>
     </label>
+    <AppButton
+      variant="secondary"
+      :disabled="loading || !hasActiveFilter"
+      data-test="usage-clear"
+      @click="clearFilters"
+    >
+      清除筛选
+    </AppButton>
     <AppButton :disabled="loading" @click="load">刷新</AppButton>
   </div>
+  <p class="usage-note">
+    筛选同时作用于明细与汇总；按用户筛选不含系统调用；日期按 UTC 口径（与计量时间一致）。
+    点击币种卡片可下钻该币种。
+  </p>
+  <p v-if="filterNote" class="usage-hint" data-test="usage-filter-note">{{ filterNote }}</p>
 
   <p v-if="loading" class="usage-hint">加载中…</p>
   <p v-else-if="loadError" class="usage-error" role="alert" data-test="usage-error">{{ loadError }}</p>
   <template v-else>
     <section class="usage-card">
-      <h2 class="usage-section">按币种汇总（全量精确合计；final NULL = 待确定）</h2>
+      <h2 class="usage-section">
+        按币种汇总（{{ hasActiveFilter ? '当前筛选合计' : '全量精确合计' }}；final NULL = 待确定）
+      </h2>
       <div v-if="Object.keys(summary).length" class="usage-summary">
-        <div
-          v-for="(item, currency) in summary"
-          :key="currency"
+        <button
+          v-for="(item, label) in summary"
+          :key="label"
+          type="button"
           class="usage-summary-item"
+          :class="{ 'usage-summary-item--active': filterCurrency === currencyParamOf(label) }"
+          :title="`筛选币种：${label}`"
           data-test="usage-summary-item"
+          @click="toggleCurrency(label)"
         >
-          <strong>{{ currency }}</strong>
+          <strong>{{ label }}</strong>
           <span>{{ item.count }} 次调用</span>
           <span>不完整 {{ item.incomplete }}</span>
           <span>合计 {{ summaryText(item) }}</span>
-        </div>
+        </button>
       </div>
       <EmptyState v-else text="暂无模型调用计量" />
     </section>
 
     <section class="usage-card">
-      <h2 class="usage-section">近期调用明细（新在前）</h2>
-      <EmptyState v-if="!calls.length" text="近期没有调用记录" />
+      <h2 class="usage-section">调用明细（新在前）</h2>
+      <EmptyState v-if="!calls.length" text="该筛选范围内没有调用记录" />
       <table v-else class="usage-table" data-test="usage-table">
         <thead>
           <tr>
@@ -137,8 +276,9 @@ onMounted(load)
 .usage-toolbar {
   display: flex;
   align-items: flex-end;
+  flex-wrap: wrap;
   gap: 14px;
-  margin: 0 0 16px;
+  margin: 0 0 8px;
 }
 .usage-filter {
   display: flex;
@@ -154,6 +294,11 @@ onMounted(load)
   font-size: 13px;
   background: #ffffff;
 }
+.usage-note {
+  margin: 0 0 16px;
+  font-size: 12px;
+  color: #9ca3af;
+}
 .usage-card {
   background: #ffffff;
   border: 1px solid #e5e7eb;
@@ -168,14 +313,27 @@ onMounted(load)
 .usage-summary {
   display: flex;
   flex-wrap: wrap;
-  gap: 24px;
+  gap: 12px;
 }
 .usage-summary-item {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 2px;
+  padding: 8px 14px;
   font-size: 13px;
   color: #6b7280;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.usage-summary-item:hover {
+  border-color: #2563eb;
+}
+.usage-summary-item--active {
+  border-color: #2563eb;
+  background: #eff6ff;
 }
 .usage-summary-item strong {
   font-size: 14px;

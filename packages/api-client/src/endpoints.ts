@@ -523,9 +523,19 @@ export class AdminApi {
   }
 
   // ---- 用量费用 ----
-  listModelCalls(query?: { limit?: number }): Promise<{
+  /** 筛选（P09-03）同时作用于明细与汇总；currency='UNKNOWN' 表示未计价行。 */
+  listModelCalls(query?: {
+    limit?: number
+    user_id?: string
+    date_from?: string
+    date_to?: string
+    provider_id?: string
+    model?: string
+    currency?: string
+  }): Promise<{
     calls: AdminModelCallView[]
     summary: Record<string, AdminUsageSummaryItem>
+    filter_options: { models: string[] }
   }> {
     return this.api.get('/api/admin/model-calls', query)
   }

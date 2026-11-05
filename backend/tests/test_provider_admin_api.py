@@ -269,6 +269,149 @@ def test_model_calls_usage_view(env):
     assert r.status_code == 401
 
 
+def test_model_calls_usage_filters(env):
+    """P09-03 用量筛选：user_id/日期/Provider/模型/币种同时作用于明细与汇总，
+    汇总在全量匹配行上计算（不受 limit 影响）；currency=UNKNOWN 下钻未计价行；
+    filter_options.models 给出除 model 自身外的去重模型（切换不塌缩）。"""
+    import uuid as uuid_mod
+    from dataclasses import replace
+    from datetime import datetime, timedelta, timezone
+
+    from app.modules.models import call_log
+    from app.modules.models import provider_service as svc
+    from app.modules.models.model_entry import (
+        AttemptRecord,
+        CallContext,
+        ModelCallResult,
+        PinnedModelConfig,
+    )
+
+    session, prefix, client, headers = env
+    provider = _create_provider(client, headers, f"{prefix}-prov")
+    pid = provider["provider_id"]
+    # 先完成全部 API 写入再读测试会话：REPEATABLE READ 下首次 SELECT 开快照，
+    # 之后经 API 提交的行对本会话不可见（与既有用量测试同模式）
+    r = client.post(f"/api/admin/providers/{pid}/config-revisions", headers=headers, json={
+        "base_url": "https://model.invalid.example", "model": "deepseek-v4.1-flash",
+        "timeout_ms": 15000, "max_retries": 1,
+    })
+    flash_id = r.json()["revision"]["revision_id"]
+    r = client.post(f"/api/admin/providers/{pid}/price-revisions", headers=headers, json={
+        "model": "deepseek-v4.1-flash", "currency": "USD", "unit_tokens": 1000000,
+        "input_mode": "cache_split", "cache_hit_price": "0.006",
+        "cache_miss_price": "0.30", "output_price": "1.20",
+    })
+    price_id = r.json()["price_revision"]["price_revision_id"]
+    # 同 Provider 第二个模型：验证模型筛选与去重模型选项
+    r = client.post(f"/api/admin/providers/{pid}/config-revisions", headers=headers, json={
+        "base_url": "https://model.invalid.example", "model": "deepseek-v4.1-lite",
+        "timeout_ms": 15000, "max_retries": 1,
+    })
+    lite_id = r.json()["revision"]["revision_id"]
+    flash_rev = session.get(pmodels.ProviderRevision, flash_id)
+    lite_rev = session.get(pmodels.ProviderRevision, lite_id)
+    price_row = session.get(pmodels.PriceRevision, price_id)
+    snapshot = svc.snapshot_from_row(price_row)
+    uid = session_user_id(session, prefix)
+
+    def pinned_for(rev):
+        return PinnedModelConfig(
+            provider_id=pid, provider_name=provider["name"], revision_id=rev.id,
+            revision_no=rev.revision_no, base_url=rev.base_url, model=rev.model,
+            timeout_ms=rev.timeout_ms, max_retries=rev.max_retries, price_revision_id=price_id)
+
+    now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=timezone.utc)
+    usage = {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150,
+             "prompt_cache_hit_tokens": 10, "prompt_cache_miss_tokens": 90}
+
+    def attempt(responded, *, status="succeeded", error_code=None,
+                usage_body=usage, request_id="chatcmpl"):
+        return AttemptRecord(call_id=str(uuid_mod.uuid4()), attempt_no=1, status=status,
+                             responded_model=responded, finish_reason="stop",
+                             started_at=now, finished_at=now + timedelta(seconds=2),
+                             usage=usage_body, request_id=request_id)
+
+    results = [
+        # 用户 chat：完整计价 USD
+        (ModelCallResult(pinned=pinned_for(flash_rev),
+                         context=CallContext(purpose="chat", user_id=uid),
+                         attempts=[attempt("deepseek-v4.1-flash")]), snapshot),
+        # 用户 chat：取消 → 不完整计费 USD
+        (ModelCallResult(pinned=pinned_for(flash_rev),
+                         context=CallContext(purpose="chat", user_id=uid),
+                         attempts=[attempt("deepseek-v4.1-flash", status="cancelled",
+                                           error_code="cancelled", usage_body=None)]),
+         snapshot),
+        # 用户 chat：lite 模型完整计价 USD
+        (ModelCallResult(pinned=pinned_for(lite_rev),
+                         context=CallContext(purpose="chat", user_id=uid),
+                         attempts=[attempt("deepseek-v4.1-lite", request_id="chatcmpl-lite")]),
+         snapshot),
+        # 系统连接测试：无价格快照 → 未知币种
+        (ModelCallResult(pinned=replace(pinned_for(flash_rev), price_revision_id=None),
+                         context=CallContext(purpose="connection_test", is_system=True),
+                         attempts=[attempt("deepseek-v4.1-flash", request_id="chatcmpl-sys")]),
+         None),
+    ]
+    call_ids = []
+    for result, snap in results:
+        call_log.record_call_result(session, result, price_snapshot=snap)
+        call_ids.append(result.attempts[0].call_id)
+    session.commit()
+
+    base = {"provider_id": pid, "limit": 200}
+    # Provider 全量：USD 3 行（完整 2 + 不完整 1）+ 未计价系统 1 行
+    body = client.get("/api/admin/model-calls", headers=headers, params=base).json()
+    assert len(body["calls"]) == 4
+    assert body["summary"]["USD"]["count"] == 3 and body["summary"]["USD"]["incomplete"] == 1
+    assert body["summary"]["未知币种"]["count"] == 1
+    assert body["filter_options"]["models"] == ["deepseek-v4.1-flash", "deepseek-v4.1-lite"]
+
+    # 汇总不受 limit 影响：limit=1 只截明细页，汇总仍统计全量匹配行
+    body = client.get("/api/admin/model-calls", headers=headers,
+                      params={**base, "limit": 1}).json()
+    assert len(body["calls"]) == 1
+    assert body["summary"]["USD"]["count"] == 3
+
+    # 用户筛选：系统行（user_id NULL）不归属任何用户，未知币种组随之消失
+    body = client.get("/api/admin/model-calls", headers=headers,
+                      params={**base, "user_id": uid}).json()
+    assert len(body["calls"]) == 3 and all(c["purpose"] == "chat" for c in body["calls"])
+    assert body["summary"]["USD"]["count"] == 3
+    assert "未知币种" not in body["summary"]
+
+    # 模型筛选：flash → 3 行（含系统行）；模型选项排除 model 自身条件不塌缩
+    body = client.get("/api/admin/model-calls", headers=headers,
+                      params={**base, "model": "deepseek-v4.1-flash"}).json()
+    assert len(body["calls"]) == 3
+    assert body["summary"]["USD"]["count"] == 2 and body["summary"]["未知币种"]["count"] == 1
+    assert body["filter_options"]["models"] == ["deepseek-v4.1-flash", "deepseek-v4.1-lite"]
+    # 模型名精确匹配（不做模糊包含）
+    body = client.get("/api/admin/model-calls", headers=headers,
+                      params={**base, "model": "deepseek-v4"}).json()
+    assert body["calls"] == [] and body["summary"] == {}
+
+    # 币种下钻：UNKNOWN 只剩未计价行；USD 只剩计价行
+    body = client.get("/api/admin/model-calls", headers=headers,
+                      params={**base, "currency": "UNKNOWN"}).json()
+    assert len(body["calls"]) == 1 and body["calls"][0]["is_system"] is True
+    assert list(body["summary"]) == ["未知币种"] and body["summary"]["未知币种"]["count"] == 1
+    body = client.get("/api/admin/model-calls", headers=headers,
+                      params={**base, "currency": "USD"}).json()
+    assert len(body["calls"]) == 3 and "未知币种" not in body["summary"]
+
+    # 日期筛选（UTC 口径，date_to 含当日）：按落库 created_at 取当日 → 全量；次日起 → 空
+    created = session.get(pmodels.ModelCall, call_ids[0]).created_at
+    day = created.date()
+    body = client.get("/api/admin/model-calls", headers=headers,
+                      params={**base, "date_from": day.isoformat(),
+                              "date_to": day.isoformat()}).json()
+    assert len(body["calls"]) == 4
+    body = client.get("/api/admin/model-calls", headers=headers,
+                      params={**base, "date_from": (day + timedelta(days=1)).isoformat()}).json()
+    assert body["calls"] == [] and body["summary"] == {}
+
+
 def session_user_id(session, prefix: str) -> str:
     """env fixture 的临时管理员也是计量归属可用的真实用户（用户行已存在）。"""
     row = session.execute(
