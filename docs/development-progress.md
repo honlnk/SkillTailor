@@ -22,6 +22,13 @@ P08 共享仓库与版本安装 —— 进行中（2026-11-04：P08-01 通过，
 
 ## 本次完成内容
 
+### P08-05（2026-11-04 通过）
+
+- 状态机（repository/storage.py set_version_status + ALLOWED_TRANSITIONS）：pending→published（发布）/ pending→draft（验证不通过退回，原因必填否则拒绝）/ draft→pending（重新提交验证）/ published→deprecated（废弃）；同状态重复、published 回退（提示"已发布内容不原地覆盖，修改请上传新版本"）、draft 直达 published、deprecated 复活、未知状态全部拒绝。
+- status_note 只追加：每次流转以 [时间][状态] 原因 一行追加，退回原因/废弃原因按时间序累积可查（A20 历史可查的数据面）。
+- 推荐指针保护（A20"推荐版本始终指向明确已发布版本"）：废弃被推荐版本前必须先切换（set_recommended_version）或清空（新增 clear_recommended_version）指针；set_recommended_version 仍只接受已发布且本技能版本（P08-01）。
+- 内容不可变实测（test_repository_status.py 4 项）：draft→pending→published 全流转后 content_hash/version_no/display_version/file_count/total_bytes/source_revision_id/scan_flags 与文件行逐项不变；修改=上传新版本（新 version_no，旧行原样）；流转表穷举拒绝路径、指针切换/清空后废弃放行、status_note 追加断言。提交 d3867f7。
+
 ### P08-04（2026-11-04 通过）
 
 - 决定：不支持归档导入，仅从个人修订上传（计划的第二分支）——上传内容只取库内修订文件行，无解包通道；"限制解压后大小、文件数与路径，拒绝穿越和符号链接"由同等校验实现：文件本就不落磁盘（库内 MEDIUMTEXT 行），符号链接无从产生，穿越形态在路径规范化即拒（P06-06 规则）。
