@@ -19,6 +19,7 @@ from app.infrastructure.db import Base
 
 # 导入所有模型以便 autogenerate 可以发现表
 from app.modules import identity  # noqa: F401
+from app.modules.audit import models as audit_models  # noqa: F401
 from app.modules import jobs_models  # noqa: F401
 from app.modules import runtime_models  # noqa: F401
 from app.modules.conversations import models as conversations_models  # noqa: F401

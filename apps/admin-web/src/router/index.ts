@@ -5,6 +5,7 @@ import { useSessionStore } from '../stores/session'
 // 与用户端 Cookie 并存时互不串扰）；must_reset_password 强制先改密。
 // P09-01：AdminShell 承载侧边导航与退出登录，四个业务模块 + 改密页挂在
 // 布局下；根路径重定向到模型配置（独立管理台不再有「首页」聚合页）。
+// P09-07：新增审计日志（管理端写操作留痕只读页），挂同一布局。
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
@@ -44,6 +45,11 @@ export const router = createRouter({
           path: 'users',
           name: 'admin-users',
           component: () => import('../views/UsersView.vue'),
+        },
+        {
+          path: 'audit',
+          name: 'admin-audit',
+          component: () => import('../views/AuditView.vue'),
         },
       ],
     },

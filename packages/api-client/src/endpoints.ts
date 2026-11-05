@@ -3,6 +3,7 @@ import { ApiClient } from './client'
 import type { ApiError } from './client'
 import { CLOSING_EVENT_TYPES } from './contracts'
 import type {
+  AdminAuditLogItem,
   AdminConnectionTestResult,
   AdminCurrentSelection,
   AdminModelCallView,
@@ -614,6 +615,17 @@ export class AdminApi {
     recommended_version_id: null
   }> {
     return this.api.delete(`/api/admin/repository/skills/${skillId}/recommended`)
+  }
+
+  // ---- 审计日志（P09-07）----
+  /** 管理端写操作审计（新在前）：按动作/对象类型/结果过滤。 */
+  listAuditLogs(query?: {
+    action?: string
+    target_type?: string
+    ok?: boolean
+    limit?: number
+  }): Promise<{ logs: AdminAuditLogItem[] }> {
+    return this.api.get('/api/admin/audit-logs', query)
   }
 }
 

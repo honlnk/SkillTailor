@@ -43,6 +43,10 @@ def _cleanup(session, prefix: str) -> None:
     admin_ids = list(session.execute(
         select(models.User.id).where(models.User.username.like(f"{prefix}%"))).scalars())
     if admin_ids:
+        # P09-07：本夹具触发的 Provider 写操作审计行一并清理（无外键，仅为不留脏数据）
+        from app.modules.audit import models as audit_models
+        session.execute(delete(audit_models.AdminAuditLog).where(
+            audit_models.AdminAuditLog.actor_user_id.in_(admin_ids)))
         session.execute(delete(models.AuthSession).where(models.AuthSession.user_id.in_(admin_ids)))
         session.execute(delete(models.UserCustomerScope).where(models.UserCustomerScope.user_id.in_(admin_ids)))
         session.execute(delete(models.User).where(models.User.id.in_(admin_ids)))

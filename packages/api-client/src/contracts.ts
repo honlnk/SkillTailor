@@ -690,6 +690,27 @@ export interface AdminRepositoryVersionDetail extends AdminRepositoryVersionItem
   files: Array<{ path: string; bytes: number }>
 }
 
+/**
+ * 管理操作审计行（P09-07）：Provider 维护/切换、账号操作、仓库状态变更
+ * 与推荐指针——成功与业务失败同样落行。detail 只含必要事实，绝无口令/密钥。
+ */
+export interface AdminAuditLogItem {
+  log_id: string
+  created_at: string | null
+  actor_user_id: string | null
+  actor_username: string
+  /** provider.create / provider.switch / user.status / repository.version_status 等 */
+  action: string
+  /** provider / user / repository_skill / repository_version */
+  target_type: string
+  target_id: string
+  target_label: string | null
+  ok: boolean
+  /** 失败代码（AppError.code，如 conflict/validation_failed）；成功为 null */
+  error_code: string | null
+  detail: Record<string, unknown> | null
+}
+
 /** 连接测试响应：双项结果 + 被测修订（仅公共字段）+ 归属与计量行数。 */
 export interface AdminConnectionTestResult {
   revision: AdminProviderRevision

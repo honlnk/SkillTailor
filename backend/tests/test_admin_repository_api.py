@@ -112,6 +112,10 @@ def env():
     }
 
     session.rollback()
+    # P09-07：本夹具触发的仓库写操作审计行一并清理（无外键，仅为不留脏数据）
+    from app.modules.audit import models as audit_models
+    session.execute(delete(audit_models.AdminAuditLog).where(
+        audit_models.AdminAuditLog.actor_user_id == admin.id))
     session.execute(models.RepositorySkill.__table__.update().values(
         recommended_version_id=None))
     session.execute(delete(models.Installation))

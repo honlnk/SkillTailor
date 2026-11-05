@@ -3,7 +3,7 @@
  * P09-01 管理台骨架布局：顶部品牌栏 + 左侧展开文字导航（ui-design §管理台布局）。
  * 四个业务模块（模型配置 / 用量费用 / 共享技能 / 用户管理）+ 登录相关页；
  * 路由父组件——业务页面经 <RouterView /> 挂载。导航高亮当前路由，
- * 登录/改密页不显示侧边导航。
+ * 登录/改密页不显示侧边导航。P09-07 增加审计日志（写操作留痕只读页）。
  */
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -20,6 +20,7 @@ const NAV_ITEMS: NavItem[] = [
   { name: 'admin-usage', label: '用量费用', description: '汇总与调用明细' },
   { name: 'admin-repository', label: '共享技能', description: '版本校验与发布' },
   { name: 'admin-users', label: '用户管理', description: '账号与授权范围' },
+  { name: 'admin-audit', label: '审计日志', description: '写操作留痕' },
 ]
 
 const route = useRoute()

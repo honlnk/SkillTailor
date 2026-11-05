@@ -6,6 +6,9 @@
 - 连接测试覆盖基础响应与结构化工具调用（connection_test.py），结果不含
   任何凭据；测试请求归属系统管理（P04-05 起随 model_calls 计量）；
 - 响应视图永不包含 api_key_ciphertext 或明文 Key（revision_public_fields）。
+
+P09-07 起写操作（新建/配置修订/价格修订/切换）成败均落 admin_audit_log；
+连接测试是只读探测且已随 model_calls 计量留痕，不重复落审计。
 """
 
 from __future__ import annotations
@@ -18,8 +21,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.infrastructure.db import session_scope
-from app.infrastructure.errors import NotFoundError, ValidationAppError
+from app.infrastructure.errors import AppError, NotFoundError, ValidationAppError
 from app.infrastructure.security import require_admin_session
+from app.modules.audit import service as audit
 from app.modules.identity import models as identity_models
 from app.modules.models import call_log, chat_runner, connection_test, provider_service as svc
 from app.modules.models.model_entry import CallContext, ModelCallResult, PinnedModelConfig
@@ -71,9 +75,19 @@ def create_provider(
     try:
         with session_scope() as session:
             provider = svc.create_provider(session, name=body.name, kind=body.kind)
-            return _provider_view(session, provider)
+            view = _provider_view(session, provider)
+        audit.record(actor=admin, action="provider.create",
+                     target_type="provider", target_id=provider.id,
+                     target_label=provider.name, ok=True,
+                     detail={"kind": provider.kind})
+        return view
     except ValueError as exc:
-        raise ValidationAppError(str(exc)) from exc
+        err = ValidationAppError(str(exc))
+        audit.record(actor=admin, action="provider.create",
+                     target_type="provider", target_id="",
+                     target_label=body.name, ok=False, error=err,
+                     detail={"kind": body.kind})
+        raise err from exc
 
 
 @router.get("")
@@ -104,10 +118,22 @@ def save_config_revision(
                 note=body.note,
                 created_by=admin.id,
             )
-            return {"revision": svc.revision_public_fields(revision),
+            provider = session.get(svc.models.Provider, provider_id)
+            view = {"revision": svc.revision_public_fields(revision),
                     "switched": False}
+        audit.record(actor=admin, action="provider.config_revision",
+                     target_type="provider", target_id=provider_id,
+                     target_label=(provider.name if provider else None),
+                     ok=True,
+                     detail={"revision_no": revision.revision_no,
+                             "model": revision.model})
+        return view
     except ValueError as exc:
-        _raise_for_provider_lookup(exc)
+        err = _as_app_error(exc)
+        audit.record(actor=admin, action="provider.config_revision",
+                     target_type="provider", target_id=provider_id,
+                     ok=False, error=err, detail={"model": body.model})
+        raise err from exc
 
 
 @router.post("/{provider_id}/price-revisions", status_code=201)
@@ -133,10 +159,25 @@ def save_price_revision(
                 note=body.note,
                 created_by=admin.id,
             )
-            return {"price_revision": _price_revision_view(revision),
+            provider = session.get(svc.models.Provider, provider_id)
+            view = {"price_revision": _price_revision_view(revision),
                     "switched": False}
+        audit.record(actor=admin, action="provider.price_revision",
+                     target_type="provider", target_id=provider_id,
+                     target_label=(provider.name if provider else None),
+                     ok=True,
+                     detail={"revision_no": revision.revision_no,
+                             "model": revision.model,
+                             "currency": revision.currency,
+                             "unit_tokens": revision.unit_tokens,
+                             "input_mode": revision.input_mode})
+        return view
     except ValueError as exc:
-        raise ValidationAppError(str(exc)) from exc
+        err = ValidationAppError(str(exc))
+        audit.record(actor=admin, action="provider.price_revision",
+                     target_type="provider", target_id=provider_id,
+                     ok=False, error=err, detail={"model": body.model})
+        raise err from exc
 
 
 @router.post("/switch")
@@ -153,9 +194,24 @@ def switch_selection(
                 price_revision_id=body.price_revision_id,
                 updated_by=admin.id,
             )
-            return _current_view(session)
+            current = svc.get_current(session)
+            view = _current_view(session)
+        audit.record(actor=admin, action="provider.switch",
+                     target_type="provider", target_id=current.provider.id,
+                     target_label=current.provider.name, ok=True,
+                     detail={"provider_revision_id": body.provider_revision_id,
+                             "price_revision_id": body.price_revision_id,
+                             "provider_revision_no": current.revision.revision_no,
+                             "price_revision_no": current.price_revision.revision_no})
+        return view
     except ValueError as exc:
-        raise ValidationAppError(str(exc)) from exc
+        err = ValidationAppError(str(exc))
+        audit.record(actor=admin, action="provider.switch",
+                     target_type="provider", target_id=body.provider_revision_id,
+                     ok=False, error=err,
+                     detail={"provider_revision_id": body.provider_revision_id,
+                             "price_revision_id": body.price_revision_id})
+        raise err from exc
 
 
 @router.post("/{provider_id}/connection-test")
@@ -206,11 +262,12 @@ def connection_test_revision(
     }
 
 
-def _raise_for_provider_lookup(exc: ValueError) -> None:
+def _as_app_error(exc: ValueError) -> AppError:
+    """服务层 ValueError → HTTP 错误（not found / 校验失败）。"""
     message = str(exc)
     if "not found" in message:
-        raise NotFoundError(message)
-    raise ValidationAppError(message)
+        return NotFoundError(message)
+    return ValidationAppError(message)
 
 
 def _price_revision_view(row: svc.models.PriceRevision) -> dict:

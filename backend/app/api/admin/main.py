@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
+from app.api.admin.audit import router as audit_router
 from app.api.admin.providers import router as providers_router
 from app.api.admin.repository import router as repository_router
 from app.api.admin.tools import router as tools_router
@@ -24,6 +25,7 @@ router.include_router(users_router)
 router.include_router(providers_router)
 router.include_router(usage_router)
 router.include_router(repository_router)
+router.include_router(audit_router)
 
 
 @router.get("/ping")
