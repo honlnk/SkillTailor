@@ -8,6 +8,7 @@
  * 不提供充值、扣款或硬配额。
  */
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ApiError } from '@agent-platform/api-client'
 import type {
   AdminModelCallView,
@@ -25,8 +26,11 @@ const loadError = ref('')
 const filterNote = ref('')
 
 // 筛选状态（'' = 不筛选）；下拉选项来自用户/Provider 接口与响应内去重模型
+// 关联用量入口（P09-06）：用户管理页「查看用量」带 user_id 预置用户筛选
 const limit = ref(50)
-const filterUserId = ref('')
+const routeQueryUser = useRoute().query.user_id
+const filterUserId = ref<string>(
+  typeof routeQueryUser === 'string' ? routeQueryUser : '')
 const filterProviderId = ref('')
 const filterModel = ref('')
 const filterDateFrom = ref('')
