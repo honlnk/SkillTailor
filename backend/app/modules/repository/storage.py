@@ -9,10 +9,16 @@
   发布（推荐必须指向可安装内容）；
 - 安装记录为事实行：record_installation 只插入；副本删除时
   mark_removed 仅改 status（历史保留，P08-09）。
+- 版本状态机（P08-05）：pending→published（发布）/ pending→draft（验证
+  不通过退回，必须记原因）/ draft→pending（重新提交验证）/
+  published→deprecated（废弃）；published 不回退、deprecated 终态——
+  已发布内容不原地覆盖，修改=上传新版本；废弃被推荐版本前须先切换或
+  清空指针（推荐始终指向明确已发布版本，A20）。
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import uuid
 from sqlalchemy import func, select
@@ -21,6 +27,14 @@ from sqlalchemy.orm import Session
 from app.infrastructure.errors import ConflictError, NotFoundError
 from app.modules.repository import models
 from app.modules.skills import storage as skill_storage
+
+# 允许的状态流转（P08-05）：同状态、回退发布、复活终态均拒绝
+ALLOWED_TRANSITIONS = frozenset({
+    ("pending", "published"),   # 管理员验证通过并发布
+    ("pending", "draft"),       # 验证不通过退回（必须记原因）
+    ("draft", "pending"),       # 重新提交验证
+    ("published", "deprecated"),  # 废弃（阻止新安装，P08-09）
+})
 
 
 class RepositorySkillRejected(ConflictError):
@@ -137,6 +151,46 @@ def set_recommended_version(session: Session, *, skill_id: str,
     skill.recommended_version_id = version.id
     session.flush()
     return skill
+
+
+def clear_recommended_version(session: Session, *,
+                              skill_id: str) -> models.RepositorySkill:
+    """清空推荐指针（废弃当前推荐版本前的显式动作；置空总是允许）。"""
+    skill = get_skill(session, skill_id)
+    skill.recommended_version_id = None
+    session.flush()
+    return skill
+
+
+def set_version_status(
+    session: Session, *, version_id: str, to_status: str,
+    note: str | None = None,
+) -> models.RepositoryVersion:
+    """版本状态流转（P08-05）；只改 status/status_note（追加），内容列
+    不可变。退回草稿必须记录原因；废弃推荐版本前须先切换/清空指针。"""
+    version = get_version(session, version_id)
+    if to_status not in models.VERSION_STATUSES:
+        raise RepositoryVersionRejected(f"未知版本状态：{to_status}")
+    if (version.status, to_status) not in ALLOWED_TRANSITIONS:
+        raise RepositoryVersionRejected(
+            f"不允许的状态流转：{version.status} → {to_status}"
+            + ("（已发布内容不原地覆盖，修改请上传新版本）"
+               if version.status == "published" else
+               "（已废弃版本为终态）" if version.status == "deprecated" else ""))
+    if to_status == "draft" and not (note and note.strip()):
+        raise RepositoryVersionRejected("验证不通过退回草稿必须记录原因")
+    if to_status == "deprecated":
+        skill = get_skill(session, version.repository_skill_id)
+        if skill.recommended_version_id == version.id:
+            raise RepositoryVersionRejected(
+                "该版本是推荐版本，请先切换或清空推荐指针再废弃")
+    stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    entry = f"[{stamp}][{to_status}] {(note or '').strip()}".rstrip()
+    version.status_note = ((version.status_note + "\n") if version.status_note
+                           else "") + entry
+    version.status = to_status
+    session.flush()
+    return version
 
 
 def record_installation(session: Session, *, user_id: str,
