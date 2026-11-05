@@ -64,6 +64,66 @@ def skills_prompt(session: Session, *, owner_user_id: str) -> str:
         + "\n".join(lines))
 
 
+def authoring_example() -> dict:
+    """制作提示内嵌的完整样例（P07 验收发现：真实模型无法仅凭要点描述写出
+    schema 合法的 workflow.json，五轮校验全败）。
+
+    结构必须与 workflow.schema.json 完全一致（有回归测试锁定）；业务内容
+    （资源/字段/问题）按需求替换。
+    """
+    return {
+        "schema_version": "1.0",
+        "id": "order-query-example",
+        "inputs_schema": {
+            "type": "object",
+            "properties": {"order_id": {"type": "integer", "minimum": 1}},
+            "required": ["order_id"],
+            "additionalProperties": False,
+        },
+        "dependencies": [
+            {"tool": "query_database", "contract_version": "1"},
+        ],
+        "entry": "lookup",
+        "nodes": [
+            {"id": "lookup", "type": "tool", "tool": "query_database",
+             "arguments": {
+                 "datasource": "demo-business", "resource": "orders",
+                 "filters": [{"field": "id", "op": "eq",
+                              "value": {"ref": "inputs#/order_id"}}],
+                 "fields": ["id", "customer_id", "order_date"], "limit": 1},
+             "next": "check"},
+            {"id": "check", "type": "condition",
+             "test": {"op": "exists",
+                      "value": {"ref": "steps.lookup#/data/0"}},
+             "true": "ask", "false": "missing"},
+            {"id": "ask", "type": "ask_user", "kind": "selection",
+             "question": "需要订单明细还是摘要？",
+             "response_schema": {"type": "string",
+                                 "enum": ["details", "summary"]},
+             "options": [{"value": "details", "label": "明细"},
+                         {"value": "summary", "label": "摘要"}],
+             "routes": {"details": "details", "summary": "summary"}},
+            {"id": "missing", "type": "output",
+             "value": {"mode": "not_found",
+                       "order_id": {"ref": "inputs#/order_id"}}},
+            {"id": "details", "type": "tool", "tool": "query_database",
+             "arguments": {
+                 "datasource": "demo-business", "resource": "order_details",
+                 "filters": [{"field": "order_id", "op": "eq",
+                              "value": {"ref": "steps.lookup#/data/0/id"}}],
+                 "fields": ["product_id", "quantity"], "limit": 100},
+             "next": "out-details"},
+            {"id": "out-details", "type": "output",
+             "value": {"mode": "details",
+                       "order_id": {"ref": "steps.lookup#/data/0/id"},
+                       "rows": {"ref": "steps.details#/data"}}},
+            {"id": "summary", "type": "output",
+             "value": {"mode": "summary",
+                       "order": {"ref": "steps.lookup#/data/0"}}},
+        ],
+    }
+
+
 def authoring_prompt() -> str:
     """技能制作段（P07-02）：制作循环纪律、文件规范与次数上限。
 
@@ -75,6 +135,9 @@ def authoring_prompt() -> str:
         MAX_VALIDATIONS_PER_RUN,
     )
     from app.modules.skills import storage
+
+    import json as _json
+    example_text = _json.dumps(authoring_example(), ensure_ascii=False, indent=1)
 
     return f"""
 
@@ -101,11 +164,21 @@ def authoring_prompt() -> str:
   {storage.MAX_TOTAL_BYTES // 1024} KiB；references 最多
   {storage.MAX_REFERENCE_FILES} 个文件、全包最多 {storage.MAX_TOTAL_FILES} 个文件。
 
-workflow.json 要点（以真实工具契约为准，不虚构工具）：
-- 顶层：schema_version（"1.0"）、id、inputs_schema（JSON Schema 对象）、
-  dependencies、entry、nodes；
-- 节点四类：tool（业务工具仅 query_database，参数与系统说明的资源目录一致）、
-  condition（true/false 二路）、ask_user（向用户提问，等待答案）、output；
+workflow.json 结构必须严格符合协议（多余字段/缺字段都会被拒）。以下完整样例
+覆盖四类节点与全部必填字段，结构照此写，业务内容（资源/字段/问题/分支条件）
+按用户需求替换；query_database 的参数以系统说明的资源目录为准：
+
+```json
+{example_text}
+```
+
+要点补充：
+- dependencies 每项必含 tool 与 contract_version（当前 "1"），依赖里没声明的
+  工具不能出现在节点里；业务工具仅 query_database；
+- ask_user 按 kind 定形：information 必填 next；selection 必填 options+routes；
+  confirmation 必填 action+on_accept（可加 on_reject）；
+- condition 的 test 支持 {{"op","left","right"}}（eq/ne/gt/gte/lt/lte/in）、
+  {{"op":"exists","value"}}、{{"op":"all"/"any","conditions":[…]}} 三形；
 - 引用语法：{{"ref": "inputs#/字段名"}} 取输入、{{"ref": "steps.节点id#/路径"}}
   取上游节点结果；分支汇合须满足跨分支引用约束（校验器把关）；
 - 流程必须是可终止的有限图：入口到每个输出节点可达，无循环。"""

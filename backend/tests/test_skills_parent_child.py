@@ -26,6 +26,8 @@ from app.modules.agent.loop import AgentTurnResult
 from app.modules.answers import cancel_run
 from app.modules.conversations import agent_runner
 from app.modules.conversations.service import (
+    accept_conversation_answer,
+    conversation_snapshot,
     create_conversation,
     stop_conversation,
     submit_message,
@@ -494,6 +496,57 @@ def test_child_ask_pauses_both_levels_then_completes(env, saver, monkeypatch):
     envelope = json.loads(_tool_messages(factory.seen[1])[0]["content"])
     assert envelope["status"] == "succeeded"
     assert envelope["output"] == {"mode": "summary", "order_id": ORDER_ANCHOR}
+
+
+def test_child_question_answerable_via_conversation_channel(
+        env, saver, monkeypatch):
+    """P07 验收发现：子技能运行的问题要能经会话答案端点作答（对话表单与
+    运行记录页都提交到该端点）。快照须浮出子运行问题；接受后恢复走技能
+    通道（skill_resume），子运行收敛并唤醒父任务——不是对话恢复在空线程
+    上以 invalid_interrupt 失败。"""
+    session, user = env["session"], env["user"]
+    skill, _ = _skill(env, _wf_ask())
+    factory = _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            _run_workflow_call(skill.id, {"order_id": ORDER_ANCHOR}, "call-a")]),
+        AgentTurnResult(ok=True, content="子技能已按明细完成。"),
+    ])
+    monkeypatch.setattr(agent_runner, "chat_factory", factory)
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="查 30 号订单")
+    parent_id = result["run_id"]
+    _drain(saver, session)
+    child = _child_of(env, parent_id)[0]
+    assert _reload(env, child.id).status == "waiting_user"
+
+    # 快照浮出子运行的开放问题（对话表单唯一提交入口的依据）
+    snap = conversation_snapshot(
+        session, conversation_id=cid, owner_user_id=user.id)
+    assert snap["active_run"]["status"] == "waiting_user"
+    assert [q["run_id"] for q in snap["open_questions"]] == [child.id]
+    question_id = snap["open_questions"][0]["question_id"]
+
+    # 经会话答案端点作答 → 技能通道恢复 → 子运行收敛 → 父任务唤醒完成
+    outcome = accept_conversation_answer(
+        session, conversation_id=cid, question_id=question_id,
+        owner_user_id=user.id, answer="summary")
+    assert outcome["status"] == "accepted"
+    job_kind = session.execute(
+        select(Job.kind).where(Job.id == outcome["job_id"])).scalar_one()
+    assert job_kind == "skill_resume"  # 不是 conversation_resume
+    _drain(saver, session)
+
+    child, parent = _reload(env, child.id), _reload(env, parent_id)
+    assert child.status == "succeeded"
+    assert child.output == {"mode": "summary", "order_id": ORDER_ANCHOR}
+    assert parent.status == "succeeded"
+
+    # 答过的子问题在快照中关闭，不再浮出
+    snap = conversation_snapshot(
+        session, conversation_id=cid, owner_user_id=user.id)
+    assert snap["active_run"] is None
+    assert snap["open_questions"] == []
 
 
 # ---------------------------------------------------------------- 取消

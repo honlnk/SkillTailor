@@ -38,6 +38,7 @@ from app.modules.agent.skill_tools import (
     build_skill_tool_schemas,
     make_manage_workflows_executor,
     make_validate_workflow_executor,
+    validate_files_structured,
 )
 from app.modules.agent.tools import build_tool_schemas
 from app.modules.identity import models as identity_models
@@ -534,6 +535,44 @@ def test_authoring_prompt_states_limits_and_spec():
     # 真实工具契约：业务节点只有 query_database，禁止虚构工具
     assert "query_database" in text
     assert "SKILL.md" in text and "workflow.json" in text
+
+
+def test_authoring_prompt_example_is_valid_workflow():
+    """内嵌样例必须真实可过校验（P07 验收发现：真实模型仅凭要点描述写不出
+    合法 workflow.json——样例漂移即回归）。"""
+    import json as _json
+
+    from app.modules.skills.prompt import authoring_example, authoring_prompt
+
+    files = {
+        "SKILL.md": "# 订单查询示例\n按订单号查询。\n\n- 输入：order_id\n- 输出：明细或摘要",
+        "workflow.json": _json.dumps(authoring_example(), ensure_ascii=False),
+    }
+    assert validate_files_structured(files) == []
+
+    text = authoring_prompt()
+    assert "```json" in text and "order-query-example" in text  # 样例已入提示
+
+
+def test_schema_invalid_reason_names_offending_fields():
+    """additionalProperties 反馈点名多余字段（字段名是 schema 层事实），
+    供制作循环按反馈自修正（P07 验收发现模型收不到可行动信息）。"""
+    from app.modules.runtime.workflow_validation import validate_workflow
+    from app.modules.skills import contracts as skill_contracts
+
+    bad = {
+        "schema_version": "1.0", "id": "wf-bad",
+        "inputs_schema": {"type": "object"},
+        "dependencies": [{"tool": "query_database", "contract_version": "1"}],
+        "entry": "out", "extra_top": 1,
+        "nodes": [{"id": "out", "type": "output",
+                   "value": "x", "extra_node": True}],
+    }
+    issues = validate_workflow(bad, tool_contracts=skill_contracts.tool_contracts())
+    extra_top = [i for i in issues if "extra_top" in i.reason]
+    extra_node = [i for i in issues if "extra_node" in i.reason]
+    assert extra_top and "不允许的字段" in extra_top[0].reason
+    assert extra_node and "不允许的字段" in extra_node[0].reason
 
 
 # ---------------------------------------------------------------- P07-03 成果事件

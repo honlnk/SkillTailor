@@ -248,13 +248,18 @@ def _instance_issues(value: Any, schema: dict | bool, path: str, node: str | Non
         location = path
         for part in error.absolute_path:
             location = _child(location, part)
-        # Exclude actual values from diagnostics (they may contain user inputs).
+        # Exclude actual values from diagnostics (they may contain user inputs);
+        # field NAMES are schema-level facts and are safe to surface.
         reason = f"不满足 {error.validator} 约束"
         if error.validator == "required":
             missing = sorted(set(error.validator_value) - set(error.instance))
             reason = "缺少必填字段：" + ", ".join(missing)
             if len(missing) == 1:
                 location = _child(location, missing[0])
+        elif error.validator == "additionalProperties" and isinstance(error.instance, dict):
+            unexpected = sorted(set(error.instance) - set(error.validator_value or ()))
+            if unexpected:
+                reason = "不允许的字段：" + ", ".join(unexpected)
         issues.append(_issue("schema_invalid", location, reason, node))
         if len(issues) >= MAX_ERRORS:
             break

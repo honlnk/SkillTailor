@@ -211,6 +211,25 @@ def _accept_conversation_answer(session: Session, *, conversation_id: str,
         what="运行", exc_factory=AnswerRejected,
     )
 
+    if run.kind != CONVERSATION_RUN_KIND:
+        # 对话内 run_workflow 子技能运行的问题（P06-10）：运行记录页与对话内
+        # 表单都提交到会话答案端点，但恢复必须走技能通道——skill_resume 在
+        # 技能图/线程（skill-run-*）上重放，误入对话恢复会在空线程上以
+        # invalid_interrupt 失败（P07 验收实测发现）。确认题把 true/false
+        # 文本转布尔，其余按问题种类交技能侧校验。
+        from app.modules.skills.runner import accept_skill_answer
+        value = answer
+        if question.kind == "confirmation":
+            if answer == "true":
+                value = True
+            elif answer == "false":
+                value = False
+            else:
+                raise AnswerRejected("确认答案必须是 true/false")
+        return accept_skill_answer(
+            session, run_id=run.id, question_id=question_id,
+            owner_user_id=owner_user_id, answer=value)
+
     text = (answer or "").strip()
     choices = ((question.options or {}).get("choices")) if question.options else None
     if choices:
@@ -508,10 +527,17 @@ def conversation_snapshot(session: Session, *, conversation_id: str,
                            if conversation.updated_at else None),
             "messages": messages, "active_run": None, "open_questions": [],
         }
+    # 等待子技能运行（run_workflow）时，子运行的开放问题也要浮出——对话内
+    # 表单据此就地作答（P06-10；问题行挂在子运行上，不补则会话卡在
+    # waiting_user 却无处可答，P07 验收实测发现）
+    question_run_ids = [run.id]
+    if run.waiting_on_run_id:
+        question_run_ids.append(run.waiting_on_run_id)
     open_questions = [
         question_summary(q) for q in session.execute(
             select(UserQuestion)
-            .where(UserQuestion.run_id == run.id, UserQuestion.status == "open")
+            .where(UserQuestion.run_id.in_(question_run_ids),
+                   UserQuestion.status == "open")
             .order_by(UserQuestion.sequence_no)
         ).scalars()
     ]
