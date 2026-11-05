@@ -22,6 +22,13 @@ P08 共享仓库与版本安装 —— 进行中（2026-11-04：P08-01 通过，
 
 ## 本次完成内容
 
+### P08-06（2026-11-04 通过）
+
+- 管理端 API（app/api/admin/repository.py，路由级管理台守卫 + CSRF 来源白名单）：GET /repository/skills 全量清单（含未发布/草稿/废弃版本、scan_flags、status_note、作者与上传者显示名）；GET /repository/versions/{id} 详情（元数据/流转记录/筛查标记/文件清单）；GET /repository/versions/{id}/files/{path} 文件内容（校验复核，白名单外与不存在同样 404）；POST /repository/versions/{id}/status 状态流转（与 P08-05 状态机同一实现，非法流转 409、未知状态 422）；POST/DELETE /repository/skills/{id}/recommended 推荐指针设置/清空。审计信息 P09-07 统一落库，版本侧流转历史暂由 status_note 追加承载。
+- 管理台界面（admin-web RepositoryView + 路由 /repository + 首页入口）：技能卡片 × 版本表——状态中英对照、筛查标记计数（待复核着色）、最近流转摘要；操作按状态出现：发布/退回（原因内联必填）/重新提交验证/废弃（原因）/设为推荐/清空推荐/校验查看（展开详情 + SKILL.md 内容 + 标记明细）；非法流转 409 原文展示。多版本并存：推荐是指针，同技能两个已发布版本可来回切换。
+- 测试（test_admin_repository_api.py 4 项，真实 HTTP）：清单含 scan_flags 且掩码不回显完整号码；退回缺因 409→记因退回→重新提交→发布→published→pending 拒 409→未知状态 422；未发布不可推荐 409、双版本同发布、废弃被推荐版本 409→切换指针放行→清空指针；未登录/用户端会话访问管理端 401。前端 vue-tsc 与 build 全 workspace 通过。
+- 过程教训：测试夹具在 yield 前抛错不会执行清理（无 teardown）——首错是 create_user 未传 role="admin"（默认普通用户，管理台登录 403），后续全被共享名全局唯一冲突掩盖；先清理泄漏行再修根因。提交 5362d1e。
+
 ### P08-05（2026-11-04 通过）
 
 - 状态机（repository/storage.py set_version_status + ALLOWED_TRANSITIONS）：pending→published（发布）/ pending→draft（验证不通过退回，原因必填否则拒绝）/ draft→pending（重新提交验证）/ published→deprecated（废弃）；同状态重复、published 回退（提示"已发布内容不原地覆盖，修改请上传新版本"）、draft 直达 published、deprecated 复活、未知状态全部拒绝。
