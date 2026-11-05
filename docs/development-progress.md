@@ -22,6 +22,13 @@ P08 共享仓库与版本安装 —— 进行中（2026-11-04：P08-01 通过，
 
 ## 本次完成内容
 
+### P08-07（2026-11-04 通过）
+
+- 用户端浏览 API（app/api/user/repository.py 增补）：GET /repository/skills?q= 搜索（名称/简介模糊匹配）、GET /repository/skills/{id} 技能详情（作者显示名/简介/推荐指针/可见版本）、GET /repository/versions/{id} 版本详情——输入 Schema、依赖清单、示例（examples.json 解析，缺省 null）、节点概览、文件清单（安装前兼容检查数据源，P08-08 接续）。
+- 可见性规则（服务层 _visible_versions）：版本已发布或本人上传；无任何可见版本的技能对陌生人整体不出现在搜索/详情（403，与平台"他人对象 403"同语义；不存在 404）。管理端仍是全量视图（P08-06）。
+- 测试（test_repository_browse.py 3 项，真实 HTTP）：陌生人只见已发布技能与 published 版本、作者见自己 pending/整技能；搜索命中与零结果；版本详情 inputs/dependencies/examples/nodes/files 逐项断言；他人 pending 403、作者 200、不存在 404、未登录 401。相邻回归（upload/screening/admin/status）25 passed。提交 7c0de15。
+- 用户端仓库浏览界面随 P08-08 安装页一并交付（同一页面承载浏览+安装）。
+
 ### P08-06（2026-11-04 通过）
 
 - 管理端 API（app/api/admin/repository.py，路由级管理台守卫 + CSRF 来源白名单）：GET /repository/skills 全量清单（含未发布/草稿/废弃版本、scan_flags、status_note、作者与上传者显示名）；GET /repository/versions/{id} 详情（元数据/流转记录/筛查标记/文件清单）；GET /repository/versions/{id}/files/{path} 文件内容（校验复核，白名单外与不存在同样 404）；POST /repository/versions/{id}/status 状态流转（与 P08-05 状态机同一实现，非法流转 409、未知状态 422）；POST/DELETE /repository/skills/{id}/recommended 推荐指针设置/清空。审计信息 P09-07 统一落库，版本侧流转历史暂由 status_note 追加承载。
