@@ -134,8 +134,11 @@ def _call(executor, **args) -> dict:
 
 def test_skill_tools_in_catalog():
     schemas = {t["function"]["name"]: t for t in build_tool_schemas()}
-    assert set(schemas) == {"query_database", "ask_user", "run_workflow",
-                            MANAGE_TOOL, VALIDATE_TOOL}
+    # P08-10 起八个工具全部注册；本文件只锁技能管理两项的 Schema
+    assert set(schemas) == {
+        "query_database", "ask_user", "run_workflow",
+        MANAGE_TOOL, VALIDATE_TOOL,
+        "browse_skill_repository", "install_skill", "upload_skill"}
     assert {t["function"]["name"] for t in build_skill_tool_schemas()} == {
         MANAGE_TOOL, VALIDATE_TOOL}
 

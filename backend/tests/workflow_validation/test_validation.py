@@ -54,7 +54,9 @@ def test_old_draft_protocol_fields_rejected(workflow, old_field):
     assert "schema_invalid" in codes(workflow)
 
 
-@pytest.mark.parametrize("tool", ["run_workflow", "manage_workflows", "upload_skill", "ask_user", "execute_sql"])
+@pytest.mark.parametrize("tool", ["run_workflow", "manage_workflows", "validate_workflow",
+                                 "browse_skill_repository", "install_skill", "upload_skill",
+                                 "ask_user", "execute_sql"])
 def test_forbidden_tools_cannot_be_workflow_business_nodes(workflow, tool):
     workflow["nodes"][0]["tool"] = tool
     assert validate_workflow(workflow)

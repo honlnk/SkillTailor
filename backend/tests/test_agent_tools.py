@@ -32,6 +32,7 @@ from app.modules.agent.tools import (
     ASK_TOOL,
     QUERY_TOOL,
     RUN_WORKFLOW_TOOL,
+    TOOL_NAMES,
     build_system_prompt,
     build_tool_schemas,
     make_ask_user_executor,
@@ -57,9 +58,9 @@ TEMPLATE_IDS = (
 
 def test_tool_schemas_match_catalog():
     schemas = {t["function"]["name"]: t for t in build_tool_schemas()}
-    # P07-01 起含技能管理工具（详见 test_agent_skill_tools.py 的专项断言）
-    assert set(schemas) == {QUERY_TOOL, ASK_TOOL, RUN_WORKFLOW_TOOL,
-                            "manage_workflows", "validate_workflow"}
+    # P07-01 技能管理 + P08-10 仓库三工具：首版八个工具全部注册
+    # （专项断言分别见 test_agent_skill_tools / test_agent_repository_tools）
+    assert set(schemas) == set(TOOL_NAMES) and len(TOOL_NAMES) == 8
 
     query_params = schemas[QUERY_TOOL]["function"]["parameters"]
     assert query_params["required"] == ["resource"]

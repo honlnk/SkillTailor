@@ -44,6 +44,14 @@ from app.modules.agent import (
     AgentState,
     build_agent_graph,
 )
+from app.modules.agent.repository_tools import (
+    BROWSE_TOOL,
+    INSTALL_TOOL,
+    UPLOAD_TOOL,
+    make_browse_repository_executor,
+    make_install_skill_executor,
+    make_upload_skill_executor,
+)
 from app.modules.agent.skill_tools import (
     MANAGE_TOOL,
     VALIDATE_TOOL,
@@ -281,6 +289,9 @@ def _build_app(saver, *, run: Run, actor: ActorScope):
                 actor, guard, emit_run_id=run.id),
             MANAGE_TOOL: make_manage_workflows_executor(  # P07-01/02/03
                 actor, guard, emit_run_id=run.id),
+            BROWSE_TOOL: make_browse_repository_executor(actor),  # P08-10
+            INSTALL_TOOL: make_install_skill_executor(actor),  # P08-10
+            UPLOAD_TOOL: make_upload_skill_executor(actor),  # P08-10
         },
         saver=saver,
         cancel_check=lambda: _cancel_requested(run.id),  # P05-07 节点边界
@@ -288,8 +299,12 @@ def _build_app(saver, *, run: Run, actor: ActorScope):
 
 
 def _initial_state(session: Session, run: Run, actor: ActorScope) -> AgentState:
-    """初始消息 = 系统说明（含可用技能列表与制作规范）+ 会话历史 + 本轮用户输入。"""
-    from app.modules.skills.prompt import authoring_prompt, skills_prompt
+    """初始消息 = 系统说明（含可用技能列表与制作/仓库规范）+ 会话历史 + 本轮用户输入。"""
+    from app.modules.skills.prompt import (
+        authoring_prompt,
+        repository_prompt,
+        skills_prompt,
+    )
 
     history = session.execute(
         select(ConversationMessage)
@@ -300,7 +315,8 @@ def _initial_state(session: Session, run: Run, actor: ActorScope) -> AgentState:
     skill_section = "\n\n".join(
         p for p in (
             skills_prompt(session, owner_user_id=run.owner_user_id),
-            authoring_prompt()) if p)
+            authoring_prompt(),
+            repository_prompt()) if p)
     system = build_system_prompt(actor, skills_prompt=skill_section)
     messages: list[dict] = [{"role": "system", "content": system}]
     messages.extend({"role": m.role, "content": m.content} for m in history)

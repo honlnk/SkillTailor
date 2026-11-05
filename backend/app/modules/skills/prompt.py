@@ -4,7 +4,8 @@
   只列 enabled 且已有当前修订的技能，描述取 SKILL.md 首个非空行；列表为空
   返回空串（不注入空段落）；
 - authoring_prompt（P07-02）：技能制作段——制作循环纪律、文件规范与次数
-  上限（数值运行时取自 storage/skill_tools 常量，单一事实来源）。
+  上限（数值运行时取自 storage/skill_tools 常量，单一事实来源）；
+- repository_prompt（P08-10）：共享仓库段——三工具使用边界与共享意图纪律。
 提示只含目录/规范性内容，不含用户业务数据。
 """
 
@@ -62,6 +63,24 @@ def skills_prompt(session: Session, *, owner_user_id: str) -> str:
         "inputs 按技能说明提供；子技能运行会暂停本对话直到其结束，"
         "结果以 {child_run_id, status, output|error} 回填：\n"
         + "\n".join(lines))
+
+
+def repository_prompt() -> str:
+    """共享仓库段（P08-10）：三工具的使用边界与共享意图纪律。
+
+    只描述规范，不含用户业务数据；安装/升级/上传的具体语义在工具描述里，
+    这里只放跨工具的纪律（先兼容检查、共享意图必须来自用户）。
+    """
+    return """
+
+## 共享技能仓库（browse_skill_repository / install_skill / upload_skill 工具）
+- 用户想找现成技能时先用 browse_skill_repository 的 search；向用户介绍技能时
+  以 skill_detail/version_detail 的真实结果为准，不要编造内容或版本；
+- 安装或升级前先用 compatibility 检查（以当前工具契约重校验）；安装/升级的
+  结果与错误如实转述（如「已安装其它版本，需用升级切换」），不假装成功；
+- upload_skill 只在用户明确提出「共享/上传到仓库」时调用，且必须显式传
+  confirm_share=true 并绑定明确选定的修订（revision_id）与共享版本号——
+  保存、试运行、修改技能都不等于共享意图；缺少明确意图时先向用户确认。"""
 
 
 def authoring_example() -> dict:

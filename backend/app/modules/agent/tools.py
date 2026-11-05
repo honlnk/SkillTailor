@@ -40,6 +40,20 @@ ASK_TOOL = "ask_user"
 RUN_WORKFLOW_TOOL = "run_workflow"
 DEFAULT_DATASOURCE = "demo-business"
 
+#: 首版八个 Agent 工具名（计划 2.3 节；P08-10 全部注册）。与 api-client
+#: contracts.ts 的 TOOL_NAMES 保持一致，不额外增加同义业务查询/通用文件/
+#: 后台管理工具——有回归测试锁定两侧集合相等。
+TOOL_NAMES = (
+    QUERY_TOOL,
+    ASK_TOOL,
+    "manage_workflows",
+    "validate_workflow",
+    RUN_WORKFLOW_TOOL,
+    "browse_skill_repository",
+    "install_skill",
+    "upload_skill",
+)
+
 INVALID_ARGUMENTS = "invalid_arguments"
 MISSING_QUESTION = "missing_question"
 INVALID_CHOICES = "invalid_choices"
@@ -172,13 +186,17 @@ def _run_workflow_tool_schema() -> dict:
 def build_tool_schemas() -> list[dict]:
     """agent 可用的工具 Schema（OpenAI function 格式，传给模型入口）。
 
-    P07-01 起包含技能管理工具（manage_workflows/validate_workflow）。延迟
-    导入：skill_tools 依赖 skills 服务，skills 契约注册表又导入本模块。
+    P07-01 起包含技能管理工具（manage_workflows/validate_workflow），
+    P08-10 起补齐仓库三工具（browse_skill_repository/install_skill/
+    upload_skill）——首版八个工具全部注册（计划 2.3 节）。延迟导入：
+    skill_tools/repository_tools 依赖服务层，skills 契约注册表又导入本模块。
     """
+    from app.modules.agent.repository_tools import build_repository_tool_schemas
     from app.modules.agent.skill_tools import build_skill_tool_schemas
 
     return ([_query_tool_schema(), _ask_user_tool_schema(),
-             _run_workflow_tool_schema()] + build_skill_tool_schemas())
+             _run_workflow_tool_schema()]
+            + build_skill_tool_schemas() + build_repository_tool_schemas())
 
 
 # ---------------------------------------------------------------- 资源说明
