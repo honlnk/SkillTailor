@@ -36,6 +36,14 @@ export const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
+      // P08-08：技能仓库（浏览搜索/版本详情/兼容检查/下载/安装）；
+      // 选中共享技能 id 进路由，刷新可恢复
+      path: '/repository/:skillId?',
+      name: 'repository',
+      component: () => import('../views/RepositoryView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       // P07-08：运行记录（跨技能列表 + 详情）；选中运行 id 进路由
       path: '/runs/:runId?',
       name: 'runs',

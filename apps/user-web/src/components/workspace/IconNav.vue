@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
  * 最左图标导航（56px）：对话/我的技能/技能仓库/运行记录 + 底部账户。
- * 对话、我的技能（P07-07）与运行记录（P07-08）入口可用；仓库落位但不
- * 伪造内容（P08 接入）。
+ * 对话、我的技能（P07-07）、技能仓库（P08-08 浏览/兼容检查/安装）与
+ * 运行记录（P07-08）入口可用。
  */
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -22,7 +22,7 @@ const accountOpen = ref(false)
 const entries: Array<{ key: NavEntry; label: string; available: boolean }> = [
   { key: 'chat', label: '对话', available: true },
   { key: 'skills', label: '我的技能', available: true },
-  { key: 'repository', label: '技能仓库', available: false },
+  { key: 'repository', label: '技能仓库', available: true },
   { key: 'runs', label: '运行记录', available: true },
 ]
 
@@ -33,6 +33,8 @@ function select(key: NavEntry): void {
     void router.push({ name: 'chat' })
   } else if (key === 'skills') {
     void router.push({ name: 'skills' })
+  } else if (key === 'repository') {
+    void router.push({ name: 'repository' })
   } else if (key === 'runs') {
     void router.push({ name: 'runs' })
   }

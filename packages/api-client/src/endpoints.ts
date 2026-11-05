@@ -8,6 +8,11 @@ import type {
   EventType,
   QueryDatabaseInput,
   QueryDatabaseResult,
+  RepositoryCompatibilityReport,
+  RepositoryInstallResult,
+  RepositorySkillView,
+  RepositoryVersionDetail,
+  RepositoryVersionDownload,
   RunStatus,
   SaveSkillRevisionResult,
   SkillDiff,
@@ -302,6 +307,39 @@ export class UserApi {
   /** 运行详情（P07-05 试运行结果：输入/输出/错误 + 步骤明细）。 */
   skillRunDetail(skillId: string, runId: string): Promise<SkillRunDetail> {
     return this.api.get(`/api/user/skills/${skillId}/runs/${runId}`)
+  }
+
+  // 共享仓库（P08-07 浏览；P08-08 下载/兼容检查/安装——与页面、对话工具同源）
+  /** 仓库搜索（名称/简介）；只列对本人有可见版本的技能。 */
+  browseRepositorySkills(q?: string): Promise<{ skills: RepositorySkillView[] }> {
+    return this.api.get('/api/user/repository/skills', q === undefined ? undefined : { q })
+  }
+
+  repositorySkillDetail(skillId: string): Promise<RepositorySkillView> {
+    return this.api.get(`/api/user/repository/skills/${skillId}`)
+  }
+
+  /** 版本详情：输入 Schema/依赖/示例/文件清单（兼容检查数据源）。 */
+  repositoryVersionDetail(versionId: string): Promise<RepositoryVersionDetail> {
+    return this.api.get(`/api/user/repository/versions/${versionId}`)
+  }
+
+  /** 指定版本下载：文件全集 + 内容哈希（完整性核对）。 */
+  repositoryVersionDownload(versionId: string): Promise<RepositoryVersionDownload> {
+    return this.api.get(`/api/user/repository/versions/${versionId}/download`)
+  }
+
+  /** 安装前兼容检查：以当前工具契约重校验（上传通过≠今天仍兼容）。 */
+  repositoryVersionCompatibility(versionId: string): Promise<RepositoryCompatibilityReport> {
+    return this.api.get(`/api/user/repository/versions/${versionId}/compatibility`)
+  }
+
+  /**
+   * 安装已发布版本为个人副本（修订 1 + 同内容草稿，同「复制修改」语义）。
+   * 同版本重复 409；已装其它版本 409 指引走升级（P08-09）；安装不增权限。
+   */
+  installRepositoryVersion(versionId: string): Promise<RepositoryInstallResult> {
+    return this.api.post(`/api/user/repository/versions/${versionId}/install`, {})
   }
 
   /**

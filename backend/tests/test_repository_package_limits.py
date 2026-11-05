@@ -102,10 +102,12 @@ def _takes_file(dependant) -> bool:
 
 
 def test_no_archive_import_surface():
-    """全应用无 multipart 文件上传路由；仓库写入口只有 JSON 的
-    POST /repository/upload——归档导入（zip/tar 解包）不存在。"""
+    """全应用无 multipart 文件上传路由；仓库内容写入口只有 JSON 的
+    POST /repository/upload——归档导入（zip/tar 解包）不存在。安装/状态
+    等动作型 POST 不携带文件，内容仍来自已入库的版本行。"""
     app = create_app(process="api")
     upload_routes = []
+    repository_posts = set()
     for route in app.routes:
         path = getattr(route, "path", "")
         dependant = getattr(route, "dependant", None)
@@ -114,9 +116,18 @@ def test_no_archive_import_surface():
         if _takes_file(dependant):
             upload_routes.append(path)
         if "repository" in path:
-            assert path == "/api/user/repository/upload"
-            assert getattr(route, "methods", set()) == {"POST"}
+            methods = getattr(route, "methods", set())
+            assert methods <= {"GET", "POST", "DELETE"}
+            if "POST" in methods:
+                repository_posts.add(path)
     assert upload_routes == []
+    # 仓库 POST 只有 JSON 上传与无请求体动作（安装/状态/推荐指针）
+    assert repository_posts == {
+        "/api/user/repository/upload",
+        "/api/user/repository/versions/{version_id}/install",
+        "/api/admin/repository/versions/{version_id}/status",
+        "/api/admin/repository/skills/{skill_id}/recommended",
+    }
 
 
 # ---------------------------------------------------------------- 最终包闸门

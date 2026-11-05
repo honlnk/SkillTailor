@@ -23,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.infrastructure.errors import (
+    ConflictError,
     NotFoundError,
     PermissionDeniedError,
     ValidationAppError,
@@ -237,6 +238,139 @@ def version_detail(session: Session, *, actor_user_id: str,
                   for p, c in sorted(files.items())],
     })
     return payload
+
+
+# ---------------------------------------------------------------- 下载/兼容/安装
+
+
+def _require_readable_version(session: Session, *, actor_user_id: str,
+                              version_id: str) -> models.RepositoryVersion:
+    """下载/兼容检查/安装共用的可见性闸门：已发布或本人上传。"""
+    version = storage.get_version(session, version_id)
+    if version.status != "published" and version.uploaded_by != actor_user_id:
+        raise PermissionDeniedError("只能读取已发布的共享版本")
+    return version
+
+
+def download_version(session: Session, *, actor_user_id: str,
+                     version_id: str) -> dict:
+    """指定版本下载（P08-08）：允许文件全集 + 内容哈希（完整性核对用）。"""
+    version = _require_readable_version(
+        session, actor_user_id=actor_user_id, version_id=version_id)
+    skill = storage.get_skill(session, version.repository_skill_id)
+    return {
+        "repository_skill_id": skill.id,
+        "repository_skill_name": skill.name,
+        "version_id": version.id,
+        "version_no": version.version_no,
+        "display_version": version.display_version,
+        "content_hash": version.content_hash,
+        "files": storage.version_files(session, version.id),
+    }
+
+
+def compatibility_report(session: Session, *, actor_user_id: str,
+                         version_id: str) -> dict:
+    """安装前兼容检查（P08-08）：以当前平台工具契约重校验版本流程——
+    上传时的校验通过不代表今天仍兼容（契约可能演进）。"""
+    from app.modules.runtime.workflow_validation import validate_workflow
+    from app.modules.skills import contracts as skill_contracts
+
+    version = _require_readable_version(
+        session, actor_user_id=actor_user_id, version_id=version_id)
+    files = storage.version_files(session, version.id)
+    workflow = _workflow_of(files)
+    issues = validate_workflow(
+        workflow, tool_contracts=skill_contracts.tool_contracts())
+    return {
+        "version_id": version.id,
+        "compatible": not issues,
+        "issues": [
+            {"code": i.code, "node_id": i.node_id,
+             "config_path": i.config_path, "reason": i.reason}
+            for i in issues],
+        "dependencies": workflow.get("dependencies", []),
+        "protocol_version": version.protocol_version,
+    }
+
+
+class InstallRejected(ConflictError):
+    """安装被拒（版本不可安装或与已有安装冲突）。"""
+
+
+def _active_installations(session: Session, *, user_id: str,
+                          repository_skill_id: str) -> list[models.Installation]:
+    """该共享技能的生效安装（副本仍在）；副本已删的旧安装顺带标 removed。"""
+    active: list[models.Installation] = []
+    for installation in storage.list_installations(
+            session, user_id=user_id, repository_skill_id=repository_skill_id):
+        if installation.status != "installed":
+            continue
+        if installation.skill_id is None or session.get(
+                skill_models.Skill, installation.skill_id) is None:
+            storage.mark_installation_removed(session, installation.id)
+            continue
+        active.append(installation)
+    return active
+
+
+def install_version(session: Session, *, actor_user_id: str,
+                    version_id: str) -> dict:
+    """安装已发布版本为个人副本（P08-08）：
+
+    - 副本=个人技能（修订 1 + 同内容草稿，与复制修改同语义），来源指针
+      skills.source_repository_version_id 指向共享版本——来源与内容哈希
+      可追踪（副本修订哈希=共享版本哈希，同一文件集同一算法）；
+    - 安装事实行固定版本与哈希；升级语义在 P08-09（存在其它版本安装时
+      指引走升级，不静默替换）；
+    - 安装不增加业务权限：只创建个人技能，不动用户授权（数据访问仍按
+      运行时授权复查）。
+    """
+    version = storage.get_version(session, version_id)
+    skill = storage.get_skill(session, version.repository_skill_id)
+    if version.status != "published":
+        raise InstallRejected("只能安装已发布版本")
+    active = _active_installations(
+        session, user_id=actor_user_id, repository_skill_id=skill.id)
+    if any(i.repository_version_id == version.id for i in active):
+        raise InstallRejected("已安装该版本（副本在「我的技能」中）")
+    if active:
+        raise InstallRejected(
+            "已安装该技能的其它版本，请使用升级（P08-09）更换版本")
+
+    files = storage.version_files(session, version.id)
+    name = skill.name
+    taken = session.execute(
+        select(skill_models.Skill.id).where(
+            skill_models.Skill.owner_user_id == actor_user_id,
+            skill_models.Skill.name == name)).scalar_one_or_none()
+    if taken is not None:
+        name = f"{skill.name} 共享副本"
+        taken = session.execute(
+            select(skill_models.Skill.id).where(
+                skill_models.Skill.owner_user_id == actor_user_id,
+                skill_models.Skill.name == name)).scalar_one_or_none()
+        if taken is not None:
+            raise InstallRejected("同名个人技能已存在，请先改名或删除后安装")
+    copy, revision = skill_storage.create_skill(
+        session, owner_user_id=actor_user_id, name=name, files=files,
+        source_repository_version_id=version.id)
+    # 同内容草稿起步：与「复制修改」同语义（对话修改/试运行可用）
+    from app.modules.skills import crud as skill_crud
+    skill_crud.save_draft(session, actor_user_id=actor_user_id,
+                          skill_id=copy.id, files=files)
+    installation = storage.record_installation(
+        session, user_id=actor_user_id, version=version, skill_id=copy.id)
+    return {
+        "skill_id": copy.id,
+        "name": copy.name,
+        "revision_no": revision.revision_no,
+        "installation_id": installation.id,
+        "repository_skill_id": skill.id,
+        "version_id": version.id,
+        "version_no": version.version_no,
+        "content_hash": version.content_hash,
+    }
 
 
 # ---------------------------------------------------------------- 管理端视图

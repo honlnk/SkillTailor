@@ -434,3 +434,83 @@ export interface SkillDiff {
   files: SkillDiffFile[]
   truncated: boolean
 }
+
+/** 共享仓库版本清单行（P08-07/08 浏览与详情共用；仅可见版本）。 */
+export interface RepositoryVersionItem {
+  version_id: string
+  version_no: number
+  display_version: string
+  status: 'pending' | 'draft' | 'published' | 'deprecated'
+  content_hash: string
+  file_count: number
+  total_bytes: number
+  uploaded_by_name: string | null
+  created_at: string
+}
+
+/** 共享技能列表行 / 详情（P08-07）：他人只见已发布版本，无已发布版本
+ * 的技能整体不可见（403），不存在 404。 */
+export interface RepositorySkillView {
+  repository_skill_id: string
+  name: string
+  summary: string | null
+  author_name: string | null
+  recommended_version_id: string | null
+  published_count: number
+  latest_published: number | null
+  versions: RepositoryVersionItem[]
+}
+
+/** 共享版本详情（P08-07）：输入 Schema、依赖、示例与文件清单——安装前
+ * 兼容检查的数据源。 */
+export interface RepositoryVersionDetail extends RepositoryVersionItem {
+  repository_skill_id: string
+  repository_skill_name: string
+  is_recommended: boolean
+  inputs_schema: Record<string, unknown> | null
+  dependencies: Array<{ tool: string; contract_version: string }>
+  examples: Array<Record<string, unknown>> | null
+  nodes: Array<{ id: string | null; type: string | null }>
+  files: Array<{ path: string; bytes: number }>
+}
+
+/** 指定版本下载（P08-08）：允许文件全集 + 内容哈希（完整性核对）。 */
+export interface RepositoryVersionDownload {
+  repository_skill_id: string
+  repository_skill_name: string
+  version_id: string
+  version_no: number
+  display_version: string
+  content_hash: string
+  files: Record<string, string>
+}
+
+/** 兼容检查问题行（P08-08：以当前工具契约重校验）。 */
+export interface RepositoryCompatIssue {
+  code: string
+  node_id: string | null
+  config_path: string | null
+  reason: string
+}
+
+/** 安装前兼容检查报告（P08-08）。 */
+export interface RepositoryCompatibilityReport {
+  version_id: string
+  compatible: boolean
+  issues: RepositoryCompatIssue[]
+  dependencies: Array<{ tool: string; contract_version: string }>
+  protocol_version: string
+}
+
+/** 安装结果（P08-08）：副本即个人技能（修订 1 + 同内容草稿），来源指针
+ * 与内容哈希可追踪；同名自动「共享副本」后缀。 */
+export interface RepositoryInstallResult {
+  skill_id: string
+  name: string
+  revision_no: number
+  installation_id: string
+  repository_skill_id: string
+  version_id: string
+  version_no: number
+  content_hash: string
+}

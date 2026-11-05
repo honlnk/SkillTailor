@@ -53,6 +53,41 @@ async def repository_version_detail(
             session, actor_user_id=user.id, version_id=version_id)
 
 
+@router.get("/repository/versions/{version_id}/download")
+async def download_repository_version(
+    version_id: str,
+    user: models.User = Depends(require_user_session),
+) -> dict:
+    """指定版本下载（P08-08）：允许文件全集 + 内容哈希（完整性核对）。"""
+    with session_scope() as session:
+        return service.download_version(
+            session, actor_user_id=user.id, version_id=version_id)
+
+
+@router.get("/repository/versions/{version_id}/compatibility")
+async def repository_version_compatibility(
+    version_id: str,
+    user: models.User = Depends(require_user_session),
+) -> dict:
+    """安装前兼容检查（P08-08）：以当前工具契约重校验流程与依赖。"""
+    with session_scope() as session:
+        return service.compatibility_report(
+            session, actor_user_id=user.id, version_id=version_id)
+
+
+@router.post("/repository/versions/{version_id}/install")
+async def install_repository_version(
+    version_id: str,
+    user: models.User = Depends(require_user_session),
+) -> dict:
+    """安装已发布版本为个人副本（P08-08）：来源指针与内容哈希可追踪、
+    安装事实行落库；安装不增加业务权限。已装其它版本时指引走升级
+    （P08-09）。"""
+    with session_scope() as session:
+        return service.install_version(
+            session, actor_user_id=user.id, version_id=version_id)
+
+
 @router.post("/repository/upload")
 async def upload_to_repository(
     body: dict,
