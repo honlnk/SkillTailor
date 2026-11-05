@@ -192,6 +192,16 @@ def test_status_flow_publish_reject_deprecate(env):
     assert resp.json()["status"] == "published"
     assert "[draft] 含手机号，请替换" in resp.json()["status_note"]
 
+    # 处理记录结构化（P09-05）：逐条流转时间/目标状态/原因，与 status_note 同源
+    listing = client.get("/api/admin/repository/skills", headers=headers)
+    row = [s for s in listing.json()["skills"]
+           if s["repository_skill_id"] == env["skill"].id][0]
+    history = {v["version_no"]: v["status_history"]
+               for v in row["versions"]}[1]
+    assert [(h["to_status"], h["note"]) for h in history] == [
+        ("draft", "含手机号，请替换"), ("pending", "已替换"), ("published", "")]
+    assert all(h["at"] for h in history)  # 每条带流转时间
+
     # 非法流转：published→pending 409；未知状态 422
     resp = client.post(f"{base}/{v1.id}/status", headers=headers,
                        json={"to_status": "pending"})

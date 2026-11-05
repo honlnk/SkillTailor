@@ -657,6 +657,8 @@ export interface AdminRepositoryVersionItem {
   display_version: string | null
   status: 'draft' | 'pending' | 'published' | 'deprecated'
   status_note: string | null
+  /** 处理记录（P09-05）：逐条流转（时间/目标状态/原因），与 status_note 同源 */
+  status_history: Array<{ at: string | null; to_status: string | null; note: string }>
   content_hash: string
   protocol_version: string
   workflow_id: string

@@ -184,7 +184,10 @@ def set_version_status(
         if skill.recommended_version_id == version.id:
             raise RepositoryVersionRejected(
                 "该版本是推荐版本，请先切换或清空推荐指针再废弃")
-    stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    # 流转时间取数据库时钟（与 created_at 同源同口径；宿主机本地时区
+    # 与会话时区不一致时，P09-05 处理记录与上传时间曾在同视图出现两个时钟）
+    now = session.execute(select(func.now())).scalar()
+    stamp = now.strftime("%Y-%m-%d %H:%M")
     entry = f"[{stamp}][{to_status}] {(note or '').strip()}".rstrip()
     version.status_note = ((version.status_note + "\n") if version.status_note
                            else "") + entry

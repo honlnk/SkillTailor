@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -456,6 +457,30 @@ def upgrade_version(session: Session, *, actor_user_id: str,
 # ---------------------------------------------------------------- 管理端视图
 
 
+_STATUS_NOTE_LINE = re.compile(
+    r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\]\[(\w+)\]\s*(.*)$")
+
+
+def _status_history(note: str | None) -> list[dict]:
+    """status_note 追加行（P08-05 格式 [时间][目标状态] 原因）解析为
+    结构化处理记录（P09-05）；无法解析的行原样保留 note 字段。"""
+    if not note:
+        return []
+    history: list[dict] = []
+    for line in note.splitlines():
+        text = line.strip()
+        if not text:
+            continue
+        match = _STATUS_NOTE_LINE.match(text)
+        if match:
+            history.append(
+                {"at": match.group(1), "to_status": match.group(2),
+                 "note": match.group(3).strip()})
+        else:
+            history.append({"at": None, "to_status": None, "note": text})
+    return history
+
+
 def _user_names(session, user_ids: set[str]) -> dict[str, str]:
     if not user_ids:
         return {}
@@ -473,6 +498,8 @@ def _version_payload(version: models.RepositoryVersion,
         "display_version": version.display_version,
         "status": version.status,
         "status_note": version.status_note,
+        # 处理记录（P09-05）：逐条流转（时间/目标状态/原因），前端不再自行解析
+        "status_history": _status_history(version.status_note),
         "content_hash": version.content_hash,
         "protocol_version": version.protocol_version,
         "workflow_id": version.workflow_id,

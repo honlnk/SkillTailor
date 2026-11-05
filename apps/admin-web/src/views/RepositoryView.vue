@@ -1,9 +1,11 @@
 <script setup lang="ts">
 /**
  * P08-06 共享仓库基础管理页：技能与版本全量清单（含未发布与筛查标记）、
- * 版本校验（详情 + 说明/配置内容）、状态流转（发布/退回记原因/重新提交/
- * 废弃）与推荐指针（设置/清空）。多版本可同时发布，推荐是指针不是"最新"；
- * 状态机在服务端，非法流转 409 原样展示。
+ * 状态流转（发布/退回记原因/重新提交/废弃）与推荐指针（设置/清空）。
+ * P09-05 展示完善：校验待复核问题（筛查标记明细）、处理记录（逐条流转
+ * 时间/目标状态/原因）、发布内容（文件清单逐个点开复核）、推荐版本
+ * （解析到具体版本号）；操作结果定位具体技能 #版本。多版本可同时发布，
+ * 推荐是指针不是"最新"；状态机在服务端，非法流转 409 原样展示。
  */
 import { onMounted, ref } from 'vue'
 import { ApiError } from '@agent-platform/api-client'
@@ -18,6 +20,7 @@ const skills = ref<AdminRepositorySkillView[]>([])
 const loading = ref(true)
 const loadError = ref('')
 const actionError = ref('')
+const actionNote = ref('')
 const actionBusy = ref('')
 // 退回/废弃的原因输入（内联小表单，提交才流转）
 const noteFor = ref('')
@@ -27,6 +30,7 @@ const inspectVersion = ref<AdminRepositoryVersionItem | null>(null)
 const inspectSkillName = ref('')
 const inspectFiles = ref<{ path: string; bytes: number }[]>([])
 const inspectContent = ref('')
+const inspectContentPath = ref('')
 
 const statusLabels: Record<string, string> = {
   draft: '草稿',
@@ -48,10 +52,25 @@ async function load() {
   }
 }
 
-function lastNote(note?: string | null): string {
-  if (!note) return '—'
-  const lines = note.trim().split('\n')
-  return lines[lines.length - 1]
+function fmtTime(iso?: string | null): string {
+  if (!iso) return '—'
+  return iso.replace('T', ' ').slice(0, 19)
+}
+
+/** 最近一次流转：目标状态 + 原因（来自结构化处理记录，不自行解析原文） */
+function lastTransition(version: AdminRepositoryVersionItem): string {
+  const last = version.status_history[version.status_history.length - 1]
+  if (!last) return '—'
+  const label = last.to_status ? (statusLabels[last.to_status] || last.to_status) : ''
+  return last.note ? `${label}：${last.note}` : label || '—'
+}
+
+/** 推荐版本定位（P09-05）：解析指针到具体版本号展示，不再是泛化徽标 */
+function recommendedLabel(skill: AdminRepositorySkillView): string {
+  if (!skill.recommended_version_id) return ''
+  const v = skill.versions.find((x) => x.version_id === skill.recommended_version_id)
+  if (!v) return '推荐版本不存在'
+  return `推荐 #${v.version_no}${v.display_version ? `（${v.display_version}）` : ''}`
 }
 
 function flagText(version: AdminRepositoryVersionItem): string {
@@ -60,9 +79,25 @@ function flagText(version: AdminRepositoryVersionItem): string {
     : '—'
 }
 
-async function transition(version: AdminRepositoryVersionItem, toStatus: AdminRepositoryVersionItem['status'], note?: string) {
+function versionLabel(version: AdminRepositoryVersionItem): string {
+  return `#${version.version_no}${version.display_version ? `（${version.display_version}）` : ''}`
+}
+
+async function transition(
+  skill: AdminRepositorySkillView,
+  version: AdminRepositoryVersionItem,
+  toStatus: AdminRepositoryVersionItem['status'],
+  note?: string,
+) {
   actionError.value = ''
+  actionNote.value = ''
   actionBusy.value = version.version_id
+  const doing: Record<string, string> = {
+    published: `已发布 ${skill.name} ${versionLabel(version)}`,
+    draft: `已退回 ${skill.name} ${versionLabel(version)}`,
+    pending: `已重新提交验证 ${skill.name} ${versionLabel(version)}`,
+    deprecated: `已废弃 ${skill.name} ${versionLabel(version)}`,
+  }
   try {
     await adminApi.setRepositoryVersionStatus(version.version_id, {
       to_status: toStatus,
@@ -70,6 +105,7 @@ async function transition(version: AdminRepositoryVersionItem, toStatus: AdminRe
     })
     notingVersion.value = ''
     noteFor.value = ''
+    actionNote.value = doing[toStatus] ?? `已流转 ${skill.name} ${versionLabel(version)}`
     await load()
   } catch (exc) {
     actionError.value = exc instanceof ApiError ? `${exc.status} ${exc.message}` : '操作失败'
@@ -80,9 +116,11 @@ async function transition(version: AdminRepositoryVersionItem, toStatus: AdminRe
 
 async function setRecommended(skill: AdminRepositorySkillView, version: AdminRepositoryVersionItem) {
   actionError.value = ''
+  actionNote.value = ''
   actionBusy.value = version.version_id
   try {
     await adminApi.setRecommendedVersion(skill.repository_skill_id, version.version_id)
+    actionNote.value = `推荐版本已设置：${skill.name} ${versionLabel(version)}`
     await load()
   } catch (exc) {
     actionError.value = exc instanceof ApiError ? `${exc.status} ${exc.message}` : '操作失败'
@@ -93,9 +131,11 @@ async function setRecommended(skill: AdminRepositorySkillView, version: AdminRep
 
 async function clearRecommended(skill: AdminRepositorySkillView) {
   actionError.value = ''
+  actionNote.value = ''
   actionBusy.value = skill.repository_skill_id
   try {
     await adminApi.clearRecommendedVersion(skill.repository_skill_id)
+    actionNote.value = `推荐指针已清空：${skill.name}`
     await load()
   } catch (exc) {
     actionError.value = exc instanceof ApiError ? `${exc.status} ${exc.message}` : '操作失败'
@@ -112,11 +152,22 @@ async function inspect(skill: AdminRepositorySkillView, version: AdminRepository
     inspectSkillName.value = skill.name
     inspectFiles.value = detail.files
     inspectContent.value = ''
+    inspectContentPath.value = ''
     const skillMd = detail.files.find((f) => f.path === 'SKILL.md')
-    if (skillMd) {
-      const body = await adminApi.readRepositoryVersionFile(version.version_id, 'SKILL.md')
-      inspectContent.value = body.content
-    }
+    if (skillMd) await loadInspectFile('SKILL.md')
+  } catch (exc) {
+    actionError.value = exc instanceof ApiError ? `${exc.status} ${exc.message}` : '读取失败'
+  }
+}
+
+/** 发布内容复核（P09-05）：文件清单任一文件可点开查看（服务端白名单读取） */
+async function loadInspectFile(path: string) {
+  if (!inspectVersion.value) return
+  actionError.value = ''
+  try {
+    const body = await adminApi.readRepositoryVersionFile(inspectVersion.value.version_id, path)
+    inspectContentPath.value = path
+    inspectContent.value = body.content
   } catch (exc) {
     actionError.value = exc instanceof ApiError ? `${exc.status} ${exc.message}` : '读取失败'
   }
@@ -129,7 +180,7 @@ onMounted(load)
   <div>
     <PageHeader
       title="共享技能"
-      description="版本校验、发布、废弃与推荐指针（P08-06）；多版本可同时发布，推荐是显式指针"
+      description="技能与版本全量清单（含未发布与筛查标记）；版本校验复核、处理记录、发布内容与推荐版本（P09-05）；多版本可同时发布，推荐是显式指针"
     />
     <p class="repo-toolbar">
       <AppButton :disabled="loading" @click="load">刷新</AppButton>
@@ -137,13 +188,14 @@ onMounted(load)
     <p v-if="loading" class="repo-hint">加载中…</p>
     <p v-else-if="loadError" class="repo-error" role="alert">{{ loadError }}</p>
     <p v-else-if="actionError" class="repo-error" role="alert">{{ actionError }}</p>
+    <p v-else-if="actionNote" class="repo-done" role="status">{{ actionNote }}</p>
     <EmptyState v-else-if="!skills.length" text="仓库暂无共享技能" />
 
     <section v-for="skill in skills" :key="skill.repository_skill_id" class="repo-card">
       <header class="repo-card__head">
         <h2 class="repo-card__title">
           {{ skill.name }}
-          <span v-if="skill.recommended_version_id" class="repo-badge">有推荐版本</span>
+          <span v-if="recommendedLabel(skill)" class="repo-badge">{{ recommendedLabel(skill) }}</span>
         </h2>
         <p class="repo-card__meta">
           作者：{{ skill.created_by_name || '—' }}
@@ -164,6 +216,7 @@ onMounted(load)
             <th>版本</th>
             <th>状态</th>
             <th>上传者</th>
+            <th>上传时间</th>
             <th>筛查标记</th>
             <th>最近流转</th>
             <th class="repo-table__ops">操作</th>
@@ -185,8 +238,9 @@ onMounted(load)
               <span class="repo-dim">{{ statusLabels[v.status] || v.status }}</span>
             </td>
             <td>{{ v.uploaded_by_name || '—' }}</td>
+            <td class="repo-dim">{{ fmtTime(v.created_at) }}</td>
             <td :class="{ 'repo-flag': v.scan_flags.length }">{{ flagText(v) }}</td>
-            <td class="repo-note">{{ lastNote(v.status_note) }}</td>
+            <td class="repo-note">{{ lastTransition(v) }}</td>
             <td class="repo-table__ops">
               <template v-if="notingVersion === v.version_id">
                 <input
@@ -197,7 +251,7 @@ onMounted(load)
                 />
                 <AppButton
                   :disabled="actionBusy === v.version_id || !noteFor.trim()"
-                  @click="transition(v, v.status === 'pending' ? 'draft' : 'deprecated', noteFor.trim())"
+                  @click="transition(skill, v, v.status === 'pending' ? 'draft' : 'deprecated', noteFor.trim())"
                 >
                   确认{{ v.status === 'pending' ? '退回' : '废弃' }}
                 </AppButton>
@@ -209,7 +263,7 @@ onMounted(load)
                 <AppButton
                   v-if="v.status === 'pending'"
                   :disabled="actionBusy === v.version_id"
-                  @click="transition(v, 'published')"
+                  @click="transition(skill, v, 'published')"
                 >
                   发布
                 </AppButton>
@@ -224,7 +278,7 @@ onMounted(load)
                   v-if="v.status === 'draft'"
                   variant="secondary"
                   :disabled="actionBusy === v.version_id"
-                  @click="transition(v, 'pending', '管理员重新提交验证')"
+                  @click="transition(skill, v, 'pending', '管理员重新提交验证')"
                 >
                   重新提交验证
                 </AppButton>
@@ -248,18 +302,60 @@ onMounted(load)
             </td>
           </tr>
           <tr v-if="inspectVersion && skill.versions.some((v) => v.version_id === inspectVersion?.version_id)">
-            <td colspan="6" class="repo-inspect">
+            <td colspan="7" class="repo-inspect">
               <p class="repo-inspect__title">
-                {{ inspectSkillName }} #{{ inspectVersion.version_no }} 校验视图 ·
-                内容哈希 {{ inspectVersion.content_hash.slice(0, 12) }}… ·
-                {{ inspectFiles.map((f) => `${f.path}(${f.bytes}B)`).join('、') }}
+                {{ inspectSkillName }} {{ versionLabel(inspectVersion) }} 校验视图（发布内容复核）
               </p>
-              <ul v-if="inspectVersion.scan_flags.length" class="repo-inspect__flags">
-                <li v-for="(flag, i) in inspectVersion.scan_flags" :key="i">
-                  {{ flag.path }}：{{ flag.kind }}（{{ flag.excerpt }}）
-                </li>
-              </ul>
-              <pre v-if="inspectContent" class="repo-inspect__content">{{ inspectContent }}</pre>
+              <p class="repo-inspect__meta">
+                上传 {{ fmtTime(inspectVersion.created_at) }} · 上传者
+                {{ inspectVersion.uploaded_by_name || '—' }} · 内容哈希
+                {{ inspectVersion.content_hash.slice(0, 12) }}… · 协议
+                {{ inspectVersion.protocol_version }} · 流程 {{ inspectVersion.workflow_id }} ·
+                {{ inspectVersion.file_count }} 个文件 / {{ inspectVersion.total_bytes }} 字节
+              </p>
+              <div class="repo-inspect__block">
+                <h3 class="repo-inspect__heading">处理记录（逐次流转）</h3>
+                <EmptyState
+                  v-if="!inspectVersion.status_history.length"
+                  text="尚无流转记录"
+                  hint="版本插入即待验证，之后的每次流转都记录时间与原因"
+                />
+                <ol v-else class="repo-inspect__history">
+                  <li v-for="(h, i) in inspectVersion.status_history" :key="i">
+                    {{ h.at || '—' }} · {{ h.to_status ? (statusLabels[h.to_status] || h.to_status) : '—' }}
+                    <span v-if="h.note">——{{ h.note }}</span>
+                  </li>
+                </ol>
+              </div>
+              <div class="repo-inspect__block">
+                <h3 class="repo-inspect__heading">
+                  校验待复核问题（疑似业务数据 · 不阻断发布，发布前需人工确认）
+                </h3>
+                <p v-if="!inspectVersion.scan_flags.length" class="repo-dim">
+                  无待复核标记（凭据类疑似内容已在上传时阻断，不会进入仓库）
+                </p>
+                <ul v-else class="repo-inspect__flags">
+                  <li v-for="(flag, i) in inspectVersion.scan_flags" :key="i">
+                    {{ flag.path }}：{{ flag.kind }}（摘录已掩码：{{ flag.excerpt }}）
+                  </li>
+                </ul>
+              </div>
+              <div class="repo-inspect__block">
+                <h3 class="repo-inspect__heading">发布内容（点击文件查看全文）</h3>
+                <p class="repo-inspect__files">
+                  <AppButton
+                    v-for="f in inspectFiles"
+                    :key="f.path"
+                    variant="secondary"
+                    class="repo-inspect__file"
+                    :class="{ 'repo-inspect__file--active': inspectContentPath === f.path }"
+                    @click="loadInspectFile(f.path)"
+                  >
+                    {{ f.path }}（{{ f.bytes }}B）
+                  </AppButton>
+                </p>
+                <pre v-if="inspectContent" class="repo-inspect__content">{{ inspectContent }}</pre>
+              </div>
               <p class="repo-inspect__close">
                 <AppButton variant="secondary" @click="inspectVersion = null">收起</AppButton>
               </p>
@@ -282,6 +378,10 @@ onMounted(load)
 }
 .repo-error {
   color: #dc2626;
+}
+.repo-done {
+  font-size: 13px;
+  color: #047857;
 }
 .repo-card {
   background: #ffffff;
@@ -369,6 +469,35 @@ onMounted(load)
   margin: 4px 0 6px;
   font-size: 13px;
   color: #374151;
+}
+.repo-inspect__meta {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: #6b7280;
+}
+.repo-inspect__block {
+  margin: 0 0 10px;
+}
+.repo-inspect__heading {
+  margin: 0 0 4px;
+  font-size: 13px;
+  color: #374151;
+}
+.repo-inspect__history {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: #374151;
+}
+.repo-inspect__files {
+  margin: 0 0 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.repo-inspect__file--active {
+  border-color: #2563eb;
+  color: #2563eb;
 }
 .repo-inspect__flags {
   margin: 0 0 6px;
