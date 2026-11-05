@@ -256,6 +256,9 @@ def connection_test_revision(
     return {
         "revision": revision_view,
         "result": result,
+        # 契约（AdminConnectionTestResult）与页面在顶层读 tested_at；
+        # 内核把它放在 result 内，这里提升到顶层（P10-01 界面核对修复）。
+        "tested_at": result.get("tested_at"),
         "attribution": "system_admin",
         "actor_user_id": admin.id,
         "recorded_calls": len(recorded),

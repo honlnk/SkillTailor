@@ -490,6 +490,8 @@ def test_connection_test_endpoint(env, monkeypatch):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["result"]["ok"] is True
+    # P10-01 修复：tested_at 提升到顶层（契约 AdminConnectionTestResult 与页面读取位置）
+    assert body["tested_at"] == "2026-11-02T00:00:00+00:00"
     assert body["attribution"] == "system_admin" and body["actor_user_id"]
     assert captured["revision_id"] == with_key and captured["api_key"] == secret
     assert secret not in json.dumps(body)  # 结果不回显凭据
