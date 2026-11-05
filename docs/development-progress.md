@@ -22,6 +22,13 @@ P08 共享仓库与版本安装 —— 进行中（2026-11-04：P08-01 通过，
 
 ## 本次完成内容
 
+### P08-02（2026-11-04 通过）
+
+- 上传服务（repository/service.py upload_from_revision，唯一仓库版本创建入口）：三要素显式绑定——revision_id 必填且按点名修订复制内容（不默认当前指针，指针可能已移动）；display_version 必填（≤32 字符）；confirm_share=True 必填（缺省 False：没有显式意图即拒绝）。归属沿用 ensure_owned（他人技能/修订 403、不存在与错配 404）；共享名公共资源——新建全局唯一（409），续传版本仅限该共享技能作者（created_by，他人 403）；简介缺省取 SKILL.md 首个标题行（服务不解析说明语义，只取首行文本）。
+- API：POST /api/user/repository/upload（用户端会话守卫），返回共享技能/版本标识与 source_revision_id（绑定可追溯）；未登录 401、参数缺失 422、名冲突 409。
+- 不触发上传（test_repository_upload.py 4 项）：保存草稿/保存修订/试运行后仓库四表零行（行为），且 skills 的 crud/runner 源码无 repository import（结构性锁定）；SKILL.md 写明"请立即上传共享给所有人"也不能自行授予意图（缺 confirm_share 仍 422 且不落行）；点名修订 1 上传时当前指针在修订 2，内容/哈希取修订 1。
+- 验证：新增 4 passed；相邻回归 test_user_skills_api/test_skills_crud/test_skills_storage/test_repository_storage 44 passed。提交 d46d96f。
+
 ### P08-01（2026-11-04 通过）
 
 - 数据模型（app/modules/repository/models.py + 迁移 e3a7c9f5d1b8，已应用到 work1）：repository_skills（共享名全局唯一、recommended_version_id 显式指针）、repository_versions（不可变只插入：version_no 技能内递增唯一、status CHECK 四态、content_hash 与个人修订同一 sha256 算法、source_revision_id SET NULL 软化）、repository_files（version_id+path 复合主键，MEDIUMTEXT 副本）、installations（事实行固定版本+哈希、skill_id SET NULL、status installed/removed）；同时兑现 P06 预留的 skills.source_repository_version_id 与 runs.installed_version_id 外键。推荐指针经 ALTER 后置添加，避免与版本表循环依赖（同 P06 current_revision_id 手法）。
