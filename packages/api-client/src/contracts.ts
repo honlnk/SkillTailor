@@ -530,3 +530,162 @@ export interface RepositoryUpgradeResult extends RepositoryInstallResult {
   previous_version_id: string
   previous_content_hash: string
 }
+
+// ================================================================ P09 管理端契约
+
+/** 管理端 Provider 配置修订（公开字段；Key 只见指纹，绝不回传明文/密文）。 */
+export interface AdminProviderRevision {
+  revision_id: string
+  revision_no: number
+  base_url: string
+  model: string
+  timeout_ms: number
+  max_retries: number
+  has_api_key: boolean
+  key_fingerprint: string | null
+  note: string | null
+  created_by: string | null
+  created_at: string | null
+}
+
+/** 管理端价格修订（不可变；金额为字符串保精度，NULL = 该计价模式下不适用）。 */
+export interface AdminPriceRevision {
+  price_revision_id: string
+  revision_no: number
+  model: string
+  currency: string
+  unit_tokens: number
+  input_mode: 'uniform' | 'cache_split'
+  input_price: string | null
+  output_price: string | null
+  cache_hit_price: string | null
+  cache_miss_price: string | null
+  note: string | null
+  created_by: string | null
+  created_at: string | null
+}
+
+/** 管理端 Provider 行：全部修订随行（修订列表即审计链）。 */
+export interface AdminProviderView {
+  provider_id: string
+  name: string
+  kind: string
+  config_revisions: AdminProviderRevision[]
+  price_revisions: AdminPriceRevision[]
+}
+
+/** 当前生效指针（单行）：切换只影响之后启动的新任务。 */
+export interface AdminCurrentSelection {
+  provider_id: string
+  provider_name: string
+  provider_revision: AdminProviderRevision
+  price_revision: AdminPriceRevision
+}
+
+/** 管理端用户行（P03-04/05 视图；customer_ids 即授权范围）。 */
+export interface AdminUserView {
+  user_id: string
+  username: string
+  display_name: string | null
+  role: 'user' | 'admin'
+  status: 'active' | 'disabled'
+  must_reset_password: boolean
+  customer_ids: number[]
+}
+
+/** 管理端用量行（P04-08）：金额 final 为 NULL = 待确定，绝不显示确定零。 */
+export interface AdminModelCallView {
+  call_id: string
+  attempt_no: number
+  purpose: string
+  is_system: boolean
+  user_id: string | null
+  username: string | null
+  provider_id: string
+  provider_name: string | null
+  provider_revision_no: number
+  model: string
+  responded_model: string | null
+  status: string
+  error_code: string | null
+  usage: {
+    input_tokens: number | null
+    output_tokens: number | null
+    cache_hit_tokens: number | null
+    cache_miss_tokens: number | null
+    complete: boolean
+    issues: string | null
+  }
+  amount: {
+    currency: string | null
+    final: string | null
+    known: string | null
+    issues: string | null
+  }
+  started_at: string | null
+  created_at: string | null
+}
+
+/** 按币种汇总：final 为 NULL = 存在不完整计费（待确定），known 保留可计部分。 */
+export interface AdminUsageSummaryItem {
+  count: number
+  incomplete: number
+  final: string | null
+  known: string | null
+}
+
+/** 管理端版本行（P08-06）：含未发布/废弃版本、流转记录与筛查标记。 */
+export interface AdminRepositoryVersionItem {
+  version_id: string
+  version_no: number
+  display_version: string | null
+  status: 'draft' | 'pending' | 'published' | 'deprecated'
+  status_note: string | null
+  content_hash: string
+  protocol_version: string
+  workflow_id: string
+  file_count: number
+  total_bytes: number
+  uploaded_by: string
+  uploaded_by_name: string | null
+  scan_flags: Array<{ path: string; kind: string; excerpt: string }>
+  created_at: string
+}
+
+/** 管理端共享技能行：全部版本随行（校验/发布/废弃/推荐的数据源）。 */
+export interface AdminRepositorySkillView {
+  repository_skill_id: string
+  name: string
+  summary: string | null
+  created_by: string
+  created_by_name: string | null
+  recommended_version_id: string | null
+  created_at: string
+  versions: AdminRepositoryVersionItem[]
+}
+
+/** 管理端版本详情：元数据 + 推荐标记 + 文件清单（校验视图数据源）。 */
+export interface AdminRepositoryVersionDetail extends AdminRepositoryVersionItem {
+  repository_skill_id: string
+  repository_skill_name: string
+  is_recommended: boolean
+  files: Array<{ path: string; bytes: number }>
+}
+
+/** 连接测试响应：双项结果 + 被测修订（仅公共字段）+ 归属与计量行数。 */
+export interface AdminConnectionTestResult {
+  revision: AdminProviderRevision
+  result: {
+    ok: boolean
+    basic: { ok: boolean; latency_ms?: number; error_code?: string; usage_reported?: boolean }
+    tool_call: {
+      ok: boolean
+      function_name?: string
+      tool_choice_mode?: string
+      error_code?: string
+    }
+  }
+  tested_at: string
+  attribution: string
+  recorded_calls: number
+}

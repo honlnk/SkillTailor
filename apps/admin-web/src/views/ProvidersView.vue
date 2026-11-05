@@ -1,106 +1,24 @@
 <script setup lang="ts">
 /**
  * P04-08 Provider 基础管理页：列表与当前指针、保存（不自动切换）、显式切换、
- * 连接测试（真实网络，计量落库为系统归属）与用量视图（final 为空 = 待确定，
- * 绝不显示确定的 0）。页面与响应均不含任何 Key 明文/密文（仅指纹）。
+ * 连接测试（真实网络，计量落库为系统归属）。页面与响应均不含任何 Key
+ * 明文/密文（仅指纹）。P09-01 迁移至 AdminApi 与契约类型，用量视图拆分至 UsageView。
  */
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { ApiError } from '@agent-platform/api-client'
-import { api } from '../lib/api'
+import type {
+  AdminConnectionTestResult,
+  AdminCurrentSelection,
+  AdminPriceRevision,
+  AdminProviderRevision,
+  AdminProviderView,
+} from '@agent-platform/api-client'
+import { adminApi } from '../lib/api'
 
-interface RevisionView {
-  revision_id: string
-  revision_no: number
-  base_url: string
-  model: string
-  timeout_ms: number
-  max_retries: number
-  has_api_key: boolean
-  key_fingerprint?: string | null
-  note?: string | null
-  created_at?: string | null
-}
-
-interface PriceRevisionView {
-  price_revision_id: string
-  revision_no: number
-  model: string
-  currency: string
-  unit_tokens: number
-  input_mode: 'uniform' | 'cache_split'
-  input_price?: string | null
-  output_price?: string | null
-  cache_hit_price?: string | null
-  cache_miss_price?: string | null
-  note?: string | null
-  created_at?: string | null
-}
-
-interface ProviderView {
-  provider_id: string
-  name: string
-  kind: string
-  config_revisions: RevisionView[]
-  price_revisions: PriceRevisionView[]
-}
-
-interface CurrentView {
-  provider_id: string
-  provider_name: string
-  provider_revision: RevisionView
-  price_revision: PriceRevisionView
-}
-
-interface ConnectionTestResult {
-  ok: boolean
-  basic: { ok: boolean; latency_ms?: number; error_code?: string; usage_reported?: boolean }
-  tool_call: { ok: boolean; latency_ms?: number; error_code?: string; tool_choice_mode?: string; function_name?: string }
-  tested_at: string
-}
-
-interface ConnectionTestResponse {
-  revision: RevisionView
-  result: ConnectionTestResult
-  attribution: string
-  recorded_calls: number
-}
-
-interface UsageCall {
-  call_id: string
-  attempt_no: number
-  purpose: string
-  is_system: boolean
-  username?: string | null
-  provider_name?: string | null
-  model: string
-  status: string
-  error_code?: string | null
-  step_ref?: string | null
-  usage: {
-    input_tokens?: number | null
-    output_tokens?: number | null
-    complete: boolean
-    issues?: string | null
-  }
-  amount: {
-    currency?: string | null
-    final?: string | null
-    known?: string | null
-    issues?: string | null
-  }
-  created_at?: string | null
-}
-
-interface UsageSummaryItem {
-  count: number
-  incomplete: number
-  final?: string | null
-  known?: string | null
-}
 
 // ---- 列表与指针 ----
-const providers = ref<ProviderView[]>([])
-const current = ref<CurrentView | null>(null)
+const providers = ref<AdminProviderView[]>([])
+const current = ref<AdminCurrentSelection | null>(null)
 const loadError = ref('')
 const loading = ref(true)
 const expanded = ref<string | null>(null)
@@ -134,41 +52,20 @@ const switchError = ref('')
 
 // ---- 连接测试 ----
 const testingRevisionId = ref('')
-const testResult = ref<ConnectionTestResponse | null>(null)
+const testResult = ref<AdminConnectionTestResult | null>(null)
 const testError = ref('')
 
-// ---- 用量 ----
-const usageCalls = ref<UsageCall[]>([])
-const usageSummary = ref<Record<string, UsageSummaryItem>>({})
-const usageLoading = ref(false)
+// 用量与费用视图已拆分至 UsageView（P09-01 独立模块页）
 
-function fmtTime(iso?: string | null): string {
-  if (!iso) return '—'
-  return iso.replace('T', ' ').slice(0, 19)
-}
 
-function amountText(amount: UsageCall['amount']): string {
-  if (amount.final !== null && amount.final !== undefined) {
-    return `${amount.final} ${amount.currency ?? ''}`.trim()
-  }
-  const known = amount.known !== null && amount.known !== undefined ? `（已知 ≥ ${amount.known}）` : ''
-  return `待确定${known}`
-}
 
-function summaryText(item: UsageSummaryItem): string {
-  if (item.final !== null && item.final !== undefined) return item.final
-  return `待确定（已知 ≥ ${item.known ?? '0'}）`
-}
 
-function attributionText(call: UsageCall): string {
-  return call.is_system ? '系统管理' : (call.username ?? call.call_id.slice(0, 8))
-}
 
 async function loadAll() {
   loading.value = true
   loadError.value = ''
   try {
-    const body = await api.get<{ providers: ProviderView[]; current: CurrentView }>('/api/admin/providers')
+    const body = await adminApi.listProviders()
     providers.value = body.providers
     current.value = body.current
     if (!configForm.value.provider_id && body.providers.length) configForm.value.provider_id = body.providers[0].provider_id
@@ -180,26 +77,12 @@ async function loadAll() {
   }
 }
 
-async function loadUsage() {
-  usageLoading.value = true
-  try {
-    const body = await api.get<{ calls: UsageCall[]; summary: Record<string, UsageSummaryItem> }>(
-      '/api/admin/model-calls', { limit: 100 })
-    usageCalls.value = body.calls
-    usageSummary.value = body.summary
-  } catch {
-    usageCalls.value = []
-    usageSummary.value = {}
-  } finally {
-    usageLoading.value = false
-  }
-}
 
 async function createProvider() {
   createBusy.value = true
   createError.value = ''
   try {
-    await api.post('/api/admin/providers', { name: newName.value, kind: 'deepseek' })
+    await adminApi.createProvider({ name: newName.value, kind: 'deepseek' })
     newName.value = ''
     await loadAll()
   } catch (exc) {
@@ -214,16 +97,14 @@ async function saveConfigRevision() {
   configError.value = ''
   configSaved.value = ''
   try {
-    const body: Record<string, unknown> = {
+    const resp = await adminApi.saveConfigRevision(configForm.value.provider_id, {
       base_url: configForm.value.base_url,
       model: configForm.value.model,
       timeout_ms: Number(configForm.value.timeout_ms),
       max_retries: Number(configForm.value.max_retries),
       note: configForm.value.note || null,
-    }
-    if (configForm.value.api_key) body.api_key = configForm.value.api_key
-    const resp = await api.post<{ revision: RevisionView; switched: boolean }>(
-      `/api/admin/providers/${configForm.value.provider_id}/config-revisions`, body)
+      ...(configForm.value.api_key ? { api_key: configForm.value.api_key } : {}),
+    })
     configSaved.value = `已保存修订 #${resp.revision.revision_no}（不自动切换；${
       resp.revision.has_api_key ? `Key 指纹 ${resp.revision.key_fingerprint ?? '—'}` : '未保存 Key'}）`
     configForm.value.api_key = ''
@@ -241,21 +122,20 @@ async function savePriceRevision() {
   priceSaved.value = ''
   try {
     const mode = priceForm.value.input_mode
-    const body: Record<string, unknown> = {
+    const resp = await adminApi.savePriceRevision(priceForm.value.provider_id, {
       model: priceForm.value.model,
       currency: priceForm.value.currency,
       unit_tokens: Number(priceForm.value.unit_tokens),
       input_mode: mode,
       note: priceForm.value.note || null,
       output_price: priceForm.value.output_price || null,
-    }
-    if (mode === 'uniform') body.input_price = priceForm.value.input_price || null
-    else {
-      body.cache_hit_price = priceForm.value.cache_hit_price || null
-      body.cache_miss_price = priceForm.value.cache_miss_price || null
-    }
-    const resp = await api.post<{ price_revision: PriceRevisionView; switched: boolean }>(
-      `/api/admin/providers/${priceForm.value.provider_id}/price-revisions`, body)
+      ...(mode === 'uniform'
+        ? { input_price: priceForm.value.input_price || null }
+        : {
+            cache_hit_price: priceForm.value.cache_hit_price || null,
+            cache_miss_price: priceForm.value.cache_miss_price || null,
+          }),
+    })
     priceSaved.value = `已保存价格修订 #${resp.price_revision.revision_no}（不自动切换；历史计量金额不变）`
     await loadAll()
   } catch (exc) {
@@ -265,7 +145,7 @@ async function savePriceRevision() {
   }
 }
 
-function beginSwitch(provider: ProviderView, revision: RevisionView) {
+function beginSwitch(provider: AdminProviderView, revision: AdminProviderRevision) {
   const matching = provider.price_revisions.filter((p) => p.model === revision.model)
   switchSelection.value = {
     provider_id: provider.provider_id,
@@ -275,7 +155,7 @@ function beginSwitch(provider: ProviderView, revision: RevisionView) {
   switchError.value = ''
 }
 
-function switchPriceOptions(providerId: string): PriceRevisionView[] {
+function switchPriceOptions(providerId: string): AdminPriceRevision[] {
   const provider = providers.value.find((p) => p.provider_id === providerId)
   if (!provider || !switchSelection.value) return []
   const revision = provider.config_revisions.find(
@@ -289,7 +169,7 @@ async function confirmSwitch() {
   switchBusy.value = true
   switchError.value = ''
   try {
-    await api.post('/api/admin/providers/switch', {
+    await adminApi.switchSelection({
       provider_revision_id: switchSelection.value.provider_revision_id,
       price_revision_id: switchSelection.value.price_revision_id,
     })
@@ -302,15 +182,14 @@ async function confirmSwitch() {
   }
 }
 
-async function runTest(provider: ProviderView, revision: RevisionView) {
+async function runTest(provider: AdminProviderView, revision: AdminProviderRevision) {
   testingRevisionId.value = revision.revision_id
   testError.value = ''
   testResult.value = null
   try {
-    testResult.value = await api.post<ConnectionTestResponse>(
-      `/api/admin/providers/${provider.provider_id}/connection-test`,
-      { revision_id: revision.revision_id })
-    await loadUsage()
+    testResult.value = await adminApi.runConnectionTest(provider.provider_id, {
+      revision_id: revision.revision_id,
+    })
   } catch (exc) {
     testError.value = exc instanceof ApiError ? exc.message : '连接测试失败'
   } finally {
@@ -324,17 +203,13 @@ function trimPrice(value?: string | null): string {
   return value.includes('.') ? value.replace(/0+$/, '').replace(/\.$/, '') : value
 }
 
-const summaryEntries = computed(() => Object.entries(usageSummary.value))
+onMounted(loadAll)
 
-onMounted(() => {
-  void loadAll()
-  void loadUsage()
-})
 </script>
 
 <template>
-  <AppFrame app-name="Agent 平台管理台">
-    <PageHeader title="Provider 管理" description="模型供应商配置、连接测试、显式切换与用量费用（保存不自动切换；金额为空显示待确定）" />
+  <div>
+    <PageHeader title="模型配置" description="Provider 配置修订、连接测试与显式切换（保存不自动切换；Key 只见指纹）" />
 
     <p v-if="loading" class="pv-hint">加载中…</p>
     <p v-else-if="loadError" class="pv-error" role="alert">{{ loadError }}</p>
@@ -548,47 +423,8 @@ onMounted(() => {
         </template>
       </section>
 
-      <!-- 用量与费用 -->
-      <section class="pv-card">
-        <h2 class="pv-section">用量与费用（近期模型调用计量）</h2>
-        <p v-if="usageLoading" class="pv-hint">加载中…</p>
-        <template v-else>
-          <div v-if="summaryEntries.length" class="pv-summary">
-            <div v-for="[currency, item] of summaryEntries" :key="currency" class="pv-summary-item">
-              <strong>{{ currency }}</strong>
-              <span>{{ item.count }} 次调用</span>
-              <span>不完整 {{ item.incomplete }}</span>
-              <span>合计 {{ summaryText(item) }}</span>
-            </div>
-          </div>
-          <EmptyState v-else description="暂无模型调用计量" />
-          <table v-if="usageCalls.length" class="pv-table">
-            <thead>
-              <tr><th>时间</th><th>用途</th><th>归属</th><th>Provider</th><th>模型</th><th>状态</th><th>用量（入/出）</th><th>金额</th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="c in usageCalls" :key="c.call_id">
-                <td>{{ fmtTime(c.created_at) }}</td>
-                <td>{{ c.purpose }}{{ c.step_ref ? ` · ${c.step_ref}` : '' }}</td>
-                <td>{{ attributionText(c) }}</td>
-                <td>{{ c.provider_name ?? '—' }}</td>
-                <td>{{ c.model }}</td>
-                <td>
-                  <StatusTag :status="c.status" />
-                  {{ c.status }}<template v-if="c.error_code">（{{ c.error_code }}）</template>
-                </td>
-                <td>
-                  <template v-if="c.usage.complete">{{ c.usage.input_tokens ?? '—' }} / {{ c.usage.output_tokens ?? '—' }}</template>
-                  <template v-else><span class="pv-warn">不完整</span>{{ c.usage.issues ? `（${c.usage.issues}）` : '' }}</template>
-                </td>
-                <td :class="{ 'pv-warn': c.amount.final === null || c.amount.final === undefined }">{{ amountText(c.amount) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </template>
-      </section>
     </template>
-  </AppFrame>
+  </div>
 </template>
 
 <style scoped>

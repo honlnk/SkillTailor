@@ -35,9 +35,8 @@ async function submit() {
 </script>
 
 <template>
-  <AppFrame app-name="Agent 平台管理台">
-    <div class="cpw">
-      <form class="cpw__card" @submit.prevent="submit">
+  <div class="cpw">
+    <form class="cpw__card" @submit.prevent="submit">
         <h1 class="cpw__title">修改密码</h1>
         <p class="cpw__hint">
           {{ session.user?.must_reset_password ? '首次登录必须修改初始密码后继续使用' : '定期更新密码有助于账号安全' }}
@@ -58,9 +57,8 @@ async function submit() {
         <AppButton type="primary" native-type="submit" :disabled="busy || !oldPassword || !newPassword || !confirm">
           {{ busy ? '提交中…' : '修改密码' }}
         </AppButton>
-      </form>
-    </div>
-  </AppFrame>
+    </form>
+  </div>
 </template>
 
 <style scoped>

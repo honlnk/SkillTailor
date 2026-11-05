@@ -1,5 +1,15 @@
 <template>
-  <AppFrame app-name="Agent 平台管理台">
-    <EmptyState text="页面不存在" hint="请从管理台首页重新进入" />
-  </AppFrame>
+  <div class="nf">
+    <EmptyState text="页面不存在" hint="请从左侧导航重新进入" />
+  </div>
 </template>
+
+<style scoped>
+.nf {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f7f8fa;
+}
+</style>

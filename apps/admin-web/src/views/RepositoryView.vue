@@ -7,39 +7,14 @@
  */
 import { onMounted, ref } from 'vue'
 import { ApiError } from '@agent-platform/api-client'
-import { api } from '../lib/api'
+import type {
+  AdminRepositorySkillView,
+  AdminRepositoryVersionItem,
+} from '@agent-platform/api-client'
+import { adminApi } from '../lib/api'
 
-interface ScanFlag {
-  path: string
-  kind: string
-  excerpt: string
-}
 
-interface VersionView {
-  version_id: string
-  version_no: number
-  display_version?: string | null
-  status: 'draft' | 'pending' | 'published' | 'deprecated'
-  status_note?: string | null
-  content_hash: string
-  file_count: number
-  total_bytes: number
-  uploaded_by_name?: string | null
-  scan_flags: ScanFlag[]
-  created_at: string
-}
-
-interface SkillView {
-  repository_skill_id: string
-  name: string
-  summary?: string | null
-  created_by_name?: string | null
-  recommended_version_id?: string | null
-  created_at: string
-  versions: VersionView[]
-}
-
-const skills = ref<SkillView[]>([])
+const skills = ref<AdminRepositorySkillView[]>([])
 const loading = ref(true)
 const loadError = ref('')
 const actionError = ref('')
@@ -48,7 +23,7 @@ const actionBusy = ref('')
 const noteFor = ref('')
 const notingVersion = ref('')
 
-const inspectVersion = ref<VersionView | null>(null)
+const inspectVersion = ref<AdminRepositoryVersionItem | null>(null)
 const inspectSkillName = ref('')
 const inspectFiles = ref<{ path: string; bytes: number }[]>([])
 const inspectContent = ref('')
@@ -64,7 +39,7 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const body = await api.get<{ skills: SkillView[] }>('/api/admin/repository/skills')
+    const body = await adminApi.listRepositorySkills()
     skills.value = body.skills
   } catch (exc) {
     loadError.value = exc instanceof ApiError ? `${exc.status} ${exc.code}` : '加载失败'
@@ -79,17 +54,17 @@ function lastNote(note?: string | null): string {
   return lines[lines.length - 1]
 }
 
-function flagText(version: VersionView): string {
+function flagText(version: AdminRepositoryVersionItem): string {
   return version.scan_flags.length
     ? `${version.scan_flags.length} 处待复核`
     : '—'
 }
 
-async function transition(version: VersionView, toStatus: string, note?: string) {
+async function transition(version: AdminRepositoryVersionItem, toStatus: AdminRepositoryVersionItem['status'], note?: string) {
   actionError.value = ''
   actionBusy.value = version.version_id
   try {
-    await api.post(`/api/admin/repository/versions/${version.version_id}/status`, {
+    await adminApi.setRepositoryVersionStatus(version.version_id, {
       to_status: toStatus,
       ...(note !== undefined ? { note } : {}),
     })
@@ -103,13 +78,11 @@ async function transition(version: VersionView, toStatus: string, note?: string)
   }
 }
 
-async function setRecommended(skill: SkillView, version: VersionView) {
+async function setRecommended(skill: AdminRepositorySkillView, version: AdminRepositoryVersionItem) {
   actionError.value = ''
   actionBusy.value = version.version_id
   try {
-    await api.post(`/api/admin/repository/skills/${skill.repository_skill_id}/recommended`, {
-      version_id: version.version_id,
-    })
+    await adminApi.setRecommendedVersion(skill.repository_skill_id, version.version_id)
     await load()
   } catch (exc) {
     actionError.value = exc instanceof ApiError ? `${exc.status} ${exc.message}` : '操作失败'
@@ -118,11 +91,11 @@ async function setRecommended(skill: SkillView, version: VersionView) {
   }
 }
 
-async function clearRecommended(skill: SkillView) {
+async function clearRecommended(skill: AdminRepositorySkillView) {
   actionError.value = ''
   actionBusy.value = skill.repository_skill_id
   try {
-    await api.delete(`/api/admin/repository/skills/${skill.repository_skill_id}/recommended`)
+    await adminApi.clearRecommendedVersion(skill.repository_skill_id)
     await load()
   } catch (exc) {
     actionError.value = exc instanceof ApiError ? `${exc.status} ${exc.message}` : '操作失败'
@@ -131,21 +104,17 @@ async function clearRecommended(skill: SkillView) {
   }
 }
 
-async function inspect(skill: SkillView, version: VersionView) {
+async function inspect(skill: AdminRepositorySkillView, version: AdminRepositoryVersionItem) {
   actionError.value = ''
   try {
-    const detail = await api.get<VersionView & { files: { path: string; bytes: number }[] }>(
-      `/api/admin/repository/versions/${version.version_id}`,
-    )
+    const detail = await adminApi.repositoryVersionDetail(version.version_id)
     inspectVersion.value = version
     inspectSkillName.value = skill.name
     inspectFiles.value = detail.files
     inspectContent.value = ''
     const skillMd = detail.files.find((f) => f.path === 'SKILL.md')
     if (skillMd) {
-      const body = await api.get<{ content: string }>(
-        `/api/admin/repository/versions/${version.version_id}/files/SKILL.md`,
-      )
+      const body = await adminApi.readRepositoryVersionFile(version.version_id, 'SKILL.md')
       inspectContent.value = body.content
     }
   } catch (exc) {
@@ -157,12 +126,9 @@ onMounted(load)
 </script>
 
 <template>
-  <AppFrame app-name="Agent 平台管理台">
-    <template #header-right>
-      <RouterLink class="repo-back" :to="{ name: 'admin-home' }">← 返回</RouterLink>
-    </template>
+  <div>
     <PageHeader
-      title="共享仓库"
+      title="共享技能"
       description="版本校验、发布、废弃与推荐指针（P08-06）；多版本可同时发布，推荐是显式指针"
     />
     <p class="repo-toolbar">
@@ -171,7 +137,7 @@ onMounted(load)
     <p v-if="loading" class="repo-hint">加载中…</p>
     <p v-else-if="loadError" class="repo-error" role="alert">{{ loadError }}</p>
     <p v-else-if="actionError" class="repo-error" role="alert">{{ actionError }}</p>
-    <p v-else-if="!skills.length" class="repo-hint">仓库暂无共享技能。</p>
+    <EmptyState v-else-if="!skills.length" text="仓库暂无共享技能" />
 
     <section v-for="skill in skills" :key="skill.repository_skill_id" class="repo-card">
       <header class="repo-card__head">
@@ -302,17 +268,12 @@ onMounted(load)
         </tbody>
       </table>
     </section>
-  </AppFrame>
+  </div>
 </template>
 
 <style scoped>
 .repo-toolbar {
   margin: 0 0 14px;
-}
-.repo-back {
-  font-size: 13px;
-  color: #2563eb;
-  text-decoration: none;
 }
 .repo-hint,
 .repo-error {

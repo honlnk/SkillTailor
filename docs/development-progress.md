@@ -5,7 +5,7 @@
 
 ## 当前阶段和任务
 
-P08 共享仓库与版本安装 —— 已通过（2026-11-05 阶段验收：E2E 全生命周期跨项衔接 pytest + 下载面卫生/哈希 + 全套 443 项回归 + 真实模型在线对话走仓库三工具，全部通过；P08-01 ~ P08-10 全部任务此前逐项通过）。下一阶段：P09 管理台完整交付。
+P09 管理台完整交付 —— 进行中（P09-01 独立管理台布局完善已通过：四模块导航骨架 + AdminApi 契约迁移 + 浏览器 GUI 验证全过）。下一项：P09-02 Provider 配置与价格维护完善。
 
 ## 已通过阶段
 
@@ -22,6 +22,22 @@ P08 共享仓库与版本安装 —— 已通过（2026-11-05 阶段验收：E2E
 提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P03 进行中提交 a5e281f（P03-01 身份表迁移与 identity 模块）、00949e3（P03-02 会话生命周期与凭据重置）、4a50fee（P03-03 会话用途分离、安全 Cookie 与 CSRF 来源检查）、f347df2（P03-04 正式执行上下文与统一对象归属）、4ae1025（P03-05 账号启停与执行上下文复查点）、21a2905（P03-06 两端登录页面与路由状态恢复）、1901ada（P03 阶段验收记录）。P04 进行中提交 86cce50（--no-ff 合并 codex/usage-billing：P04-06/P04-07 纯用量计费内核，合入前审查代码与 11 项内核测试、合入后全套 pytest 86 passed）、cbc1dab（P04-01 Provider 配置修订/价格修订/单行指针与 DeepSeek 模板）、e006204（P04-01 进度记录）、a145eaa（P04-02 Key 服务端加密保存）、855cf4e（P04-02 进度记录）、294a4ad（P04-03 保存/连接测试/明确切换 + 真实 DeepSeek 兼容验证）、49cc883（P04-03 进度记录）、1971855（P04-04 统一模型调用入口 + 真实端点流式/工具/取消验证）、322536a（P04-04 进度记录）、9771ca0（P04-05 model_calls 落库 + 真实调用计量在线验证）、bb0e304（P04-05 进度记录）、aa9e326（P04-07 流式调用落库与归属接线 + 真实网关在线验证）、9c2f344（P04-08 Provider 管理页面/用量接口/页面验证记录与计划勾选）、b06c0ba（P04 阶段验收记录与进度更新）、53af6e1（P06 校验器预集成基线登记）。P05 进行中提交 38fd77e（P05-01 agent 循环）、b24fa31（P05-02 工具接入与 GraphInterrupt 穿透修复）、419237c（P05-03 会话/消息/对话任务持久化与串行）、9496cec（P05-03 进度记录）、b0c1582（P05-04 读取/SSE/游标/快照）、8ff7efa（P05-04 进度记录与 P05-05 执行入口）、ab6a249（P05-05 用户端四区工作区与真实事件流恢复）、5af7be5（Worker 任务耗尽收敛孤儿运行 + chat 工厂传会话工厂，含 2 项回归）、ef317f1（P05-05 进度记录与计划勾选）、efb6c88（P05-06 问题正文历史与输入区上方唯一操作表单）、2ec5032（P05-07 用户停止端点与取消传播子运行、空结果失败及停止竞态收敛）、030e440（P05-07 等待收线重发问题事件，重连不误报断连）、a5321f9（P05-07 恢复执行预算按执行时段重置，不含用户等待时间）、2fda8c4（P05-07 输入区停止/停止中/等待/断连/错误状态与流自建重连）、55afc00（P05-07 进度记录与计划勾选）、2dba8c7（P05-08 阅读暂停跟随与回到最新入口，切换会话从底部开始）、cdd7b71（P05-08 进度记录与计划勾选）、ca08e51（P05 Worker 空闲对账补写强杀窗口丢失的 run_finished，含回归）、0319601（P05 阶段验收记录与进度更新）。P06 进行中提交 4d499dc（P06-05/06 技能不可变修订与受限文本文件存储，正式工具契约接入校验器）、12bd516（P06-07 技能 CRUD、草稿、启停与删除）、bab3b12（P06-08/09 合法配置编译 LangGraph 执行，run_workflow 正式与试运行）、e2890d1（P06-10/11 父子任务关联、幂等唤醒与终态信封回填）、f7d749d（P06 阶段验收记录与进度更新）。P07 进行中提交 6ca1873（Worker 执行异常路径固化任务标识字段，任务行被外部删除时处置 lost 不再逃逸 ObjectDeletedError，含 2 项回归）、498a831（P07-01 manage_workflows/validate_workflow 接入 Agent 与进度记录）、f87d979（P07-02 制作循环落地，校验与修正各设 5 次上限，超限如实收敛）、a033df5（P07-03 技能成果入口与右侧流程/修改/校验三标签，skill_updated/skill_validated 事件随运行流推送）、bc719cf（P07-04 流程预览执行路径对照、修改标签业务摘要与文件差异、校验问题定位节点）、c9d611b（P07-05 页面试运行入口，收集输入经同一 create_skill_run 服务执行，轮询展示步骤结果与命中路径）、9cc9f66（P07-06 页面保存修订入口，草稿必过统一校验，通过即新个人修订本人可用）、730e2d5（P07-07 我的技能页面，搜索/来源筛选/详情/使用/对话修改/复制修改/启停/删除/历史修订，写路径与工具同服务）、32ebae3（P07-08 运行记录页，跨技能运行列表与详情、等待中返回原问题就地作答、重新执行创建新运行）、07d4993（P07-09 输入区技能选择与版本片、可移除引用标签随消息携带，技能页使用/修改预选回当前会话不自动运行）、b18fa13（P07 阶段验收修复——制作提示内嵌合法样例、校验反馈点名多余字段、会话内子技能问答可经答案端点恢复，含 3 项回归）、aae2c6f（P07 阶段验收记录——在线 E2E 26 项全过、修复登记与基线补记）。P08 进行中提交 80f6776（P08-01 共享仓库数据模型——共享技能/不可变版本/安装记录/推荐指针与个人修订分开保存）、d46d96f（P08-02 上传绑定明确选定的个人修订/共享版本号/共享意图——保存与试运行不触发上传，说明文本不授予意图）、c54a075（P08-03 上传包内容筛查——疑似凭据阻断不落行（掩码反馈），疑似业务数据标记随版本落库待人工复核）、f54ab13（P08-04 包入口限定——仅从个人修订上传，无归档导入端点，最终包同闸门校验与纵深防御锁定）、d3867f7（P08-05 版本状态机——四态流转表与退回原因必填，推荐指针保护，内容列任何流转不可变）、5362d1e（P08-06 管理员仓库 API 与基础界面——版本校验/发布/废弃/推荐指针，多版本并存发布）、7c0de15（P08-07 仓库搜索/详情/版本视图——作者与输入示例依赖已发布版本，他人未发布 403 不可读）、2f53555（P08-08 指定版本下载/兼容检查/安装与仓库页——副本来源哈希可追踪，安装不增权限）、fec8b96（P08-09 主动升级同一副本追加修订——旧运行原快照，废弃阻止新装保留历史）、73cabd7（P08-10 仓库三工具接入对话 Agent——八工具注册完整，固定流程禁用，上传需明确共享意图）、ecbb914（P08 阶段验收 E2E——全生命周期跨项衔接与下载面卫生/哈希实测）。P00 基线 2e5ea37。另：codex/integrate-workflow 会话已于 2026-11-02 将 P06 流程校验器预集成上主线——f9a2244（合并 codex/workflow-validation@5854f56）、7dc3d83（根依赖 jsonschema==4.25.1）、a92cfec（在该结果上合入 P04-07 主线链 f79aebd）、ab8a24e（集成记录），P04-08 与阶段验收即在含该模块的合并树上通过（全套 260 passed = P04 基线 144 + 校验器 115 + P04-08 新增 1）。
 
 ## 本次完成内容
+
+### P09-01 管理台布局完善（2026-11-05 通过）
+
+- AdminApi 与契约类型重写（packages/api-client/src/）：contracts.ts 新增 AdminProviderRevision / AdminPriceRevision / AdminProviderView / AdminCurrentSelection / AdminUserView / AdminModelCallView / AdminUsageSummaryItem / AdminRepositoryVersionItem / AdminRepositorySkillView / AdminRepositoryVersionDetail / AdminConnectionTestResult 全套管理端视图类型，字段逐一对照后端 app/api/admin/* 真实响应（AdminConnectionTestResult 验收时补齐 revision / tested_at / attribution 字段与后端一致）；endpoints.ts 旧 AdminApi（虚构端点形状、零调用方）替换为与后端路由一一对应的实现——providers（列表/新建/配置修订/价格修订/切换/连接测试）、usage（model-calls）、users（列表/详情/新建/范围/状态/重置口令）、repository（技能列表/版本详情/读文件/状态流转/推荐指针）。apps/admin-web/src/lib/api.ts 导出 adminApi 单例，四模块页面统一走 AdminApi。
+- 管理台骨架布局（AdminShell.vue）：顶部品牌栏（品牌 → 模型配置、当前用户名（管理员）、退出登录）+ 左侧展开文字导航四项（模型配置 / 用量费用 / 共享技能 / 用户管理，各带一句副题），当前路由高亮（border-left + active class，实测 router-link-exact-active 对应）；登录/改密/404 页不走骨架（showChrome=false，无侧边导航）。路由重写：/ 为 AdminShell 父路由挂四模块子路由（requiresAuth），根路径重定向到模型配置（独立管理台不再有「首页」聚合页，AdminHomeView 删除）；登录后守卫跳转目标改为 admin-providers。
+- 四模块视图：ProvidersView（P04-08 既有页迁移 AdminApi + 契约类型，本地 RevisionView/PriceRevisionView/ProviderView/CurrentView/ConnectionTestResponse 五个接口全删；onMounted(loadAll) 迁移中误删后补回）、UsageView（从 ProvidersView 拆出的独立页：行数选择 + 按币种汇总 + 近期调用明细，待确定展示规则原样保留——final NULL 一律「待确定（已知 ≥ …）」绝不显示确定的零）、UsersView（新增：列表 + 用户名/状态筛选 + 空态/错误反馈；维护操作按计划留给 P09-06）、RepositoryView（P08-06 既有页迁移 AdminApi + 契约类型，本地 ScanFlag/VersionView/SkillView 接口删除）。全部页面统一 AppButton/PageHeader/StatusTag/EmptyState（text/hint）基础组件，AppFrame 从所有视图退包（改为普通容器）。
+- 检查与修复：npm run typecheck 与 npm run build（根工作区）全绿——中途暴露三处死导入（computed/onMounted 未用、AdminRepositoryVersionDetail 未引用）与 onMounted 缺失，逐一修复后复跑无报错。浏览器 GUI 验证发现并修复一处布局骨架 bug：AdminShell 用 `<slot />` 渲染路由子组件（挂载后 main 区恒空），改为 `<RouterView />` 后页面渲染正常。
+- 浏览器 GUI 验证（真实 uvicorn + admin-web Vite dev，管理员账号实际登录，逐项快照+截图交叉验证）：
+  - T1 登录 → 自动跳转 /providers（waitForURL 断言）；
+  - T2 模型配置页：当前指针区（deepseek 模板、Key 未保存、价格 #1）+ Provider 列表 12 个（含 P08 环境注记的常驻 relay/dbg Provider，如实展示）+ 新建/配置/价格表单完整渲染；导航高亮 class 实测正确；
+  - T3 用量费用页：USD 汇总（58 次、不完整 0、合计 0.049051308）与「未知币种 2 次、不完整 2、待确定（已知 ≥ 0）」并存，待确定规则实测生效；明细表 50 行渲染；
+  - T4 共享技能页：空态「仓库暂无共享技能」正确显示（dev 库当前无共享技能）；
+  - T5 用户管理页：4 个账号列表渲染；搜索「admin」过滤到 1 行、无结果空态带提示、退格清空恢复 4 行（fill 空串在 IAB 下不触发 v-model input 事件，用真实退格键路径验证）；
+  - T6 404 页独立布局（无导航、居中空态），后退可返回；退出登录 → 回登录页；未登录直访 /users 与 / 均重定向登录页（?next= 保留）。
+  - 布局几何实测：顶栏 1249×53、侧栏 221 宽、主区 1028 宽，1280×720 视口内无重叠遮挡；截图证据 .tmp/p09_screens/t1-t5（登录/模型配置/用量/共享技能/用户管理五页）。
+  - 环境收尾：uvicorn 按进程树终止（taskkill /T），管理员口令临时文件用后即删，管理台测试标签关闭；dev 库与 Provider 数据零改动（只读验证）。
 
 ### P08 阶段验收（2026-11-05 通过）
 
@@ -738,11 +754,11 @@ P08 阶段验收在线验证已执行并通过（同一网关与注入方式）�
 
 ## 尚未通过或被阻塞的验收项
 
-无（P00–P08 全部通过：P08 阶段验收含 E2E 跨项衔接 pytest、下载面卫生/哈希、全套 443 项回归与真实模型在线对话走仓库三工具，证据见「P08 阶段验收」小节）。
+无阻塞项。P00–P08 全部通过；P09 进行中（P09-01 已过，P09-02 起为功能深化项，无阻塞）。
 
 ## 下一项任务与执行入口
 
-P09 管理台完整交付按计划 §4 执行：P09-01 独立管理台布局完善（导航、列表、详情、筛选、分页、空状态、错误反馈，仅四个业务模块及登录）。执行入口：apps/admin-web/src/views/（AdminHomeView 及四模块视图）、apps/admin-web/src/router、packages/api-client/src/endpoints.ts。
+P09 管理台完整交付按计划 §4 执行：P09-02 Provider 配置与价格维护完善（Key 遮罩与替换、连接测试展示、编辑不自动切换）。执行入口：apps/admin-web/src/views/ProvidersView.vue（已迁移 AdminApi，本地接口已删）、packages/api-client/src/（Admin* 契约与 AdminApi）、后端对照 app/api/admin/providers.py。
 
 ## 新增或修改的技术决策及原因
 

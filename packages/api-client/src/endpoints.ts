@@ -3,6 +3,16 @@ import { ApiClient } from './client'
 import type { ApiError } from './client'
 import { CLOSING_EVENT_TYPES } from './contracts'
 import type {
+  AdminConnectionTestResult,
+  AdminCurrentSelection,
+  AdminModelCallView,
+  AdminPriceRevision,
+  AdminProviderRevision,
+  AdminProviderView,
+  AdminRepositorySkillView,
+  AdminRepositoryVersionDetail,
+  AdminUserView,
+  AdminUsageSummaryItem,
   CreateSkillRunResult,
   EventEnvelope,
   EventType,
@@ -453,101 +463,147 @@ export class UserApi {
   }
 }
 
-export interface ProviderView {
-  id: string
-  name: string
-  protocol: string
-  base_url: string
-  model: string
-  /** 保存后遮罩展示，不回传明文。 */
-  api_key_masked: string
-  is_current: boolean
-}
-
-export interface ProviderUsageSummary {
-  user_id: string
-  username: string
-  input_tokens: number
-  output_tokens: number
-  total_tokens: number
-  currency: string
-  amount: string
-  incomplete: boolean
-}
-
-export interface ModelCallDetailView {
-  id: string
-  user_id: string
-  username: string
-  purpose: string
-  provider_name: string
-  model: string
-  status: string
-  input_tokens: number
-  output_tokens: number
-  cached_tokens?: number
-  currency: string
-  amount: string
-  amount_incomplete: boolean
-  created_at: string
-}
-
+/** 管理端 API（P09-01）：与后端 app/api/admin/* 一一对应的真实端点。
+ *  P03-06 登录/登出走 AuthApi（purpose=admin），此处只承载四个业务模块。 */
 export class AdminApi {
   constructor(private readonly api: ApiClient) {}
 
-  login(request: LoginRequest, csrfToken?: string): Promise<SessionView> {
-    return this.api.post('/api/admin/auth/login', request, { csrfToken })
-  }
-
-  logout(csrfToken?: string): Promise<void> {
-    return this.api.post('/api/admin/auth/logout', {}, { csrfToken })
-  }
-
-  // Provider 配置
-  listProviders(): Promise<{ items: ProviderView[] }> {
+  // ---- 模型配置 ----
+  listProviders(): Promise<{ providers: AdminProviderView[]; current: AdminCurrentSelection }> {
     return this.api.get('/api/admin/providers')
   }
 
-  createProvider(input: Omit<ProviderView, 'id' | 'api_key_masked' | 'is_current'> & { api_key: string }): Promise<ProviderView> {
+  createProvider(input: { name: string; kind: string }): Promise<AdminProviderView> {
     return this.api.post('/api/admin/providers', input)
   }
 
-  updateProvider(providerId: string, input: Partial<Omit<ProviderView, 'id' | 'api_key_masked'>> & { api_key?: string }): Promise<ProviderView> {
-    return this.api.put(`/api/admin/providers/${providerId}`, input)
+  saveConfigRevision(
+    providerId: string,
+    input: {
+      base_url: string
+      model: string
+      timeout_ms: number
+      max_retries: number
+      api_key?: string | null
+      note?: string | null
+    },
+  ): Promise<{ revision: AdminProviderRevision; switched: false }> {
+    return this.api.post(`/api/admin/providers/${providerId}/config-revisions`, input)
   }
 
-  testProvider(providerId: string): Promise<{ basic_ok: boolean; tool_call_ok: boolean; message?: string }> {
-    return this.api.post(`/api/admin/providers/${providerId}/test`, {})
+  savePriceRevision(
+    providerId: string,
+    input: {
+      model: string
+      currency: string
+      unit_tokens: number
+      input_mode: 'uniform' | 'cache_split'
+      input_price?: string | null
+      output_price?: string | null
+      cache_hit_price?: string | null
+      cache_miss_price?: string | null
+      note?: string | null
+    },
+  ): Promise<{ price_revision: AdminPriceRevision; switched: false }> {
+    return this.api.post(`/api/admin/providers/${providerId}/price-revisions`, input)
   }
 
-  setCurrentProvider(providerId: string): Promise<void> {
-    return this.api.post(`/api/admin/providers/${providerId}/current`, {})
+  switchSelection(input: {
+    provider_revision_id: string
+    price_revision_id: string
+  }): Promise<AdminCurrentSelection> {
+    return this.api.post('/api/admin/providers/switch', input)
   }
 
-  // 用量费用
-  listUsage(query?: { user_id?: string; date_from?: string; date_to?: string; provider_id?: string; model?: string }): Promise<{ items: ProviderUsageSummary[] }> {
-    return this.api.get('/api/admin/usage', query)
+  runConnectionTest(
+    providerId: string,
+    input: { revision_id: string },
+  ): Promise<AdminConnectionTestResult> {
+    return this.api.post(`/api/admin/providers/${providerId}/connection-test`, input)
   }
 
-  listUsageDetail(query?: { user_id?: string; date_from?: string; date_to?: string }): Promise<{ items: ModelCallDetailView[] }> {
-    return this.api.get('/api/admin/usage/details', query)
+  // ---- 用量费用 ----
+  listModelCalls(query?: { limit?: number }): Promise<{
+    calls: AdminModelCallView[]
+    summary: Record<string, AdminUsageSummaryItem>
+  }> {
+    return this.api.get('/api/admin/model-calls', query)
   }
 
-  // 用户管理
-  listUsers(): Promise<{ items: Array<{ id: string; username: string; display_name?: string; enabled: boolean; created_at: string }> }> {
+  // ---- 用户管理 ----
+  listUsers(): Promise<AdminUserView[]> {
     return this.api.get('/api/admin/users')
   }
 
-  createUser(input: { username: string; password: string; display_name?: string }): Promise<{ id: string }> {
+  getUser(userId: string): Promise<AdminUserView> {
+    return this.api.get(`/api/admin/users/${userId}`)
+  }
+
+  createUser(input: {
+    username: string
+    password?: string | null
+    display_name?: string | null
+    role: 'user' | 'admin'
+    customer_ids: number[]
+  }): Promise<{ user: AdminUserView; initial_password: string | null }> {
     return this.api.post('/api/admin/users', input)
   }
 
-  setUserEnabled(userId: string, enabled: boolean): Promise<void> {
-    return this.api.post(`/api/admin/users/${userId}/enabled`, { enabled })
+  replaceUserScopes(userId: string, customerIds: number[]): Promise<AdminUserView> {
+    return this.api.put(`/api/admin/users/${userId}/scopes`, { customer_ids: customerIds })
   }
 
-  resetUserCredentials(userId: string, input: { new_password: string }): Promise<void> {
-    return this.api.post(`/api/admin/users/${userId}/credentials`, input)
+  setUserStatus(
+    userId: string,
+    status: 'active' | 'disabled',
+  ): Promise<{ user: AdminUserView; revoked_sessions: number }> {
+    return this.api.put(`/api/admin/users/${userId}/status`, { status })
+  }
+
+  resetUserPassword(
+    userId: string,
+    input?: { password?: string | null },
+  ): Promise<{ reset: true; initial_password: string | null; revoked_sessions: 'all'; must_reset_password: true }> {
+    return this.api.post(`/api/admin/users/${userId}/reset-password`, input ?? {})
+  }
+
+  // ---- 共享技能管理 ----
+  listRepositorySkills(): Promise<{ skills: AdminRepositorySkillView[] }> {
+    return this.api.get('/api/admin/repository/skills')
+  }
+
+  repositoryVersionDetail(versionId: string): Promise<AdminRepositoryVersionDetail> {
+    return this.api.get(`/api/admin/repository/versions/${versionId}`)
+  }
+
+  readRepositoryVersionFile(
+    versionId: string,
+    filePath: string,
+  ): Promise<{ content: string }> {
+    return this.api.get(`/api/admin/repository/versions/${versionId}/files/${filePath}`)
+  }
+
+  setRepositoryVersionStatus(
+    versionId: string,
+    input: { to_status: 'draft' | 'pending' | 'published' | 'deprecated'; note?: string },
+  ): Promise<{ version_id: string; status: string; status_note: string | null }> {
+    return this.api.post(`/api/admin/repository/versions/${versionId}/status`, input)
+  }
+
+  setRecommendedVersion(skillId: string, versionId: string): Promise<{
+    repository_skill_id: string
+    recommended_version_id: string
+  }> {
+    return this.api.post(`/api/admin/repository/skills/${skillId}/recommended`, {
+      version_id: versionId,
+    })
+  }
+
+  clearRecommendedVersion(skillId: string): Promise<{
+    repository_skill_id: string
+    recommended_version_id: null
+  }> {
+    return this.api.delete(`/api/admin/repository/skills/${skillId}/recommended`)
   }
 }
 

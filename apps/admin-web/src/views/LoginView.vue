@@ -30,9 +30,8 @@ async function submit() {
 </script>
 
 <template>
-  <AppFrame app-name="Agent 平台管理台">
-    <div class="login">
-      <form class="login__card" @submit.prevent="submit">
+  <div class="login">
+    <form class="login__card" @submit.prevent="submit">
         <h1 class="login__title">登录管理台</h1>
         <p class="login__hint">仅管理员账号可登录；普通用户会话在此被服务端拒绝</p>
         <label class="login__field">
@@ -53,9 +52,8 @@ async function submit() {
         <AppButton type="primary" native-type="submit" :disabled="busy || !username || !password">
           {{ busy ? '登录中…' : '登录' }}
         </AppButton>
-      </form>
-    </div>
-  </AppFrame>
+    </form>
+  </div>
 </template>
 
 <style scoped>
