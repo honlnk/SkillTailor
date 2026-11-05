@@ -39,6 +39,16 @@ def _decimal_string(numerator: str | None, denominator: str | None,
     return text or "0"
 
 
+def _price_string(value) -> str | None:
+    """价格快照列（Numeric 定长小数）转简洁小数字符串；NULL 传递 NULL（未计价）。"""
+    if value is None:
+        return None
+    text = format(value, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
+
+
 def _call_view(row: models.ModelCall, username: str | None, provider_name: str | None) -> dict:
     return {
         "call_id": row.id,
@@ -70,6 +80,17 @@ def _call_view(row: models.ModelCall, username: str | None, provider_name: str |
             "final": _decimal_string(row.final_amount_numerator, row.final_amount_denominator),
             "known": _decimal_string(row.known_amount_numerator, row.known_amount_denominator),
             "issues": row.amount_issues,
+        },
+        # 当时价格快照（P09-04）：调用落库时钉住的单价，与金额同源；未计价行全 NULL
+        "price": {
+            "revision_id": row.price_revision_id,
+            "currency": row.price_currency,
+            "unit_tokens": row.price_unit_tokens,
+            "input_mode": row.price_input_mode,
+            "input_price": _price_string(row.price_input_price),
+            "cache_hit_price": _price_string(row.price_cache_hit_price),
+            "cache_miss_price": _price_string(row.price_cache_miss_price),
+            "output_price": _price_string(row.price_output_price),
         },
         "started_at": row.started_at.isoformat() if row.started_at else None,
         "finished_at": row.finished_at.isoformat() if row.finished_at else None,

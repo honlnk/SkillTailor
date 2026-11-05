@@ -257,6 +257,17 @@ def test_model_calls_usage_view(env):
     sys_row = by_purpose["connection_test"][0]
     assert sys_row["is_system"] is True and sys_row["username"] is None and sys_row["user_id"] is None
     assert sys_row["amount"]["final"] is None and sys_row["amount"]["issues"]
+    # 当时价格快照（P09-04）：与保存的价格修订同源；cache_split 双档输入价（input_price 为空）
+    assert ok_row["price"]["revision_id"] == price_id
+    assert ok_row["price"]["currency"] == "USD" and ok_row["price"]["unit_tokens"] == 1000000
+    assert ok_row["price"]["input_mode"] == "cache_split"
+    assert ok_row["price"]["input_price"] is None
+    assert ok_row["price"]["cache_hit_price"] == "0.006"
+    assert ok_row["price"]["cache_miss_price"] == "0.3"
+    assert ok_row["price"]["output_price"] == "1.2"
+    # 未计价系统行：价格快照全空；请求状态细节字段随行返回
+    assert all(v is None for v in sys_row["price"].values())
+    assert ok_row["first_chunk_latency_ms"] is None and ok_row["attempt_no"] == 1
     # 汇总：USD 组含不完整 → final None；未知币种组（无价系统行）也存在
     assert body["summary"]["USD"]["incomplete"] >= 1 and body["summary"]["USD"]["final"] is None
     assert body["summary"]["USD"]["count"] >= 2

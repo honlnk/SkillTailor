@@ -593,7 +593,7 @@ export interface AdminUserView {
   customer_ids: number[]
 }
 
-/** 管理端用量行（P04-08）：金额 final 为 NULL = 待确定，绝不显示确定零。 */
+/** 管理端用量行（P04-08，P09-04 补当时价格快照）：金额 final 为 NULL = 待确定，绝不显示确定零。 */
 export interface AdminModelCallView {
   call_id: string
   attempt_no: number
@@ -608,9 +608,12 @@ export interface AdminModelCallView {
   responded_model: string | null
   status: string
   error_code: string | null
+  task_ref: string | null
+  step_ref: string | null
   usage: {
     input_tokens: number | null
     output_tokens: number | null
+    total_tokens: number | null
     cache_hit_tokens: number | null
     cache_miss_tokens: number | null
     complete: boolean
@@ -622,7 +625,20 @@ export interface AdminModelCallView {
     known: string | null
     issues: string | null
   }
+  /** 当时价格快照（调用落库时钉住的单价）；未计价行 currency/单价全 NULL */
+  price: {
+    revision_id: string | null
+    currency: string | null
+    unit_tokens: number | null
+    input_mode: string | null
+    input_price: string | null
+    cache_hit_price: string | null
+    cache_miss_price: string | null
+    output_price: string | null
+  }
   started_at: string | null
+  finished_at: string | null
+  first_chunk_latency_ms: number | null
   created_at: string | null
 }
 
