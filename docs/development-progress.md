@@ -22,6 +22,13 @@ P08 共享仓库与版本安装 —— 进行中（2026-11-04：P08-01 通过，
 
 ## 本次完成内容
 
+### P08-03（2026-11-04 通过）
+
+- 内容筛查（repository/screening.py，作用于上传包全部文本文件——说明/配置/示例/引用同权）：凭据类 10 种形态（私钥块/AKIA/云秘密 Key/sk- 模型 Key/ghp_/xox-/带 ≥12 字符字面值的密码类赋值/Bearer/JWT/带凭据连接串）命中即阻断上传（422 ScreeningRejected），不产生版本行；错误反馈只含路径+类型+掩码摘录（首 4 … 尾 2），绝不回显完整密文（测试断言原文片段不在 message/detail）。
+- 疑似业务数据不阻断、转人工：手机号/18 位身份证号形态/16~19 位长数字/非合成域邮箱记入 repository_versions.scan_flags（新增列，迁移 a4b8d2e6c9f1 已应用；JSON 数组：路径/类型/掩码摘录），随上传插入、管理员复核（P08-06 展示）；合成域（example.com 等）与说明性文本（提到字段名而无值）不标记；上传响应回 scan_flags 供上传者知悉。
+- 包来源限定（测试固化）：上传包文件路径=选定修订的允许文件路径（白名单 SKILL.md/workflow.json/examples.json/references/*.md|txt，P06-06 起在个人修订侧即拒白名单外路径）——会话、执行日志与模型 Key 无进入通道；模型 Key 塞进 workflow.json 参数名会被 schema 校验直接拒（additionalProperties），藏进描述等自由文本则被筛查阻断（两层覆盖）。格式/路径/依赖/大小校验复用 validate_file_set 同一实现（P08-01 测试已固化）。
+- 验证：test_repository_screening.py 13 passed（含 8 组凭据参数化 + workflow 自由文本阻断 + 标记不阻断 + 合成不误报 + 包来源等同 + 掩码/说明文字单元）；相邻回归 test_repository_upload/test_repository_storage/test_user_skills_api 18 passed。提交 c54a075。
+
 ### P08-02（2026-11-04 通过）
 
 - 上传服务（repository/service.py upload_from_revision，唯一仓库版本创建入口）：三要素显式绑定——revision_id 必填且按点名修订复制内容（不默认当前指针，指针可能已移动）；display_version 必填（≤32 字符）；confirm_share=True 必填（缺省 False：没有显式意图即拒绝）。归属沿用 ensure_owned（他人技能/修订 403、不存在与错配 404）；共享名公共资源——新建全局唯一（409），续传版本仅限该共享技能作者（created_by，他人 403）；简介缺省取 SKILL.md 首个标题行（服务不解析说明语义，只取首行文本）。
