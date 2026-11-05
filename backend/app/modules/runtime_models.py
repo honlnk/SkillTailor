@@ -48,6 +48,9 @@ class Run(Base):
     skill_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     """已执行节点路径（P06-09）：按执行顺序的节点 ID。"""
     executed_path: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    """首个执行时段固定的模型配置快照（P10-04/A12）：恢复/接管重建工厂
+    复用同一 pinned，指针中途切换只影响新任务；技能运行不用模型，恒空。"""
+    model_pinned: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     inputs: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     output: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     error: Mapped[dict | None] = mapped_column(JSON, nullable=True)

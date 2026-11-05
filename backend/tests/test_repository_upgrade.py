@@ -25,7 +25,7 @@ from app.modules.identity import models as identity_models
 from app.modules.identity import service as identity_service, sessions
 from app.modules.jobs_models import Job
 from app.modules.repository import models, service, storage
-from app.modules.runtime_models import Run
+from app.modules.runtime_models import Run, RunEvent, RunStep, UserQuestion
 from app.modules.skills import storage as skill_storage
 from app.modules.skills import models as skill_models
 
@@ -51,7 +51,8 @@ def _wf(marker: str) -> dict:
                            "limit": 1},
              "next": "done"},
             {"id": "done", "type": "output",
-             "value": {"order": {"ref": "steps.lookup#/data/0"}}},
+             "value": {"marker": marker,
+                       "order": {"ref": "steps.lookup#/data/0"}}},
         ],
     }
 
@@ -72,7 +73,8 @@ def env():
         password=PASSWORD, display_name="P08-09 作者")
     installer, _ = identity_service.create_user(
         session, actor_role="admin", username=f"{prefix}-installer",
-        password=PASSWORD, display_name="P08-09 安装者")
+        password=PASSWORD, display_name="P08-09 安装者",
+        customer_ids=(27,))  # P10-04：升级后执行旧运行需覆盖订单锚点客户
     stranger, _ = identity_service.create_user(
         session, actor_role="admin", username=f"{prefix}-stranger",
         password=PASSWORD, display_name="P08-09 陌生人")
@@ -127,9 +129,13 @@ def env():
 
     session.rollback()
     uid = [u.id for u in users]
-    # 运行与任务行（含升级前创建的快照运行）
-    session.execute(delete(Job).where(Job.run_id.in_(
-        select(Run.id).where(Run.owner_user_id.in_(uid)))))
+    # 运行与任务行（含升级前创建的快照运行）；P10-04 起本模块会真实执行
+    # 技能运行——run_steps/run_events/user_questions 子行须先清
+    run_ids = select(Run.id).where(Run.owner_user_id.in_(uid))
+    session.execute(delete(Job).where(Job.run_id.in_(run_ids)))
+    for table, column in ((RunEvent, "task_id"), (RunStep, "run_id"),
+                          (UserQuestion, "run_id")):
+        session.execute(delete(table).where(getattr(table, column).in_(run_ids)))
     session.execute(delete(Run).where(Run.owner_user_id.in_(uid)))
     session.execute(models.RepositorySkill.__table__.update().values(
         recommended_version_id=None))
@@ -156,6 +162,78 @@ def _install(client, headers, version_id) -> dict:
                        headers=headers)
     assert resp.status_code == 200
     return resp.json()
+
+
+@pytest.fixture()
+def saver():
+    from app.infrastructure.checkpointer import build_checkpointer_from_settings
+
+    return build_checkpointer_from_settings()
+
+
+def _drain(saver, session, *, limit: int = 10) -> list[dict]:
+    """把队列跑空（真实 Worker 领取路径）；REPEATABLE READ 须提交换快照。"""
+    from app.modules.worker import run_worker_once
+
+    outcomes = []
+    for _ in range(limit):
+        outcome = run_worker_once(saver, f"test-{uuid.uuid4().hex[:8]}",
+                                  lease_seconds=60)
+        if outcome["status"] == "idle":
+            break
+        outcomes.append(outcome)
+    session.commit()
+    session.expire_all()
+    return outcomes
+
+
+def test_upgrade_mid_run_old_run_completes_on_old_version(env, saver):
+    """P10-04/A12：升级只影响新运行——升级前受理的旧运行执行时用自带快照。
+
+    既有 test_upgrade_semantics 只断言运行创建即固化的快照字段；本用例把
+    旧运行真正执行完：v1 受理运行在升级 v1→v2 之后才被 Worker 领取，仍按
+    v1 快照语义完成（输出 v1 标记、修订指向与内容哈希不漂移）；随后的
+    新运行才呈现 v2 语义。
+    """
+    client, session = env["client"], env["session"]
+
+    installed = _install(client, env["installer_headers"], env["v1"].id)
+    copy_id = installed["skill_id"]
+    old_revision_id = session.get(
+        skill_models.Skill, copy_id).current_revision_id
+    session.rollback()
+
+    # 升级前受理运行（真实订单 30 锚点），不派 Worker——排队窗口
+    resp = client.post(f"/api/user/skills/{copy_id}/runs",
+                       json={"inputs": {"order_id": 30}, "mode": "formal"},
+                       headers=env["installer_headers"])
+    assert resp.status_code == 202
+    run_before_id = resp.json()["run_id"]
+
+    # 排队窗口内升级 v1 → v2（副本指针/修订/草稿全部指向 v2）
+    resp = client.post(
+        f"/api/user/repository/versions/{env['v2'].id}/upgrade",
+        headers=env["installer_headers"])
+    assert resp.status_code == 200
+
+    # 旧运行此时才被 Worker 领取执行：用自带 v1 快照完成，不漂移
+    _drain(saver, session)
+    run_before = session.get(Run, run_before_id)
+    assert run_before.status == "succeeded"
+    assert run_before.output["marker"] == "v1"
+    assert run_before.output["order"]["id"] == 30
+    assert run_before.content_hash == env["v1"].content_hash
+    assert run_before.skill_revision_id == old_revision_id
+
+    # 升级后的新运行用新修订（v2 语义）
+    resp = client.post(f"/api/user/skills/{copy_id}/runs",
+                       json={"inputs": {"order_id": 30}, "mode": "formal"},
+                       headers=env["installer_headers"])
+    _drain(saver, session)
+    run_after = session.get(Run, resp.json()["run_id"])
+    assert run_after.status == "succeeded"
+    assert run_after.output["marker"] == "v2"
+    assert run_after.content_hash == env["v2"].content_hash
 
 
 def test_upgrade_semantics(env):

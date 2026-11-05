@@ -22,6 +22,9 @@
   停泊判定在父行锁下复查子运行终态：已终态则父任务内联恢复（竞态：唤醒任务
   让位 parent_active），未终态才停泊；子运行成功/失败/取消都以终态信封回填
   原工具调用，运行 ID 与调度成功不解释为业务执行成功。
+- pinned 持久化（P10-04/A12）：首个执行时段把固定模型配置快照存
+  runs.model_pinned，回答恢复/崩溃接管/子运行唤醒重建工厂复用同一快照
+  ——指针中途切换（新修订/新价格）只影响新任务，在途任务不中途换配置。
 - 已知取舍：多工具并行 ask_user 一次产生多个待回答问题不在本期范围（工具说明
   已约束一次只问一件事）；计量 step_ref=agent-round-N 以单次任务执行为周期计数，
   start/resume 任务的轮次各自从 1 起，task_ref=run_id 保证计量行归属不混淆。
@@ -32,6 +35,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import time
+from dataclasses import asdict
 
 from langgraph.types import Command
 from sqlalchemy import func, select, update
@@ -71,7 +75,11 @@ from app.modules.agent.tools import (
     make_run_workflow_executor,
 )
 from app.modules.conversations.models import Conversation, ConversationMessage
-from app.modules.models.model_entry import CallContext
+from app.modules.models.model_entry import (
+    CallContext,
+    PinnedModelConfig,
+    pin_current_config,
+)
 from app.modules.runtime.records import (
     emit_event,
     event_exists,
@@ -105,16 +113,35 @@ def _default_chat_factory(*, actor: ActorScope, run: Run, tools: list[dict]):
     make_metered_chat 按轮自行开短会话（session_factory()），这里必须传
     工厂本身——传会话实例会在首轮调用时抛 'Session' object is not callable
     （P05-05 真实链路实测发现；测试注入 chat 未覆盖该路径）。
+
+    P10-04（A12）：run.model_pinned 已固定的快照直接注入——恢复/接管重建
+    的工厂与本段新工厂取同一配置；未固定（旧存量运行/直连调用）保持
+    首轮调用时从指针固定（pinned=None），由 _ensure_run_pinned 提前落库。
     """
     from app.infrastructure.db import get_session_factory
 
+    pinned = PinnedModelConfig(**run.model_pinned) if run.model_pinned else None
     return make_metered_chat(
         get_session_factory(),
         context=CallContext(
             purpose="chat", user_id=run.owner_user_id, is_system=False,
             task_ref=run.id),
         tools=tools,
+        pinned=pinned,
     )
+
+
+def _ensure_run_pinned(session: Session, run: Run) -> None:
+    """首个执行时段固定模型配置快照并随运行持久化（P10-04/A12）。
+
+    此前 pinned 只存于 make_metered_chat 闭包内存——回答恢复/崩溃接管重建
+    工厂后回落当前指针，等待期间管理员切换指针会中途更换在途任务的模型
+    与价格。固定随 status="running" 同事务提交；提交前崩溃则一并回滚，
+    未发生任何模型调用，重跑再固定即可（无半固定状态）。
+    """
+    if run.model_pinned is None:
+        run.model_pinned = asdict(pin_current_config(session))
+        session.flush()
 
 
 # 测试可注入脚本化 chat（monkeypatch agent_runner.chat_factory）
@@ -524,6 +551,7 @@ def start_conversation_run(saver, session: Session, run_id: str) -> dict:
         return {"run_id": run_id, "status": "failed",
                 "error": {"code": "actor_unavailable"}}
 
+    _ensure_run_pinned(session, run)  # P10-04：首段固定；已固定则幂等复用
     app = _build_app(saver, run=run, actor=actor)
     config = _thread_config(run_id)
     pending = _pending_interrupts(app, config)
@@ -626,6 +654,7 @@ def execute_conversation_resume_job(saver, session: Session, job) -> str:
         return "actor_unavailable"
 
     question = _load_question(session, question_id)
+    _ensure_run_pinned(session, run)  # P10-04：存量运行未固定则本段补固定
     app = _build_app(saver, run=run, actor=actor)
     config = _thread_config(run_id)
     pending = (
@@ -702,6 +731,7 @@ def _execute_child_wake_job(saver, session: Session, payload: dict) -> str:
         session.commit()
         return "actor_unavailable"
 
+    _ensure_run_pinned(session, run)  # P10-04：父任务停泊/唤醒同用首段快照
     app = _build_app(saver, run=run, actor=actor)
     config = _thread_config(run_id)
     matched = any(p.get("child_run_id") == child_run_id

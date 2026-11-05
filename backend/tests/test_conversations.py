@@ -579,6 +579,119 @@ def test_metered_chat_default_factory_records_calls(env, saver, monkeypatch):
     assert rows[0].provider_revision_id == revision.id
 
 
+def _sse_tool_call_ask() -> bytes:
+    """ask_user 工具调用轮的流式响应（首片 id+name、后续片 arguments 分片）。"""
+    args = json.dumps(
+        {"question": "要明细还是摘要？", "choices": ["明细", "摘要"]},
+        ensure_ascii=False)
+    chunks = [
+        {"id": "chatcmpl-conv", "model": "deepseek-v4.1-flash",
+         "choices": [{"delta": {"role": "assistant"}, "index": 0}],
+         "usage": {"prompt_tokens": 12, "completion_tokens": 4, "total_tokens": 16,
+                   "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 12}},
+        {"id": "chatcmpl-conv", "choices": [{"delta": {"tool_calls": [
+            {"index": 0, "id": "call-ask-1", "type": "function",
+             "function": {"name": "ask_user", "arguments": ""}}]}, "index": 0}]},
+        {"id": "chatcmpl-conv", "choices": [{"delta": {"tool_calls": [
+            {"index": 0, "function": {"name": "", "arguments": args}}]}, "index": 0}]},
+        {"id": "chatcmpl-conv",
+         "choices": [{"delta": {}, "finish_reason": "tool_calls", "index": 0}]},
+    ]
+    parts = [f"data: {json.dumps(c, ensure_ascii=False)}\n\n".encode() for c in chunks]
+    parts.append(b"data: [DONE]\n\n")
+    return b"".join(parts)
+
+
+def test_resume_keeps_pinned_model_across_pointer_switch(env, saver, monkeypatch):
+    """A12/P10-04：指针切换只影响新任务——旧任务用启动瞬间的快照。
+
+    运行首个执行时段固定修订/价格并随运行持久化；等待用户期间管理员切换
+    指针（新配置修订 + 新价格修订），恢复续跑不得回落当前指针（重建工厂
+    只靠闭包记忆 pinned 时会重新解析指针，中途换模型/换价）；之后的新任务
+    才取新指针值。
+    """
+    session, provider, revision, user = (
+        env["session"], env["provider"], env["revision"], env["user"])
+    real_make = agent_runner.make_metered_chat
+    served: list[bytes] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        async def gen():
+            # 第 1 次请求：ask_user 工具调用；此后每次：直接回答
+            body = _sse_tool_call_ask() if not served else _sse_body("按明细完成。")
+            served.append(body)
+            yield body
+        return httpx.Response(200, content=gen())
+
+    def make_with_transport(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_make(*args, **kwargs)
+
+    monkeypatch.setattr(agent_runner, "make_metered_chat", make_with_transport)
+
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="查订单")
+    _drain_jobs(saver, session)
+    run = _run(session, result["run_id"])
+    assert run.status == "waiting_user"
+    question = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run.id)).scalar_one()
+
+    def _call_rows(run_id: str) -> list:
+        return list(session.execute(
+            select(pmodels.ModelCall).where(pmodels.ModelCall.task_ref == run_id)
+            .order_by(pmodels.ModelCall.started_at, pmodels.ModelCall.attempt_no)
+        ).scalars().all())
+
+    first_round = _call_rows(run.id)
+    assert len(first_round) == 1
+    assert first_round[0].provider_revision_id == revision.id
+
+    # 等待期间切换指针：新配置修订（不同 base_url）+ 新价格修订
+    revision2 = svc.add_config_revision(
+        session, provider_id=provider.id, base_url="https://model2.invalid.example",
+        model="deepseek-v4.1-flash", timeout_ms=15_000, max_retries=0,
+        api_key=f"sk-synthetic-{uuid.uuid4().hex}")
+    price2 = svc.add_price_revision(
+        session, provider_id=provider.id, model="deepseek-v4.1-flash",
+        currency="USD", unit_tokens=1_000_000, input_mode="uniform",
+        input_price=Decimal("0.4"), output_price=Decimal("1.6"))
+    svc.set_selection(session, provider_revision_id=revision2.id,
+                      price_revision_id=price2.id)
+    session.commit()
+
+    accept_conversation_answer(session, conversation_id=cid,
+                               question_id=question.id,
+                               owner_user_id=user.id, answer="明细")
+    _drain_jobs(saver, session)
+    run = _run(session, result["run_id"])
+    assert run.status == "succeeded"
+    assert run.output == {"answer": "按明细完成。"}
+
+    # 旧任务两轮全部留在启动时固定的修订与价格上（不回落切换后的指针）
+    prices = session.execute(
+        select(pmodels.PriceRevision)
+        .where(pmodels.PriceRevision.provider_id == provider.id)
+        .order_by(pmodels.PriceRevision.revision_no)).scalars().all()
+    assert len(prices) == 2  # fixture 原 cache_split 价格 + 新 uniform 价格
+    old_rows = _call_rows(run.id)
+    assert len(old_rows) == 2
+    assert {r.provider_revision_id for r in old_rows} == {revision.id}
+    assert {r.price_revision_id for r in old_rows} == {prices[0].id}
+
+    # 切换后的新任务取新指针值
+    result2 = submit_message(session, conversation_id=cid,
+                             owner_user_id=user.id, content="再查一遍")
+    _drain_jobs(saver, session)
+    run2 = _run(session, result2["run_id"])
+    assert run2.status == "succeeded"
+    new_rows = _call_rows(run2.id)
+    assert len(new_rows) == 1
+    assert new_rows[0].provider_revision_id == revision2.id
+    assert new_rows[0].price_revision_id == prices[1].id
+
+
 # ---------------------------------------------------------------- 队列语义
 
 
