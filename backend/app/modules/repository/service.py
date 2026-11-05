@@ -107,6 +107,138 @@ def upload_from_revision(
         scan_flags=screening.findings_payload(flags) or None)
 
 
+# ---------------------------------------------------------------- 用户端浏览
+
+
+def _visible_versions(skill: models.RepositorySkill,
+                      actor_user_id: str) -> list[models.RepositoryVersion]:
+    """可见版本：已发布，或本人上传的（他人未发布/草稿/废弃不可见）。"""
+    return [v for v in skill.versions
+            if v.status == "published" or v.uploaded_by == actor_user_id]
+
+
+def _workflow_of(files: dict[str, str]) -> dict:
+    try:
+        return json.loads(files.get("workflow.json") or "{}")
+    except json.JSONDecodeError:
+        return {}
+
+
+def _browse_version_payload(version: models.RepositoryVersion,
+                            names: dict[str, str]) -> dict:
+    return {
+        "version_id": version.id,
+        "version_no": version.version_no,
+        "display_version": version.display_version,
+        "status": version.status,
+        "content_hash": version.content_hash,
+        "file_count": version.file_count,
+        "total_bytes": version.total_bytes,
+        "uploaded_by_name": names.get(version.uploaded_by),
+        "created_at": version.created_at.isoformat(),
+    }
+
+
+def browse_skills(session: Session, *, actor_user_id: str,
+                  q: str | None = None) -> list[dict]:
+    """仓库搜索（P08-07）：按名称/简介模糊匹配；只返回对当前用户有可见
+    版本的技能（无已发布版本且非本人上传的技能整体不可见）。"""
+    skills = list(session.execute(
+        select(models.RepositorySkill)
+        .order_by(models.RepositorySkill.created_at.desc())).scalars())
+    keyword = (q or "").strip()
+    visible = [s for s in skills if _visible_versions(s, actor_user_id)]
+    if keyword:
+        visible = [s for s in visible
+                   if keyword in s.name or keyword in (s.summary or "")]
+    if not visible:
+        return []
+    names = _user_names(session, {
+        s.created_by for s in visible}
+        | {v.uploaded_by for s in visible for v in _visible_versions(s, actor_user_id)})
+    return [{
+        "repository_skill_id": skill.id,
+        "name": skill.name,
+        "summary": skill.summary,
+        "author_name": names.get(skill.created_by),
+        "recommended_version_id": skill.recommended_version_id,
+        "published_count": sum(
+            1 for v in skill.versions if v.status == "published"),
+        "latest_published": next(
+            (v.version_no for v in sorted(
+                skill.versions, key=lambda v: v.version_no, reverse=True)
+             if v.status == "published"), None),
+        "versions": [_browse_version_payload(v, names)
+                     for v in sorted(
+                         _visible_versions(skill, actor_user_id),
+                         key=lambda v: v.version_no, reverse=True)],
+    } for skill in visible]
+
+
+def _get_visible_skill(session: Session, *, actor_user_id: str,
+                       skill_id: str) -> models.RepositorySkill:
+    skill = storage.get_skill(session, skill_id)
+    if not _visible_versions(skill, actor_user_id):
+        # 与平台同语义：他人未发布不可读（403），不存在的技能 404
+        ensure_owned(owner_user_id=skill.created_by,
+                     actor_user_id=actor_user_id, what="共享技能",
+                     exc_factory=PermissionDeniedError)
+    return skill
+
+
+def skill_detail(session: Session, *, actor_user_id: str,
+                 skill_id: str) -> dict:
+    """仓库技能详情（P08-07）：作者/简介/推荐指针 + 可见版本清单。"""
+    skill = _get_visible_skill(
+        session, actor_user_id=actor_user_id, skill_id=skill_id)
+    versions = sorted(_visible_versions(skill, actor_user_id),
+                      key=lambda v: v.version_no, reverse=True)
+    names = _user_names(session, {skill.created_by}
+                        | {v.uploaded_by for v in versions})
+    return {
+        "repository_skill_id": skill.id,
+        "name": skill.name,
+        "summary": skill.summary,
+        "author_name": names.get(skill.created_by),
+        "recommended_version_id": skill.recommended_version_id,
+        "versions": [_browse_version_payload(v, names) for v in versions],
+    }
+
+
+def version_detail(session: Session, *, actor_user_id: str,
+                   version_id: str) -> dict:
+    """仓库版本详情（P08-07）：输入 Schema、依赖、示例与文件清单——
+    安装前的兼容检查数据源（P08-08）。他人未发布/草稿/废弃版本 403。"""
+    version = storage.get_version(session, version_id)
+    if version.status != "published" and version.uploaded_by != actor_user_id:
+        raise PermissionDeniedError("只能读取已发布的共享版本")
+    skill = storage.get_skill(session, version.repository_skill_id)
+    files = storage.version_files(session, version.id)
+    workflow = _workflow_of(files)
+    examples = None
+    if "examples.json" in files:
+        try:
+            examples = json.loads(files["examples.json"])
+        except json.JSONDecodeError:
+            examples = None
+    payload = _browse_version_payload(version, _user_names(
+        session, {version.uploaded_by, skill.created_by}))
+    payload.update({
+        "repository_skill_id": skill.id,
+        "repository_skill_name": skill.name,
+        "is_recommended": skill.recommended_version_id == version.id,
+        "inputs_schema": workflow.get("inputs_schema"),
+        "dependencies": workflow.get("dependencies", []),
+        "examples": examples,
+        "nodes": [{"id": n.get("id"), "type": n.get("type")}
+                  for n in workflow.get("nodes", [])
+                  if isinstance(n, dict)],
+        "files": [{"path": p, "bytes": len(c.encode("utf-8"))}
+                  for p, c in sorted(files.items())],
+    })
+    return payload
+
+
 # ---------------------------------------------------------------- 管理端视图
 
 

@@ -1,13 +1,13 @@
-"""用户端共享仓库路由（P08-02 起上传入口；浏览/安装随 P08-07/08 增补）。
+"""用户端共享仓库路由（P08-02 上传入口；P08-07 浏览搜索/详情/版本视图）。
 
-上传与页面/工具共用同一 repository 服务（P08-10 工具接入后同源）。
+上传与浏览和页面/工具共用同一 repository 服务（P08-10 工具接入后同源）。
 """
 
 from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from app.infrastructure.db import session_scope
 from app.infrastructure.errors import ValidationAppError
@@ -16,6 +16,41 @@ from app.modules.identity import models
 from app.modules.repository import service
 
 router = APIRouter()
+
+
+@router.get("/repository/skills")
+async def browse_repository(
+    q: str | None = Query(None, description="名称/简介搜索词"),
+    user: models.User = Depends(require_user_session),
+) -> dict:
+    """仓库搜索（P08-07）：只列对本人有可见版本的技能；版本仅已发布
+    或本人上传（他人未发布不可读）。"""
+    with session_scope() as session:
+        return {"skills": service.browse_skills(
+            session, actor_user_id=user.id, q=q)}
+
+
+@router.get("/repository/skills/{skill_id}")
+async def repository_skill_detail(
+    skill_id: str,
+    user: models.User = Depends(require_user_session),
+) -> dict:
+    """共享技能详情：作者/简介/推荐指针 + 可见版本清单。"""
+    with session_scope() as session:
+        return service.skill_detail(
+            session, actor_user_id=user.id, skill_id=skill_id)
+
+
+@router.get("/repository/versions/{version_id}")
+async def repository_version_detail(
+    version_id: str,
+    user: models.User = Depends(require_user_session),
+) -> dict:
+    """共享版本详情：输入 Schema、依赖、示例与文件清单（安装前兼容
+    检查数据源，P08-08 安装接续）。他人未发布版本 403。"""
+    with session_scope() as session:
+        return service.version_detail(
+            session, actor_user_id=user.id, version_id=version_id)
 
 
 @router.post("/repository/upload")
