@@ -108,6 +108,11 @@ def stream_run_events(run_id: str, *, owner_user_id: str,
                 yield sse_chunk(closing_replay)
             return
         if time.monotonic() - last_beat >= HEARTBEAT_SECONDS:
-            yield ": ping\n\n"  # 心跳注释行，保持中间层连接
+            # 具名心跳帧（P10-02/A18）：注释帧对 EventSource 不可见，客户端
+            # 无法据此发现连接半开死亡（代理吞掉断连时 onerror 永不触发，
+            # 实测页面停在"执行中"直到手动刷新）。具名事件客户端可监听，
+            # 帧静默超时即主动放弃死连接重连。不带 id——不进 Last-Event-ID
+            # 游标，与领域事件互不干扰。
+            yield "event: heartbeat\ndata: {}\n\n"
             last_beat = time.monotonic()
         time.sleep(POLL_INTERVAL_SECONDS)

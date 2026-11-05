@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 import uuid
 from decimal import Decimal
 
@@ -180,9 +181,10 @@ def _parse_sse(lines: list[str]) -> list[dict]:
             current["event"] = line[7:]
         elif line.startswith("data: "):
             current["data"] = json.loads(line[6:])
+            # 心跳是传输层保活帧（P10-02/A18），无 id 无领域语义，不计入
             frames.append(current)
             current = {}
-    return frames
+    return [f for f in frames if f.get("event") != "heartbeat"]
 
 
 def _consume_stream(env, url: str, *, last_event_id: str | None = None,
@@ -459,6 +461,43 @@ def test_sse_reconnect_last_event_id_no_duplicates(env, monkeypatch):
     assert [f["event"] for f in frames] == ["user_question_resolved",
                                             "run_finished"]
     assert frames[0]["data"]["payload"]["answer"] == {"value": "摘要"}
+
+
+def test_sse_heartbeat_is_named_frame(env, monkeypatch):
+    """心跳为具名事件帧而非注释行（P10-02/A18）。
+
+    注释帧（: ping）对 EventSource 不可见——连接被代理/网关无声吞掉时
+    客户端 onerror 永不触发，页面停在"执行中"直到手动刷新（实测）。具名
+    心跳帧客户端可监听养活看门狗。心跳不带 id：不进 Last-Event-ID 游标。
+    """
+    from sqlalchemy import update
+
+    monkeypatch.setattr(events, "HEARTBEAT_SECONDS", 0.3)
+    monkeypatch.setattr(events, "POLL_INTERVAL_SECONDS", 0.1)
+    session, user = env["session"], env["user"]
+    cid = _new_conversation(env)
+    result = _submit(env, cid, "看订单")  # 入队即停：流保持打开
+    run_id = result["run_id"]
+    session.execute(update(Run).where(Run.id == run_id).values(status="running"))
+    session.commit()
+
+    gen = events.stream_run_events(run_id, owner_user_id=user.id, after=0)
+    frames: list[str] = []
+    deadline = time.monotonic() + 3.0
+    try:
+        for frame in gen:
+            frames.append(frame)
+            if sum(1 for f in frames if "event: heartbeat" in f) >= 2:
+                break
+            assert time.monotonic() < deadline, "3s 内未见两帧心跳"
+    finally:
+        gen.close()
+
+    heartbeats = [f for f in frames if "event: heartbeat" in f]
+    assert len(heartbeats) >= 2
+    assert not any(f.strip() == ": ping" for f in frames)  # 注释帧已废弃
+    assert all("id:" not in f for f in heartbeats)  # 不进游标
+    assert frames[0].startswith("retry: ")  # 首帧 retry 提示保留
 
 
 # ---------------------------------------------------------------- 停止端点（P05-07）

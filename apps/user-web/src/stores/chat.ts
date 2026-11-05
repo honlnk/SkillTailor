@@ -250,12 +250,17 @@ export const useChatStore = defineStore('chat-workspace', () => {
    * 恢复随即开始。此时以短轮询跟随（每秒取快照，直到运行离开 waiting_user
    * ——状态翻转后 openStream 去重解除不了旧 id，故用 reopenStream）。
    * 离开等待态后事件流接管实时推进。
+   *
+   * 轮询在运行仍处 waiting_user 期间持续（1s×10 后退避到 5s）：停泊可能
+   * 跨越子运行执行（首问作答→子试运行→唤醒后浮出第二问，全程远超 20s），
+   * 固定上限会让第二问浮出时既无事件流也无轮询，表单不实时呈现
+   * （P10-01 实测、P10-02 修复）。会话切换/运行离开等待态即停表。
    */
-  let waitingPollTimer: ReturnType<typeof setInterval> | null = null
+  let waitingPollTimer: ReturnType<typeof setTimeout> | null = null
 
   function stopWaitingPoll(): void {
     if (waitingPollTimer !== null) {
-      clearInterval(waitingPollTimer)
+      clearTimeout(waitingPollTimer)
       waitingPollTimer = null
     }
   }
@@ -263,21 +268,19 @@ export const useChatStore = defineStore('chat-workspace', () => {
   function startWaitingPoll(runId: string): void {
     stopWaitingPoll()
     let ticks = 0
-    waitingPollTimer = setInterval(async () => {
-      ticks += 1
-      if (ticks > 20 || activeId.value === null) {  // 上限 ~20s，防泄漏
-        stopWaitingPoll()
-        return
-      }
+    const tick = async (): Promise<void> => {
+      if (activeId.value === null) return  // 停表：会话已切换
       await loadSnapshot({ quiet: true })
       const run = snapshot.value?.active_run
       if (!run || run.status !== 'waiting_user') {
-        stopWaitingPoll()
         if (run) reopenStream(run.run_id, run.last_sequence)
-      } else if (run.run_id !== runId) {
-        stopWaitingPoll()
+        return  // 停表：离开等待态，事件流接管
       }
-    }, 1000)
+      if (run.run_id !== runId) return  // 停表：活动运行已切换
+      ticks += 1
+      waitingPollTimer = setTimeout(tick, ticks <= 10 ? 1000 : 5000)
+    }
+    waitingPollTimer = setTimeout(tick, 1000)
   }
 
   function onServerClose(): void {

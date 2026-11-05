@@ -68,6 +68,15 @@ export interface EventStreamHandle {
 /** 自建重连间隔：与服务端 SSE retry 提示一致。 */
 const RECONNECT_MILLIS = 3000
 
+/**
+ * 帧静默阈值（P10-02/A18）：服务端每 15s 下发具名心跳帧，正常流最迟
+ * 15s 有帧可读。超过阈值一帧未到即判定连接半开死亡（代理/网关吞掉
+ * 断连时浏览器 onerror 永不触发，实测页面停在"执行中"直到手动刷新），
+ * 主动关闭并走自建重连。15s 心跳 + 10s 余量。
+ */
+const STALE_FRAME_MILLIS = 25_000
+const WATCHDOG_TICK_MILLIS = 3_000
+
 export interface SessionView {
   session_id: string
   user_id: string
@@ -413,9 +422,11 @@ export class UserApi {
     let settled = false // 已见到收线事件（服务端即将断开）
     let retryTimer: ReturnType<typeof setTimeout> | null = null
     let source: EventSource | null = null
+    let lastFrameAt = Date.now()
 
     const attach = (): void => {
       settled = false // 每条连接独立判定收线（服务端收线前会重发标记事件）
+      lastFrameAt = Date.now()
       source = new EventSource(
         `${base}/api/user/runs/${runId}/events/stream?after=${cursor}`,
         { withCredentials: true })
@@ -429,11 +440,13 @@ export class UserApi {
             if (envelope.sequence > cursor) cursor = envelope.sequence
             onEvent(envelope)
           } catch {
-            // 心跳/注释帧不会进具名监听；坏帧忽略
+            // 坏帧忽略
           }
         })
       }
-      source.onopen = () => options?.onOpen?.()
+      // 具名心跳帧只养活看门狗，不进事件序列（P10-02/A18）
+      source.addEventListener('heartbeat', () => { lastFrameAt = Date.now() })
+      source.onopen = () => { lastFrameAt = Date.now(); options?.onOpen?.() }
       source.onerror = () => {
         if (settled) {
           source?.close()
@@ -454,10 +467,25 @@ export class UserApi {
     }
     attach()
 
+    // 帧静默看门狗（P10-02/A18）：连接被代理/网关无声吞掉时 onerror 不
+    // 触发、断线提示永不出现——按"超过阈值没有任何帧"主动放弃死连接，
+    // 走与 onerror 相同的自建重连路径。正常流有心跳帧保活不会误判。
+    const watchdog = setInterval(() => {
+      if (disposed || settled || source === null) return
+      if (Date.now() - lastFrameAt < STALE_FRAME_MILLIS) return
+      source.close()
+      source = null
+      options?.onDisconnect?.()
+      retryTimer = setTimeout(() => {
+        if (!disposed) attach()
+      }, RECONNECT_MILLIS)
+    }, WATCHDOG_TICK_MILLIS)
+
     return {
       close: () => {
         disposed = true
         if (retryTimer !== null) clearTimeout(retryTimer)
+        clearInterval(watchdog)
         source?.close()
       },
     }
