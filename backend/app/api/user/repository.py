@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends
 
 from app.infrastructure.db import session_scope
@@ -53,6 +55,7 @@ async def upload_to_repository(
             revision_id=revision_id, display_version=display_version,
             confirm_share=confirm_share, name=name,
             repository_skill_id=repository_skill_id, summary=summary)
+        flags = json.loads(version.scan_flags) if version.scan_flags else []
         return {
             "repository_skill_id": version.repository_skill_id,
             "repository_skill_name": version.repository_skill.name,
@@ -62,4 +65,7 @@ async def upload_to_repository(
             "status": version.status,
             "content_hash": version.content_hash,
             "source_revision_id": version.source_revision_id,
+            # 疑似业务数据标记（P08-03）：不阻断，管理员复核；凭据类已在上传
+            # 时阻断，不会出现在这里
+            "scan_flags": flags,
         }

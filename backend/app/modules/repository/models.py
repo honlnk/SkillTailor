@@ -106,6 +106,10 @@ class RepositoryVersion(Base):
     source_revision_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("skill_revisions.id", ondelete="SET NULL"),
         nullable=True)
+    """上传内容扫描标记（P08-03）：疑似业务数据等需人工复核的发现，
+    JSON 数组（路径/类型/掩码摘录）；凭据类在上传时直接阻断不落行。
+    与 status_note（状态流转说明）分开，只随上传插入。"""
+    scan_flags: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now())
 

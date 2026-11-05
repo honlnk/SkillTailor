@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -78,10 +79,13 @@ def create_version(
     files: dict[str, str], uploaded_by: str,
     display_version: str | None = None,
     source_revision_id: str | None = None,
+    scan_flags: list[dict] | None = None,
 ) -> models.RepositoryVersion:
     """上传一个不可变共享版本：同一文件集校验 → 复制文件副本 → 插入行。
 
     新版本固定 status='pending'（待验证，P08-05 由管理员流转）。
+    scan_flags 是上传内容筛查标记（P08-03，疑似业务数据供人工复核），
+    只随插入写入；凭据类内容在服务层已阻断，不会到达这里。
     同一内容重复上传也会得到新 version_no——共享版本按上传事实递增，
     内容去重由上层（P08-02）决定是否拒绝。
     """
@@ -92,7 +96,9 @@ def create_version(
         protocol_version=info.protocol_version, workflow_id=info.workflow_id,
         display_version=display_version, content_hash=info.content_hash,
         file_count=len(info.files), total_bytes=info.total_bytes,
-        uploaded_by=uploaded_by, source_revision_id=source_revision_id)
+        uploaded_by=uploaded_by, source_revision_id=source_revision_id,
+        scan_flags=(json.dumps(scan_flags, ensure_ascii=False)
+                    if scan_flags else None))
     session.add(version)
     session.flush()
     session.add_all(

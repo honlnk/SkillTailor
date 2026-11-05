@@ -1,4 +1,4 @@
-"""共享仓库服务（P08-02 起）：上传绑定与仓库写入口。
+"""共享仓库服务（P08-02 起）：上传绑定、内容筛查与仓库写入口。
 
 上传规则（架构文档"共享上传要求存在与具体修订绑定的用户共享意图"）：
 - 绑定明确选定的个人修订：revision_id 必填，不默认当前指针——当前修订可能
@@ -9,7 +9,10 @@
 - 保存草稿/保存修订/试运行不触发上传：本服务是仓库版本唯一的创建入口，
   skills 的 crud/runner 不 import 本模块（结构性保证，由测试固化）；
 - 共享名是公共资源：新建要求全局唯一；向已有共享技能续传版本仅限该技能
-  作者（repository_skills.created_by），他人 403——防止借他人名下追加内容。
+  作者（repository_skills.created_by），他人 403——防止借他人名下追加内容；
+- 上传包内容筛查（P08-03）：格式/路径/依赖/大小复用个人修订同一校验，
+  疑似凭据阻断（不落行）、疑似业务数据标记随版本落库供人工复核；包
+  内容只来自选定修订的允许文件——会话、执行日志与模型 Key 无进入通道。
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from app.infrastructure.errors import (
     ValidationAppError,
 )
 from app.modules.ownership import ensure_owned
-from app.modules.repository import models, storage
+from app.modules.repository import models, screening, storage
 from app.modules.skills import inspection as skill_inspection
 from app.modules.skills import models as skill_models
 from app.modules.skills import storage as skill_storage
@@ -92,6 +95,10 @@ def upload_from_revision(
                     session, revision=revision)) or None))
 
     files = skill_inspection.revision_files_for_copy(session, revision=revision)
+    # 内容筛查（P08-03）：疑似凭据阻断（ScreeningRejected，掩码反馈），
+    # 疑似业务数据标记随版本落库（管理员人工复核，P08-06 展示）
+    flags = screening.screen_upload_files(files)
     return storage.create_version(
         session, skill=target, files=files, uploaded_by=actor_user_id,
-        display_version=display_version, source_revision_id=revision.id)
+        display_version=display_version, source_revision_id=revision.id,
+        scan_flags=screening.findings_payload(flags) or None)
