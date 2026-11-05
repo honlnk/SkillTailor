@@ -5,7 +5,9 @@
 - 快照：消息/活动运行/待答问题/事件游标（last_sequence）——刷新不重复的基线；
 - 事件补发：sequence > after 单调不重复；信封含顺序/任务/运行/类型/时间；
 - SSE 流：先补发后跟随（TestClient 流式读取 + 独立会话驱动真实 Worker 路径），
-  Last-Event-ID 重连不重复；waiting_user/终态且事件排空后服务端收线。
+  Last-Event-ID 重连不重复；waiting_user/终态且事件排空后服务端收线；
+- P10-03 复核：跨用户响应归属拒绝且无副作用、并发冲突答案恰一生效、
+  回答与停止并发恰一生效、停用期间改授权后恢复不复活旧会话且权限即时生效。
 """
 
 from __future__ import annotations
@@ -545,3 +547,198 @@ def test_stop_endpoint_no_active_run(env, monkeypatch):
         f"/api/user/conversations/{cid}/stop", headers=env["headers"])
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "stop_rejected"
+
+
+# ---------------------------------------------------------------- P10-03 复核
+
+
+def _parked_question(env, monkeypatch, content="看订单"):
+    """推进到 waiting_user 并返回 (cid, run_id, question_id)。"""
+    monkeypatch.setattr(agent_runner, "chat_factory", _fake_chat(
+        _ask_then_done_script()))
+    cid = _new_conversation(env)
+    result = _submit(env, cid, content)
+    _drain(env)
+    snapshot = env["client"].get(
+        f"/api/user/conversations/{cid}", headers=env["headers"]).json()
+    assert snapshot["active_run"]["status"] == "waiting_user"
+    return cid, result["run_id"], snapshot["open_questions"][0]["question_id"]
+
+
+def _answer(env, cid: str, qid: str, answer: str, *, client=None, headers=None):
+    return (client or env["client"]).post(
+        f"/api/user/conversations/{cid}/questions/{qid}/answers",
+        json={"answer": answer}, headers=headers or env["headers"])
+
+
+def _resume_job_count(session, run_id: str) -> int:
+    return len(session.execute(select(Job).where(
+        Job.run_id == run_id, Job.kind == "conversation_resume")).scalars().all())
+
+
+def test_cross_user_answer_rejected_without_effect(env, monkeypatch):
+    """A08：B 对 A 的问题提交答案——与停止端点一致的归属拒绝（answer_rejected），
+    问题保持 open、不产生恢复任务（拒绝即无副作用）。"""
+    cid, run_id, qid = _parked_question(env, monkeypatch)
+
+    response = _answer(env, cid, qid, "明细",
+                       headers=env["other_headers"])
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "answer_rejected"
+
+    session = env["session"]
+    session.rollback()
+    session.expire_all()
+    question = session.get(UserQuestion, qid)
+    assert question.status == "open" and question.answer is None
+    assert _resume_job_count(session, run_id) == 0
+
+    # 本人作答不受影响：正常接受并推进
+    accepted = _answer(env, cid, qid, "摘要")
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["status"] == "accepted"
+
+
+def test_concurrent_conflicting_answers_exactly_one_effect(env, monkeypatch):
+    """A08：双线程同时提交不同答案——行锁串行化，恰一个 accepted，
+    另一个 409 answer_conflict；最终答案唯一且只产生一个恢复任务。"""
+    cid, run_id, qid = _parked_question(env, monkeypatch)
+    # 独立 TestClient（独立 portal）×2：真实并发请求
+    clients = [TestClient(create_app(process="api")) for _ in range(2)]
+    barrier = threading.Barrier(3)
+    results: dict[str, object] = {}
+
+    def submit(name: str, client: TestClient, answer: str) -> None:
+        barrier.wait()
+        response = _answer(env, cid, qid, answer, client=client)
+        results[name] = (response.status_code, response.json())
+
+    threads = [
+        threading.Thread(target=submit, args=("a", clients[0], "明细")),
+        threading.Thread(target=submit, args=("b", clients[1], "摘要")),
+    ]
+    for thread in threads:
+        thread.start()
+    barrier.wait()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not any(thread.is_alive() for thread in threads), "并发提交未收敛"
+
+    statuses = sorted(results[name][0] for name in ("a", "b"))
+    assert statuses == [200, 409], results
+    winner = "a" if results["a"][0] == 200 else "b"
+    assert results[winner][1]["status"] == "accepted"
+    loser = "b" if winner == "a" else "a"
+    assert results[loser][1]["error"]["code"] == "answer_conflict"
+
+    session = env["session"]
+    session.rollback()
+    session.expire_all()
+    question = session.get(UserQuestion, qid)
+    assert question.answer == {"value": "明细" if winner == "a" else "摘要"}
+    assert _resume_job_count(session, run_id) == 1
+
+    _drain(env)
+    session.expire_all()
+    run = session.get(Run, run_id)
+    assert run.status == "succeeded"
+    assert run.output == {"answer": "已按明细处理。"}  # 推进按胜出答案，恰一次
+
+
+def test_concurrent_answer_vs_stop_exactly_one_wins(env, monkeypatch):
+    """A09：回答与停止并发——先问题行后运行行的锁序串行化，恰一个 200：
+    回答先到 → 停止 400 stop_rejected（运行继续推进成功）；
+    停止先到 → 回答 400 answer_rejected（运行终态取消）。两种结局都合法。"""
+    cid, run_id, qid = _parked_question(env, monkeypatch)
+    clients = [TestClient(create_app(process="api")) for _ in range(2)]
+    barrier = threading.Barrier(3)
+    results: dict[str, object] = {}
+
+    def answer() -> None:
+        barrier.wait()
+        response = _answer(env, cid, qid, "明细", client=clients[0])
+        results["answer"] = (response.status_code, response.json())
+
+    def stop() -> None:
+        barrier.wait()
+        response = clients[1].post(
+            f"/api/user/conversations/{cid}/stop", headers=env["headers"])
+        results["stop"] = (response.status_code, response.json())
+
+    threads = [threading.Thread(target=answer),
+               threading.Thread(target=stop)]
+    for thread in threads:
+        thread.start()
+    barrier.wait()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not any(thread.is_alive() for thread in threads), "竞态未收敛"
+
+    codes = {name: results[name][0] for name in ("answer", "stop")}
+    assert sorted(codes.values()) == [200, 400], results
+
+    _drain(env)  # 若回答胜出：恢复任务推进到终态；若停止胜出：无任务可跑
+    session = env["session"]
+    session.rollback()
+    session.expire_all()
+    run = session.get(Run, run_id)
+    question = session.get(UserQuestion, qid)
+    if codes["answer"] == 200:
+        # 回答获胜：停止被拒（答案已提交），运行按答案推进成功
+        assert results["stop"][1]["error"]["code"] == "stop_rejected"
+        assert run.status == "succeeded"
+        assert question.status == "answered"
+    else:
+        # 停止获胜：回答被拒（问题已随取消失效），运行终态取消
+        assert results["answer"][1]["error"]["code"] == "answer_rejected"
+        assert run.status == "cancelled"
+        assert question.status == "cancelled"
+
+
+def test_disable_scope_change_then_recovery_permissions(env, monkeypatch):
+    """A13：停用即撤会话；停用期间管理员替换客户白名单；恢复不复活旧会话
+    （旧令牌仍 401，需重新登录），重登后旧运行可继续作答且授权范围即时生效。"""
+    cid, run_id, qid = _parked_question(env, monkeypatch)
+    session, user = env["session"], env["user"]
+
+    # 停用：旧令牌立即失效，答案提交 401（不能借旧会话继续操作）。
+    # actor 用独立管理员身份（服务层已校验角色与自停约束，此处聚焦用户侧语义）
+    def _set_status(status: str) -> None:
+        identity_service.set_user_status(
+            session, actor_user_id=f"{env['user'].id}:admin-actor",
+            actor_role=identity_models.ROLE_ADMIN,
+            target_user_id=user.id, status=status)
+        session.commit()
+
+    _set_status(identity_models.STATUS_DISABLED)
+    blocked = _answer(env, cid, qid, "明细")
+    assert blocked.status_code == 401
+    assert blocked.json()["error"]["detail"] == "session_revoked"
+
+    # 停用期间替换客户白名单（1/3 → 2）
+    identity_service.replace_customer_scope(
+        session, user_id=user.id, customer_ids=[2])
+    session.commit()
+
+    # 恢复：旧令牌不复活，仍需重新登录
+    _set_status(identity_models.STATUS_ACTIVE)
+    still_blocked = _answer(env, cid, qid, "明细")
+    assert still_blocked.status_code == 401
+
+    # 重登后：同一开放问题可作答并推进（冻结而非销毁）
+    new_token = sessions.login(
+        session, username=user.username, password=PASSWORD,
+        purpose=identity_models.SESSION_PURPOSE_USER).token
+    session.commit()
+    new_headers = {"Authorization": f"Bearer {new_token}"}
+    accepted = _answer(env, cid, qid, "明细", headers=new_headers)
+    assert accepted.status_code == 200, accepted.text
+    _drain(env)
+    session.expire_all()
+    assert session.get(Run, run_id).status == "succeeded"
+
+    # 授权范围即时生效：解析结果已是新白名单，旧白名单不残留
+    from app.modules.tools.authorization import get_actor_scope
+    scope = get_actor_scope(user.id)
+    assert scope is not None and sorted(scope.customer_ids) == [2]
+    assert identity_service.get_customer_scope(session, user.id) == [2]
