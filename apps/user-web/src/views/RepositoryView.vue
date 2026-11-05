@@ -197,11 +197,46 @@ async function installVersion(versionId: string): Promise<void> {
     actionNote.value =
       `已安装「${result.name}」（修订 ${result.revision_no}，内容哈希 ${result.content_hash.slice(0, 8)}…）`
       + '：副本在「我的技能」中，可启停/对话修改；安装不增加数据权限'
+    await refreshDetail()
   } catch (err) {
     actionError.value = err instanceof ApiError ? err.message : '安装失败'
   } finally {
     busyVersionId.value = null
   }
+}
+
+/** 升级到目标已发布版本（P08-09）：同一份副本追加修订，旧运行不受影响。 */
+async function upgradeVersion(versionId: string): Promise<void> {
+  if (busyVersionId.value) return
+  busyVersionId.value = versionId
+  actionError.value = null
+  actionNote.value = null
+  try {
+    const result = await userApi.upgradeRepositoryVersion(versionId)
+    actionNote.value =
+      `已升级到 v${result.version_no}（副本修订 ${result.revision_no}，内容哈希 `
+      + `${result.content_hash.slice(0, 8)}…）：旧运行和等待中的问题继续用原快照，新运行使用新版本`
+    await refreshDetail()
+  } catch (err) {
+    actionError.value = err instanceof ApiError ? err.message : '升级失败'
+  } finally {
+    busyVersionId.value = null
+  }
+}
+
+/** 安装/升级后刷新技能详情（my_installation 与版本操作位随之更新）。 */
+async function refreshDetail(): Promise<void> {
+  if (!selectedId.value) return
+  try {
+    detail.value = await userApi.repositorySkillDetail(selectedId.value)
+  } catch {
+    // 刷新失败不覆盖操作结果提示
+  }
+}
+
+/** 当前版本是否已是本人安装版本（P08-09）。 */
+function isInstalledVersion(versionId: string): boolean {
+  return detail.value?.my_installation?.version_id === versionId
 }
 
 function goMySkills(): void {
@@ -335,7 +370,22 @@ watch(
                 <td>{{ timeText(v.created_at) }}</td>
                 <td>
                   <button
-                    v-if="v.status === 'published'"
+                    v-if="v.status === 'published' && isInstalledVersion(v.version_id)"
+                    type="button"
+                    class="repo-main__installed"
+                    disabled
+                    title="当前安装版本（副本在「我的技能」中）"
+                  >已安装</button>
+                  <button
+                    v-else-if="v.status === 'published' && detail.my_installation"
+                    type="button"
+                    class="repo-main__action"
+                    :disabled="busyVersionId !== null"
+                    title="同一份副本追加修订：旧运行不受影响，新运行用新版本"
+                    @click.stop="upgradeVersion(v.version_id)"
+                  >升级</button>
+                  <button
+                    v-else-if="v.status === 'published'"
                     type="button"
                     class="repo-main__action repo-main__action--primary"
                     :disabled="busyVersionId !== null"
@@ -386,12 +436,24 @@ watch(
                   @click="loadDownload(versionDetail.version_id)"
                 >{{ downloadLoading ? '获取中…' : '下载信息' }}</button>
                 <button
-                  v-if="versionDetail.status === 'published'"
+                  v-if="versionDetail.status === 'published' && detail.my_installation && !isInstalledVersion(versionDetail.version_id)"
+                  type="button"
+                  class="repo-main__action repo-main__action--primary"
+                  :disabled="busyVersionId !== null"
+                  title="同一份副本追加修订：旧运行不受影响，新运行用新版本"
+                  @click="upgradeVersion(versionDetail.version_id)"
+                >升级到此版本</button>
+                <button
+                  v-else-if="versionDetail.status === 'published' && !detail.my_installation"
                   type="button"
                   class="repo-main__action repo-main__action--primary"
                   :disabled="busyVersionId !== null"
                   @click="installVersion(versionDetail.version_id)"
                 >安装此版本</button>
+                <span
+                  v-else-if="versionDetail.status === 'published' && isInstalledVersion(versionDetail.version_id)"
+                  class="repo-main__installed"
+                >当前安装版本</span>
               </div>
             </header>
 
@@ -735,6 +797,15 @@ watch(
 .repo-main__not-installable {
   font-size: 12px;
   color: #9ca3af;
+}
+.repo-main__installed {
+  padding: 5px 12px;
+  font-size: 13px;
+  border: 1px solid #bbf7d0;
+  border-radius: 8px;
+  background: #f0fdf4;
+  color: #15803d;
+  cursor: default;
 }
 .repo-main__tip {
   margin: 8px 0 0;

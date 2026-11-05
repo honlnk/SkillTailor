@@ -140,6 +140,22 @@ def _browse_version_payload(version: models.RepositoryVersion,
     }
 
 
+def _my_installation(session: Session, *, actor_user_id: str,
+                     skill: models.RepositorySkill) -> dict | None:
+    """本人当前生效安装（P08-09）：升级入口/页面展示用；无则 None。"""
+    active = _active_installations(
+        session, user_id=actor_user_id, repository_skill_id=skill.id)
+    if not active:
+        return None
+    current = active[0]
+    return {
+        "installation_id": current.id,
+        "skill_id": current.skill_id,
+        "version_id": current.repository_version_id,
+        "content_hash": current.content_hash,
+    }
+
+
 def browse_skills(session: Session, *, actor_user_id: str,
                   q: str | None = None) -> list[dict]:
     """仓库搜索（P08-07）：按名称/简介模糊匹配；只返回对当前用户有可见
@@ -173,6 +189,8 @@ def browse_skills(session: Session, *, actor_user_id: str,
                      for v in sorted(
                          _visible_versions(skill, actor_user_id),
                          key=lambda v: v.version_no, reverse=True)],
+        "my_installation": _my_installation(
+            session, actor_user_id=actor_user_id, skill=skill),
     } for skill in visible]
 
 
@@ -189,7 +207,8 @@ def _get_visible_skill(session: Session, *, actor_user_id: str,
 
 def skill_detail(session: Session, *, actor_user_id: str,
                  skill_id: str) -> dict:
-    """仓库技能详情（P08-07）：作者/简介/推荐指针 + 可见版本清单。"""
+    """仓库技能详情（P08-07）：作者/简介/推荐指针 + 可见版本清单 +
+    本人当前安装（P08-09 升级入口）。"""
     skill = _get_visible_skill(
         session, actor_user_id=actor_user_id, skill_id=skill_id)
     versions = sorted(_visible_versions(skill, actor_user_id),
@@ -203,6 +222,8 @@ def skill_detail(session: Session, *, actor_user_id: str,
         "author_name": names.get(skill.created_by),
         "recommended_version_id": skill.recommended_version_id,
         "versions": [_browse_version_payload(v, names) for v in versions],
+        "my_installation": _my_installation(
+            session, actor_user_id=actor_user_id, skill=skill),
     }
 
 
@@ -336,7 +357,7 @@ def install_version(session: Session, *, actor_user_id: str,
         raise InstallRejected("已安装该版本（副本在「我的技能」中）")
     if active:
         raise InstallRejected(
-            "已安装该技能的其它版本，请使用升级（P08-09）更换版本")
+            "已安装该技能的其它版本，请对目标版本使用升级更换")
 
     files = storage.version_files(session, version.id)
     name = skill.name
@@ -370,6 +391,65 @@ def install_version(session: Session, *, actor_user_id: str,
         "version_id": version.id,
         "version_no": version.version_no,
         "content_hash": version.content_hash,
+    }
+
+
+class UpgradeRejected(ConflictError):
+    """升级被拒（无已有安装或目标版本不可升级）。"""
+
+
+def upgrade_version(session: Session, *, actor_user_id: str,
+                    version_id: str) -> dict:
+    """把已有安装升级到目标已发布版本（P08-09，用户主动选择）：
+
+    - 前提：已安装同一共享技能的其它版本（无安装指引先安装；同版本
+      提示已是当前版本）；
+    - 目标必须 published——废弃版本阻止新安装/升级（已有副本与安装
+      历史不受废弃影响，照常保留）；
+    - 升级=在**同一份个人副本**上追加新修订（不可变修订，旧修订保留）
+      并移动当前指针：旧运行和等待中的问题使用运行自带的文件快照，
+      不受升级影响；新运行使用新修订；
+    - 副本草稿刷新为新版本内容（与安装同语义；要自定内容请用复制
+      修改另存个人技能）；来源指针改指新版本，内容哈希随之可追踪；
+    - 安装事实行追加新行（installed），旧行标 superseded——历史可查。
+    """
+    version = storage.get_version(session, version_id)
+    skill = storage.get_skill(session, version.repository_skill_id)
+    if version.status != "published":
+        raise UpgradeRejected("只能升级到已发布版本（废弃版本不可安装）")
+    active = _active_installations(
+        session, user_id=actor_user_id, repository_skill_id=skill.id)
+    if not active:
+        raise UpgradeRejected("尚未安装该技能，请先安装")
+    if any(i.repository_version_id == version.id for i in active):
+        raise UpgradeRejected("已是当前安装版本")
+    current = active[0]
+    copy = session.get(skill_models.Skill, current.skill_id)
+
+    files = storage.version_files(session, version.id)
+    revision = skill_storage.save_revision(
+        session, actor_user_id=actor_user_id, skill_id=copy.id, files=files,
+        display_version=f"共享 {version.display_version}")
+    # 草稿同步为新版本内容：副本跟随共享版本（自定内容走复制修改）
+    from app.modules.skills import crud as skill_crud
+    skill_crud.save_draft(session, actor_user_id=actor_user_id,
+                          skill_id=copy.id, files=files)
+    copy.source_repository_version_id = version.id
+    for stale in active:
+        storage.mark_installation_superseded(session, stale.id)
+    installation = storage.record_installation(
+        session, user_id=actor_user_id, version=version, skill_id=copy.id)
+    return {
+        "skill_id": copy.id,
+        "name": copy.name,
+        "revision_no": revision.revision_no,
+        "installation_id": installation.id,
+        "repository_skill_id": skill.id,
+        "version_id": version.id,
+        "version_no": version.version_no,
+        "content_hash": version.content_hash,
+        "previous_version_id": current.repository_version_id,
+        "previous_content_hash": current.content_hash,
     }
 
 

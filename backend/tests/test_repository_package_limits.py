@@ -121,10 +121,11 @@ def test_no_archive_import_surface():
             if "POST" in methods:
                 repository_posts.add(path)
     assert upload_routes == []
-    # 仓库 POST 只有 JSON 上传与无请求体动作（安装/状态/推荐指针）
+    # 仓库 POST 只有 JSON 上传与无请求体动作（安装/升级/状态/推荐指针）
     assert repository_posts == {
         "/api/user/repository/upload",
         "/api/user/repository/versions/{version_id}/install",
+        "/api/user/repository/versions/{version_id}/upgrade",
         "/api/admin/repository/versions/{version_id}/status",
         "/api/admin/repository/skills/{skill_id}/recommended",
     }

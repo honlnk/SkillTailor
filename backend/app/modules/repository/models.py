@@ -167,13 +167,15 @@ class Installation(Base):
         String(36), ForeignKey("skills.id", ondelete="SET NULL"), nullable=True)
     """安装时固定的共享版本内容哈希。"""
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    """installed/removed：removed 保留历史（副本删除时由服务层标记）。"""
+    """installed/superseded/removed：superseded=升级到其它版本（P08-09），
+    removed=副本删除；两种状态都保留事实行与历史。"""
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     installed_at: Mapped[dt.datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now())
 
     __table_args__ = (
-        CheckConstraint("status IN ('installed', 'removed')",
-                        name="ck_installations_status"),
+        CheckConstraint(
+            "status IN ('installed', 'superseded', 'removed')",
+            name="ck_installations_status"),
         Index("ix_installations_user_skill", "user_id", "repository_skill_id"),
     )

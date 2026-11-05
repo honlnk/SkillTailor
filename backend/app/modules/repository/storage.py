@@ -232,6 +232,19 @@ def mark_installation_removed(session: Session,
     return installation
 
 
+def mark_installation_superseded(session: Session,
+                                 installation_id: str) -> models.Installation:
+    """升级到其它版本时标记 superseded（P08-09）：事实行与历史保留。"""
+    installation = session.get(models.Installation, installation_id)
+    if installation is None:
+        raise NotFoundError("安装记录不存在")
+    if installation.status == "superseded":
+        return installation  # 幂等
+    installation.status = "superseded"
+    session.flush()
+    return installation
+
+
 def version_files(session: Session, version_id: str) -> dict[str, str]:
     """版本文件副本全集（路径 -> 内容）；下载/安装复制用（P08-08）。"""
     return {

@@ -11,6 +11,7 @@ import type {
   RepositoryCompatibilityReport,
   RepositoryInstallResult,
   RepositorySkillView,
+  RepositoryUpgradeResult,
   RepositoryVersionDetail,
   RepositoryVersionDownload,
   RunStatus,
@@ -340,6 +341,15 @@ export class UserApi {
    */
   installRepositoryVersion(versionId: string): Promise<RepositoryInstallResult> {
     return this.api.post(`/api/user/repository/versions/${versionId}/install`, {})
+  }
+
+  /**
+   * 升级已有安装到目标已发布版本（P08-09）：同一份副本追加新修订——旧运行
+   * 和等待中的问题用自带快照不受影响，新运行用新修订；可来回切换版本；
+   * 废弃版本阻止升级；安装历史追加可查。
+   */
+  upgradeRepositoryVersion(versionId: string): Promise<RepositoryUpgradeResult> {
+    return this.api.post(`/api/user/repository/versions/${versionId}/upgrade`, {})
   }
 
   /**

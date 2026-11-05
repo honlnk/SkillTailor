@@ -448,6 +448,14 @@ export interface RepositoryVersionItem {
   created_at: string
 }
 
+/** 本人当前生效安装（P08-09 升级入口数据源）；无则 null。 */
+export interface RepositoryMyInstallation {
+  installation_id: string
+  skill_id: string
+  version_id: string
+  content_hash: string
+}
+
 /** 共享技能列表行 / 详情（P08-07）：他人只见已发布版本，无已发布版本
  * 的技能整体不可见（403），不存在 404。 */
 export interface RepositorySkillView {
@@ -459,6 +467,7 @@ export interface RepositorySkillView {
   published_count: number
   latest_published: number | null
   versions: RepositoryVersionItem[]
+  my_installation: RepositoryMyInstallation | null
 }
 
 /** 共享版本详情（P08-07）：输入 Schema、依赖、示例与文件清单——安装前
@@ -513,4 +522,11 @@ export interface RepositoryInstallResult {
   version_id: string
   version_no: number
   content_hash: string
+}
+
+/** 升级结果（P08-09）：同一份副本追加新修订并移动当前指针；旧运行用
+ * 自带快照不受影响；旧安装事实行标 superseded（历史可查）。 */
+export interface RepositoryUpgradeResult extends RepositoryInstallResult {
+  previous_version_id: string
+  previous_content_hash: string
 }

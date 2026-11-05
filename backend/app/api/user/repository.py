@@ -81,10 +81,23 @@ async def install_repository_version(
     user: models.User = Depends(require_user_session),
 ) -> dict:
     """安装已发布版本为个人副本（P08-08）：来源指针与内容哈希可追踪、
-    安装事实行落库；安装不增加业务权限。已装其它版本时指引走升级
-    （P08-09）。"""
+    安装事实行落库；安装不增加业务权限。已装其它版本时指引走升级。"""
     with session_scope() as session:
         return service.install_version(
+            session, actor_user_id=user.id, version_id=version_id)
+
+
+@router.post("/repository/versions/{version_id}/upgrade")
+async def upgrade_repository_version(
+    version_id: str,
+    user: models.User = Depends(require_user_session),
+) -> dict:
+    """升级已有安装到目标已发布版本（P08-09，用户主动选择）：同一份个人
+    副本追加新修订并移动当前指针——旧运行和等待中的问题用自带快照不受
+    影响，新运行用新修订；旧安装事实行标 superseded（历史可查）。废弃
+    版本阻止升级；未安装指引先安装。"""
+    with session_scope() as session:
+        return service.upgrade_version(
             session, actor_user_id=user.id, version_id=version_id)
 
 
