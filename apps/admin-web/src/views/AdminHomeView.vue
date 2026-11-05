@@ -48,6 +48,9 @@ async function logout() {
     <p class="admin-home__nav">
       <RouterLink :to="{ name: 'admin-providers' }">Provider 管理与用量费用 →</RouterLink>
     </p>
+    <p class="admin-home__nav">
+      <RouterLink :to="{ name: 'admin-repository' }">共享仓库版本管理 →</RouterLink>
+    </p>
     <section class="admin-home__panel">
       <h2 class="admin-home__section">用户列表（GET /api/admin/users）</h2>
       <p v-if="loading" class="admin-home__hint">加载中…</p>

@@ -17,6 +17,8 @@
 
 from __future__ import annotations
 
+import json
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -25,6 +27,7 @@ from app.infrastructure.errors import (
     PermissionDeniedError,
     ValidationAppError,
 )
+from app.modules.identity import models as identity_models
 from app.modules.ownership import ensure_owned
 from app.modules.repository import models, screening, storage
 from app.modules.skills import inspection as skill_inspection
@@ -102,3 +105,110 @@ def upload_from_revision(
         session, skill=target, files=files, uploaded_by=actor_user_id,
         display_version=display_version, source_revision_id=revision.id,
         scan_flags=screening.findings_payload(flags) or None)
+
+
+# ---------------------------------------------------------------- 管理端视图
+
+
+def _user_names(session, user_ids: set[str]) -> dict[str, str]:
+    if not user_ids:
+        return {}
+    rows = session.execute(
+        select(identity_models.User.id, identity_models.User.display_name)
+        .where(identity_models.User.id.in_(user_ids))).all()
+    return {uid: name for uid, name in rows}
+
+
+def _version_payload(version: models.RepositoryVersion,
+                     names: dict[str, str]) -> dict:
+    return {
+        "version_id": version.id,
+        "version_no": version.version_no,
+        "display_version": version.display_version,
+        "status": version.status,
+        "status_note": version.status_note,
+        "content_hash": version.content_hash,
+        "protocol_version": version.protocol_version,
+        "workflow_id": version.workflow_id,
+        "file_count": version.file_count,
+        "total_bytes": version.total_bytes,
+        "uploaded_by": version.uploaded_by,
+        "uploaded_by_name": names.get(version.uploaded_by),
+        "scan_flags": (json.loads(version.scan_flags)
+                       if version.scan_flags else []),
+        "created_at": version.created_at.isoformat(),
+    }
+
+
+def admin_list_skills(session: Session) -> list[dict]:
+    """管理端共享技能清单：技能 + 全部版本（校验/发布/废弃/推荐的数据源）。
+
+    全量视图——含未发布/草稿/废弃版本与筛查标记（普通用户视图在 P08-07
+    另行过滤）。
+    """
+    skills = list(session.execute(
+        select(models.RepositorySkill)
+        .order_by(models.RepositorySkill.created_at.desc())).scalars())
+    if not skills:
+        return []
+    versions = list(session.execute(
+        select(models.RepositoryVersion)
+        .where(models.RepositoryVersion.repository_skill_id.in_(
+            [s.id for s in skills]))
+        .order_by(models.RepositoryVersion.version_no.desc())).scalars())
+    names = _user_names(session, (
+        {s.created_by for s in skills} | {v.uploaded_by for v in versions}))
+    by_skill: dict[str, list[models.RepositoryVersion]] = {}
+    for version in versions:
+        by_skill.setdefault(version.repository_skill_id, []).append(version)
+    return [{
+        "repository_skill_id": skill.id,
+        "name": skill.name,
+        "summary": skill.summary,
+        "created_by": skill.created_by,
+        "created_by_name": names.get(skill.created_by),
+        "recommended_version_id": skill.recommended_version_id,
+        "created_at": skill.created_at.isoformat(),
+        "versions": [_version_payload(v, names)
+                     for v in by_skill.get(skill.id, [])],
+    } for skill in skills]
+
+
+def admin_version_detail(session: Session, *, version_id: str) -> dict:
+    """管理端版本详情：元数据 + 状态流转记录 + 筛查标记 + 文件清单。"""
+    version = storage.get_version(session, version_id)
+    skill = storage.get_skill(session, version.repository_skill_id)
+    names = _user_names(session, {version.uploaded_by, skill.created_by})
+    payload = _version_payload(version, names)
+    payload["repository_skill_id"] = skill.id
+    payload["repository_skill_name"] = skill.name
+    payload["is_recommended"] = skill.recommended_version_id == version.id
+    payload["files"] = [
+        {"path": row.path, "bytes": row.bytes}
+        for row in session.execute(
+            select(models.RepositoryFile.path, models.RepositoryFile.bytes)
+            .where(models.RepositoryFile.version_id == version.id)
+            .order_by(models.RepositoryFile.path)).all()]
+    return payload
+
+
+def admin_read_version_file(session: Session, *, version_id: str,
+                            path: str) -> str:
+    """管理端读取版本内单个文件（校验用：说明/配置/示例同权）。
+
+    白名单外路径与不存在路径同样 404，不提供探测通道（与个人技能读取
+    同语义）。
+    """
+    storage.get_version(session, version_id)  # 404 校验
+    try:
+        normalized = skill_storage.check_path(path)
+    except skill_storage.SkillFileRejected:
+        raise NotFoundError("文件不存在") from None
+    content = session.execute(
+        select(models.RepositoryFile.content)
+        .where(models.RepositoryFile.version_id == version_id,
+               models.RepositoryFile.path == normalized)
+    ).scalar_one_or_none()
+    if content is None:
+        raise NotFoundError("文件不存在")
+    return content
