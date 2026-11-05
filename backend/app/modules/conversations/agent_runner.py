@@ -561,6 +561,12 @@ def start_conversation_run(saver, session: Session, run_id: str) -> dict:
             "kind": run.kind, "conversation_id": run.conversation_id})
 
     if values:  # 中途崩溃（interrupt 尚未记录）：从 checkpoint 续跑
+        # P10-02（A16）：接管续跑是新执行时段——原进程死亡到租约失效的
+        # 等待不计入执行预算（与 P05-07 恢复时段同语义）。租约取
+        # max(worker_lease_seconds, 预算+60)，不重置则接管必然超预算，
+        # 强杀恢复必然 time_limit_exceeded（实测踩中：接管任务成功、
+        # 运行失败 time_limit）。
+        _reset_segment_clock(app, config)
         app.invoke(None, config)
     else:
         app.invoke(_initial_state(session, run, actor), config)
@@ -568,11 +574,12 @@ def start_conversation_run(saver, session: Session, run_id: str) -> dict:
 
 
 def _reset_segment_clock(app, config) -> None:
-    """恢复时段重置耗时预算起点（P05-07）。
+    """恢复时段重置耗时预算起点（P05-07；P10-02 扩展到崩溃接管续跑）。
 
     started_monotonic 随状态跨 waiting_user 持久化——等待用户回答的时钟
     时间不计入执行预算，否则用户回答稍晚，恢复即在节点边界触发
-    time_limit_exceeded。预算按执行时段计：初次执行一段、每次恢复一段。
+    time_limit_exceeded。预算按执行时段计：初次执行一段、每次恢复一段
+    （强杀接管续跑同属新时段，死亡等待不占预算）。
     """
     app.update_state(config, {"started_monotonic": time.monotonic()})
 

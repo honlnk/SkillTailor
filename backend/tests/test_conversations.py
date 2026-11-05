@@ -1026,6 +1026,72 @@ def test_resume_budget_excludes_user_wait_time(env, saver, monkeypatch):
                for e in _events(session, run.id))
 
 
+def test_takeover_resume_budget_excludes_dead_window(env, saver, monkeypatch):
+    """运行中 Worker 死亡：接管续跑是新执行时段，死亡等待不计预算（P10-02/A16）。
+
+    租约 = max(worker_lease_seconds, 预算+60) ≥ 预算。若接管续跑不重置
+    started_monotonic，原进程死亡到租约失效的等待必然耗尽预算，恢复即在
+    节点边界触发 time_limit_exceeded——强杀接管沦为必败（实测踩中：
+    接管任务成功、运行失败 time_limit）。预算收缩到 2s：第一段在工具
+    节点后崩溃（异常逃逸 → 任务回队列），死亡窗口 3s 后由新"Worker"
+    领取，必须照常续跑完成且不重复执行。
+    """
+    from app.modules.agent import loop as agent_loop
+    from app.modules.agent.loop import AgentLimits
+
+    monkeypatch.setattr(agent_loop, "AgentLimits",
+                        lambda: AgentLimits(total_budget_seconds=2.0))
+    session, user = env["session"], env["user"]
+    calls: list[int] = []
+
+    def crashing_factory(*, actor, run, tools):
+        def chat(messages):
+            calls.append(1)
+            if len(calls) == 1:
+                return AgentTurnResult(ok=True, content="", tool_calls=[
+                    ToolCallAggregated(id="q1", name="query_database",
+                                       arguments=json.dumps(
+                                           {"resource": "orders", "query": {}}))])
+            raise RuntimeError("模拟进程强杀：第二轮模型调用中途死亡")
+        return chat
+
+    monkeypatch.setattr(agent_runner, "chat_factory", crashing_factory)
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="查询订单")
+    run_id = result["run_id"]
+    outcome = run_worker_once(saver, "worker-killed")  # 第一段：中途异常逃逸
+    assert outcome["status"] == "error"
+    assert outcome["disposition"] == "requeued"  # 任务可被接管
+    session.commit()
+    session.expire_all()
+    assert _run(session, run_id).status == "running"  # 未收敛，等待接管
+
+    time.sleep(3.0)  # 模拟死亡到租约失效的窗口：超过 2s 预算
+
+    resumed: list[list[dict]] = []
+
+    def takeover_factory(*, actor, run, tools):
+        def chat(messages):
+            resumed.append(list(messages))
+            return AgentTurnResult(ok=True, content="订单已就绪。")
+        return chat
+
+    monkeypatch.setattr(agent_runner, "chat_factory", takeover_factory)
+    _drain_jobs(saver, session)  # 接管 Worker 领取（attempt 2）续跑
+
+    run = _run(session, run_id)
+    assert run.status == "succeeded"  # 接管时段重置预算起点，不因死亡窗口超时
+    assert run.output == {"answer": "订单已就绪。"}
+    assert len(calls) == 2  # 崩溃段两轮：工具决策 + 死亡轮，接管不重跑
+    assert len(resumed) == 1  # 接管段只补一轮模型调用
+    assert any(m.get("role") == "tool" for m in resumed[0])  # 从工具结果后续跑
+    events = _events(session, run_id)
+    seqs = [e.sequence for e in events]
+    assert len(seqs) == len(set(seqs))  # 事件不重复
+    assert sum(1 for e in events if e.event_type == "run_started") == 1
+
+
 
 def test_reconcile_backfills_missing_run_finished(env, saver, monkeypatch):
     """强杀窗口补账（P05 验收）：终态运行缺 run_finished 时 Worker 对账回填。
