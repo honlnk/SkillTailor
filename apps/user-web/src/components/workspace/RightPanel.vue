@@ -314,11 +314,21 @@ watch(() => [chat.activeSkillId, defSource.value], ([skillId, source], prev) => 
   void loadDefinition(skillId)
 })
 
-/** 无摘要时的名称兜底：从会话成果事件取。 */
+/**
+ * 无摘要时的名称兜底：会话成果事件 → 已见技能名。
+ *
+ * 用「使用」引用一个已有技能时不产生成果事件，只有技能摘要可读；摘要未到达
+ * （或加载失败）时标题会退化成「技能」占位。chat.skillNames 记着引用与工具
+ * 调用里出现过的名称，作为最后一级兜底。
+ */
 const artifactName = computed(() => {
   if (summary.value) return summary.value.name
   const all = Object.values(chat.artifactsByRun).flat()
-  return all.find((a) => a.skill_id === chat.activeSkillId)?.name ?? '技能'
+  const skillId = chat.activeSkillId
+  const fromArtifact = all.find((a) => a.skill_id === skillId)?.name
+  if (fromArtifact) return fromArtifact
+  if (skillId !== null && chat.skillNames[skillId]) return chat.skillNames[skillId]
+  return '技能'
 })
 
 const hasDraft = computed(() => summary.value?.has_draft === true)

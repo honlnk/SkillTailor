@@ -613,6 +613,10 @@ onBeforeUnmount(stopPolling)
   font-weight: 600;
   color: var(--text);
   margin: 0;
+  /* 技能快照名可含无断点长串：限制宽度并允许任意位置折行，避免撑破容器被裁。 */
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .runs-main__badge {
   font-size: 12px;

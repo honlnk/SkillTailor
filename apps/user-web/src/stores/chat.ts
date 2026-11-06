@@ -147,6 +147,15 @@ export const useChatStore = defineStore('chat-workspace', () => {
     return byRun
   })
 
+  /**
+   * 会话内出现过的技能名（技能 ID → 名称）。
+   *
+   * 工作区标题原来只认「技能成果事件」与技能摘要，而用「使用」引用一个已有技能
+   * 时既不产生 skill_updated，也没有摘要可读，标题就退化成一个「技能」占位。
+   * 这里记下引用与工具调用里出现过的名称，作为标题的最后兜底。
+   */
+  const skillNames = reactive<Record<string, string>>({})
+
   /** 会话内校验结果（P07-03 校验标签）：按发生时间正序，最新在末尾。 */
   const checkResults = computed<SkillCheckResult[]>(() => {
     const rows: Array<SkillCheckResult & { at: string }> = []
@@ -172,6 +181,17 @@ export const useChatStore = defineStore('chat-workspace', () => {
   function openSkillWorkspace(skillId: string): void {
     activeSkillId.value = skillId
     workspaceOpen.value = true
+  }
+
+  /**
+   * 预选引用即选中（技能页「使用/对话修改」）：记下名称并设为当前技能。
+   *
+   * 不展开工作区——用户此行的目的是在输入区补充诉求，不是审阅技能。但标题与
+   * 内容要能立刻对上他刚点的那个技能，避免发送前显示「技能」占位。
+   */
+  function preselectSkill(skillId: string, name: string): void {
+    if (name) skillNames[skillId] = name
+    activeSkillId.value = skillId
   }
 
   /**
@@ -315,6 +335,7 @@ export const useChatStore = defineStore('chat-workspace', () => {
     // 用户关闭的面板状态；每会话只自动展开一次，后续修改只更新内容。
     if (envelope.type === 'skill_updated' && !hydrating) {
       const payload = envelope.payload as unknown as SkillUpdatedEventPayload
+      if (payload.skill_id && payload.name) skillNames[payload.skill_id] = payload.name
       if (!artifactAutoOpened && payload.skill_id) {
         artifactAutoOpened = true
         activeSkillId.value = payload.skill_id
@@ -323,6 +344,8 @@ export const useChatStore = defineStore('chat-workspace', () => {
         activeSkillId.value = payload.skill_id // 面板未选中时跟随最新成果
       }
     }
+    // 引用已有技能运行时，事件里只有工具调用（没有 skill_updated）：
+    // 名称与选中在 sendMessage 里就已写入，这里不再重复处理。
     if (envelope.type === 'run_finished') {
       const status = (envelope.payload as { status?: RunStatus }).status ?? 'succeeded'
       outcomeByRun[runId] = { status }
@@ -454,17 +477,47 @@ export const useChatStore = defineStore('chat-workspace', () => {
   }
 
   // ---- 写入 ------------------------------------------------------------
+  /** 首条消息建会话的进行中请求：双击/连按 Enter 时共用同一行，不重复建。 */
+  let conversationPending: Promise<string | null> | null = null
+
   async function sendMessage(content: string): Promise<boolean> {
-    const conversationId = activeId.value
-    if (conversationId === null || composerState.value !== 'idle' || sending.value) return false
+    if (composerState.value !== 'idle' || sending.value) return false
+    // 标记必须在任何 await 之前置位：「新对话」首条消息要先建会话（一次网络
+    // 往返），若等 await 之后才置位，连点/连按 Enter 的多次调用都会穿过上面的
+    // idle 守卫，后几次被后端 409 驳回并把「任务仍在进行中」显示在已发出消息
+    // 的下方（实测踩中）。置位后所有退出路径都必须复位，否则发送按钮永久禁用
+    // ——所以整段包在同一个 try/finally 里。
     sending.value = true
     sendError.value = null
-    // 预选技能引用（P07-09）随消息文本携带：助手看到显式引用，历史自解释
-    const reference = pendingSkillRef.value
-    const outgoing = reference
-      ? `（引用技能：${reference.name} · ${reference.version_label}）\n${content}`
-      : content
     try {
+      // 「新对话」默认没有会话行：首条消息就地建会话，而不是静默吞掉
+      // （原先 activeId===null 直接 return false，按钮可点却毫无反馈）
+      if (activeId.value === null) {
+        try {
+          conversationPending ??= newConversation()
+          await conversationPending
+        } catch {
+          sendError.value = '新建对话失败，请重试'
+          return false
+        } finally {
+          conversationPending = null
+        }
+      }
+      const conversationId = activeId.value
+      if (conversationId === null) {
+        sendError.value = '新建对话失败，请重试'
+        return false
+      }
+      // 预选技能引用（P07-09）随消息文本携带：助手看到显式引用，历史自解释
+      const reference = pendingSkillRef.value
+      if (reference) {
+        // 名称先记下：引用运行不产生成果事件，工作区标题全靠这里兜底
+        skillNames[reference.skill_id] = reference.name
+        if (activeSkillId.value === null) activeSkillId.value = reference.skill_id
+      }
+      const outgoing = reference
+        ? `（引用技能：${reference.name} · ${reference.version_label}）\n${content}`
+        : content
       const submitted = await userApi.submitMessage(conversationId, outgoing)
       if (reference) pendingSkillRef.value = null // 发送成功即消耗
       // 用户消息与 active_run 已同事务落库：重取快照回显（不留本地乐观副本）
@@ -601,8 +654,10 @@ export const useChatStore = defineStore('chat-workspace', () => {
     questionHistoryOf,
     activeSkillId,
     artifactsByRun,
+    skillNames,
     checkResults,
     openSkillWorkspace,
+    preselectSkill,
     pickLatestArtifact,
     closeStream,
   }

@@ -84,6 +84,23 @@ interface DetailRow {
   tool?: boolean
 }
 
+/**
+ * 把后端错误文本收敛成用户能读的一句原因。
+ *
+ * Worker 落库的 detail 是 `str(exc)`，异常类包装形如
+ * `ModelEntryError('该配置修订未保存 API Key')`；原样渲染等于把 Python 类名
+ * 甩给用户。剥掉 `XxxError('…')` 外壳，取出引号内文本；认不出的形态原样返回，
+ * 不猜、不改写后端给的业务原因。
+ */
+function humanReason(value: unknown): string | null {
+  if (value === null || value === undefined) return null
+  const text = String(value).trim()
+  if (text === '') return null
+  const wrapped = /^[A-Za-z_][\w.]*(?:Error|Exception)\(\s*(['"])([\s\S]*)\1\s*\)$/.exec(text)
+  if (wrapped) return wrapped[2].trim() || text
+  return text
+}
+
 const details = computed<DetailRow[]>(() => {
   const rows: DetailRow[] = []
   for (const event of props.events) {
@@ -116,9 +133,14 @@ const details = computed<DetailRow[]>(() => {
         rows.push({ key: event.event_id, text: '问题已回答，继续执行', state: 'ok' })
         break
       case 'error': {
+        // 后端 error 事件带 code 与 detail（可读原因，如「该配置修订未保存 API
+        // Key」）。只显示 code 时用户看到 worker_job_failed 这类技术串，看不出
+        // 该做什么；但 worker 的 detail 是 str(exc) 形如 ModelEntryError('…')，
+        // 直接显示又会把 Python 类名甩给用户——剥掉包装只留原因。
+        // 原始 code 留在 title 里供排查（同工具行 hint）。
         const code = String(payload.code ?? 'error')
-        const message = payload.message ? `：${String(payload.message)}` : ''
-        rows.push({ key: event.event_id, text: `${code}${message}`, state: 'fail' })
+        const reason = humanReason(payload.detail ?? payload.message)
+        rows.push({ key: event.event_id, text: reason ?? code, hint: code, state: 'fail' })
         break
       }
       case 'run_finished':

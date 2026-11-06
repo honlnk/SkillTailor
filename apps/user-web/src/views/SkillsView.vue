@@ -196,6 +196,9 @@ function preselectInConversation(item: SkillListItem, mode: 'formal' | 'draft'):
     revision_no: mode === 'formal' ? item.current_revision_no : null,
     version_label: skillVersionLabel(mode, item.current_revision_no),
   }
+  // 预选即选中：工作区标题与内容在发送前就应显示这个技能，而不是「技能」占位
+  // （用户在这里明确选了一个技能，标题还写泛称等于不给反馈）。
+  chat.preselectSkill(item.skill_id, item.name)
   // 保持当前会话（activeId 不变；URL 带上 id 便于刷新恢复）
   void router.push(
     chat.activeId !== null
@@ -710,6 +713,11 @@ function navTarget(event: Event): void {
   font-weight: 600;
   color: var(--text);
   margin: 0;
+  /* 技能名可到 200 字符，且可能是 190 个无断点字符。不设上限时标题的
+     min-content 宽度会把整行撑到 2500px，被容器裁掉且无法滚动看到。 */
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .skills-main__state {
   font-size: 12px;

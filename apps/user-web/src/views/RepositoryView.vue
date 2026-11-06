@@ -757,6 +757,10 @@ watch(
   font-weight: 600;
   color: var(--text);
   margin: 0;
+  /* 仓库技能名同样允许到 200 字符：限制宽度并允许任意位置折行。 */
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .repo-main__meta {
   font-size: 13px;
