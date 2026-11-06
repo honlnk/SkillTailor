@@ -25,6 +25,10 @@
 - pinned 持久化（P10-04/A12）：首个执行时段把固定模型配置快照存
   runs.model_pinned，回答恢复/崩溃接管/子运行唤醒重建工厂复用同一快照
   ——指针中途切换（新修订/新价格）只影响新任务，在途任务不中途换配置。
+- 工具过程事件（P10-05）：对话内每个工具调用发布 tool_started/tool_completed
+  （业务名 + 输入/结果摘要），过程行据事件展示逐次动作——与技能子运行的
+  同名事件语义一致（后者经 tool_started 关联 child_run_id）。重放幂等：
+  按 (run, call_id) 查重，崩溃重跑不产生重复过程行。
 - 已知取舍：多工具并行 ask_user 一次产生多个待回答问题不在本期范围（工具说明
   已约束一次只问一件事）；计量 step_ref=agent-round-N 以单次任务执行为周期计数，
   start/resume 任务的轮次各自从 1 起，task_ref=run_id 保证计量行归属不混淆。
@@ -65,6 +69,7 @@ from app.modules.agent.skill_tools import (
 )
 from app.modules.agent.tools import (
     ASK_TOOL,
+    DEFAULT_DATASOURCE,
     QUERY_TOOL,
     RUN_WORKFLOW_TOOL,
     build_system_prompt,
@@ -74,6 +79,7 @@ from app.modules.agent.tools import (
     make_query_executor,
     make_run_workflow_executor,
 )
+from app.modules.tools.data_catalog import get_resource
 from app.modules.conversations.models import Conversation, ConversationMessage
 from app.modules.models.model_entry import (
     CallContext,
@@ -308,17 +314,23 @@ def _build_app(saver, *, run: Run, actor: ActorScope):
     return build_agent_graph(
         chat=chat,
         tool_executors={
-            QUERY_TOOL: make_query_executor(actor),
+            QUERY_TOOL: _with_tool_events(run.id, make_query_executor(actor)),
             ASK_TOOL: make_ask_user_executor(),  # 执行器零数据库副作用
-            RUN_WORKFLOW_TOOL: make_run_workflow_executor(  # P06-10 幂等子运行
+            # P06-10 幂等子运行；停泊事件由 _emit_child_started 发布，不重复包装
+            RUN_WORKFLOW_TOOL: make_run_workflow_executor(
                 actor, parent_run_id=run.id, conversation_id=run.conversation_id),
-            VALIDATE_TOOL: make_validate_workflow_executor(  # P07-01/02/03
-                actor, guard, emit_run_id=run.id),
-            MANAGE_TOOL: make_manage_workflows_executor(  # P07-01/02/03
-                actor, guard, emit_run_id=run.id),
-            BROWSE_TOOL: make_browse_repository_executor(actor),  # P08-10
-            INSTALL_TOOL: make_install_skill_executor(actor),  # P08-10
-            UPLOAD_TOOL: make_upload_skill_executor(actor),  # P08-10
+            VALIDATE_TOOL: _with_tool_events(  # P07-01/02/03
+                run.id,
+                make_validate_workflow_executor(actor, guard, emit_run_id=run.id)),
+            MANAGE_TOOL: _with_tool_events(  # P07-01/02/03
+                run.id,
+                make_manage_workflows_executor(actor, guard, emit_run_id=run.id)),
+            BROWSE_TOOL: _with_tool_events(  # P08-10
+                run.id, make_browse_repository_executor(actor)),
+            INSTALL_TOOL: _with_tool_events(  # P08-10
+                run.id, make_install_skill_executor(actor)),
+            UPLOAD_TOOL: _with_tool_events(  # P08-10
+                run.id, make_upload_skill_executor(actor)),
         },
         saver=saver,
         cancel_check=lambda: _cancel_requested(run.id),  # P05-07 节点边界
@@ -436,6 +448,134 @@ def _consume_finished(run_id: str, values: dict) -> dict:
     finally:
         session.close()
     return {"run_id": run_id, "status": "failed", "error": {"code": code}}
+
+
+# ---------------------------------------------------------------- 工具过程事件
+
+#: 工具技术名 → 过程行业务名（与前端 ProcessGroup.TOOL_LABELS 同口径）。
+_TOOL_LABELS = {
+    QUERY_TOOL: "查询数据",
+    ASK_TOOL: "向你提问",
+    RUN_WORKFLOW_TOOL: "运行技能",
+    VALIDATE_TOOL: "校验流程",
+    MANAGE_TOOL: "制作技能",
+    BROWSE_TOOL: "浏览技能仓库",
+    INSTALL_TOOL: "安装技能",
+    UPLOAD_TOOL: "共享技能",
+}
+
+
+def _tool_label(name: str, arguments: str) -> str:
+    """过程行业务名：查询类带上资源中文名（如“查询销售订单”）。"""
+    if name == QUERY_TOOL:
+        try:
+            args = json.loads(arguments or "{}")
+        except json.JSONDecodeError:
+            args = {}
+        resource = str(args.get("resource") or "") if isinstance(args, dict) else ""
+        spec = get_resource(DEFAULT_DATASOURCE, resource) if resource else None
+        return f"查询{spec.title}" if spec else "查询数据"
+    return _TOOL_LABELS.get(name, name)
+
+
+def _tool_input_summary(name: str, arguments: str) -> str | None:
+    """入参摘要（只取业务可读项，不含表名/连接串/凭据）。"""
+    try:
+        args = json.loads(arguments or "{}")
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(args, dict):
+        return None
+    if name == ASK_TOOL:
+        question = str(args.get("question") or "").strip()
+        return question[:40] + "…" if len(question) > 40 else (question or None)
+    if name == RUN_WORKFLOW_TOOL:
+        return str(args.get("skill_id") or "")[:8] or None
+    if name == MANAGE_TOOL:
+        action = str(args.get("action") or "")
+        return {"create": "新建", "save_draft": "保存草稿",
+                "save_revision": "保存修订"}.get(action, action or None)
+    if name == VALIDATE_TOOL:
+        return "流程文件集"
+    return str(args.get("action") or "") or None
+
+
+def _tool_result_summary(name: str, content: str, *, failed: bool) -> str:
+    """结果摘要（过程行短句，如效果图“查询订单 · 返回 1 条”）。"""
+    if name == QUERY_TOOL:
+        if failed:
+            return "查询失败"
+        try:
+            body = json.loads(content or "{}")
+        except json.JSONDecodeError:
+            return "查询完成"
+        if body.get("error"):
+            return "查询失败"
+        rows = body.get("data")
+        count = len(rows) if isinstance(rows, list) else 0
+        return f"返回 {count} 条" if count else "无结果"
+    if name == VALIDATE_TOOL and not failed:
+        try:
+            body = json.loads(content or "{}")
+        except json.JSONDecodeError:
+            return "校验完成"
+        if body.get("valid") is True:
+            return "校验通过"
+        issues = body.get("issues")
+        return f"{len(issues)} 个问题" if isinstance(issues, list) and issues else "校验未通过"
+    if name == MANAGE_TOOL and not failed:
+        try:
+            body = json.loads(content or "{}")
+        except json.JSONDecodeError:
+            return "已提交"
+        if body.get("error"):
+            return "未提交"
+        revision_no = body.get("revision_no")
+        return f"修订 {revision_no}" if revision_no is not None else "已保存"
+    return "失败" if failed else "完成"
+
+
+def _with_tool_events(run_id: str, executor):
+    """给工具执行器包一层过程事件（P10-05）：调用前后各发一条。
+
+    幂等：按 (run, call_id) 查重，崩溃重放/节点重跑不产生重复过程行。
+    ask_user 与 run_workflow 不包装——前者由 user_question 事件表达等待，
+    后者由 _emit_child_started 发布关联子运行的 tool_started。
+    """
+
+    def wrapper(name: str, arguments: str, call_id: str = "") -> str:
+        label = _tool_label(name, arguments)
+        input_summary = _tool_input_summary(name, arguments)
+        if not event_exists(run_id, "tool_started", call_id=call_id):
+            emit_event(run_id, "tool_started", run_id=run_id, payload={
+                "tool": name, "label": label, "call_id": call_id,
+                **({"input_summary": input_summary} if input_summary else {}),
+            })
+        try:
+            content = executor(name, arguments, call_id)
+        except Exception:  # 异常逃逸：补失败事件后按原语义抛出（循环侧照常收敛）
+            if not event_exists(run_id, "tool_completed", call_id=call_id):
+                emit_event(run_id, "tool_completed", run_id=run_id, payload={
+                    "tool": name, "label": label, "call_id": call_id,
+                    "status": "failed", "result_summary": "失败",
+                })
+            raise
+        failed = False
+        try:
+            body = json.loads(content or "{}")
+            failed = isinstance(body, dict) and bool(body.get("error"))
+        except json.JSONDecodeError:
+            failed = True
+        if not event_exists(run_id, "tool_completed", call_id=call_id):
+            emit_event(run_id, "tool_completed", run_id=run_id, payload={
+                "tool": name, "label": label, "call_id": call_id,
+                "status": "failed" if failed else "ok",
+                "result_summary": _tool_result_summary(
+                    name, content, failed=failed),
+            })
+        return content
+
+    return wrapper
 
 
 def _emit_child_started(run_id: str, payload: dict) -> None:

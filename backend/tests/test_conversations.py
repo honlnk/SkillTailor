@@ -811,6 +811,96 @@ def test_worker_job_exhaustion_converges_orphaned_run(env, saver, monkeypatch):
     assert second["run_id"] != run_id
 
 
+# ---------------------------------------------------------------- 过程事件（P10-05）
+
+
+def test_tool_calls_emit_process_events(env, saver, monkeypatch):
+    """对话内工具调用发布 tool_started/tool_completed，过程行有业务摘要。
+
+    效果图过程行为“查询订单 · 返回 1 条”——此前对话运行只发 run_started/
+    run_finished，过程组展开后是空的。事件与技能子运行同名同义；重放按
+    (run, call_id) 幂等，不产生重复过程行。
+    """
+    session, user = env["session"], env["user"]
+    # 测试用户授权客户 1/3（30 号订单属客户 27，越权压空）；取授权内客户 1 得 1 行
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="q1", name="query_database", arguments=json.dumps({
+                "resource": "customers", "filters": [
+                    {"field": "id", "op": "eq", "value": 1}], "limit": 1}))]),
+        AgentTurnResult(ok=True, content="客户 1 已查到。"),
+    ]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="查客户 1")
+    _drain_jobs(saver, session)
+
+    run = _run(session, result["run_id"])
+    assert run.status == "succeeded"
+    events = _events(session, run.id)
+    started = [e for e in events if e.event_type == "tool_started"]
+    completed = [e for e in events if e.event_type == "tool_completed"]
+    assert len(started) == 1 and len(completed) == 1
+    # 业务名带资源中文名；摘要为“返回 N 条”（真实查询经 DB2Rest）
+    assert started[0].payload["label"] == "查询客户"
+    assert started[0].payload["call_id"] == "q1"
+    assert started[0].payload["tool"] == "query_database"
+    assert completed[0].payload["status"] == "ok"
+    assert completed[0].payload["result_summary"] == "返回 1 条"
+    # 事件顺序：开始 → 工具开始 → 工具完成 → 收尾
+    types = [e.event_type for e in events]
+    assert types.index("tool_started") < types.index("tool_completed")
+    assert types[-1] == "run_finished"
+
+
+def test_tool_events_idempotent_on_replay(env, saver, monkeypatch):
+    """同一调用重放（接管/节点重跑）不重复发布过程事件。"""
+    session, user = env["session"], env["user"]
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="q1", name="query_database", arguments=json.dumps({
+                "resource": "orders", "limit": 1}))]),
+        AgentTurnResult(ok=True, content="完成。"),
+    ]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="查订单")
+    _drain_jobs(saver, session)
+    run_id = result["run_id"]
+
+    # 模拟重放：同一 run、同一 call_id 再走一遍包装器
+    from app.modules.conversations.agent_runner import _with_tool_events
+
+    executor = _with_tool_events(run_id, lambda name, arguments, call_id="": "{}")
+    executor("query_database", json.dumps({"resource": "orders"}), "q1")
+    session.commit()
+    session.expire_all()
+    events = _events(session, run_id)
+    assert sum(1 for e in events if e.event_type == "tool_started") == 1
+    assert sum(1 for e in events if e.event_type == "tool_completed") == 1
+
+
+def test_tool_failure_recorded_as_failed_step(env, saver, monkeypatch):
+    """工具失败（结构化错误）如实标记失败步骤，摘要不伪装成功。"""
+    session, user = env["session"], env["user"]
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="b1", name="query_database", arguments=json.dumps({
+                "resource": "no_such_resource"}))]),
+        AgentTurnResult(ok=True, content="查询资源不存在，已如实告知。"),
+    ]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="查不存在的资源")
+    _drain_jobs(saver, session)
+
+    events = _events(session, result["run_id"])
+    completed = [e for e in events if e.event_type == "tool_completed"]
+    assert len(completed) == 1
+    assert completed[0].payload["status"] == "failed"
+    assert completed[0].payload["result_summary"] == "查询失败"
+
+
 # ---------------------------------------------------------------- 停止（P05-07）
 
 
