@@ -18,6 +18,8 @@ P10-06 增量（2026-11-06）：响应式断点补齐 A22 的剩余部分。新�
 
 P10-04 增量（2026-11-05）：版本与价格变更影响面复核补齐 A12（提交 `0fa887d`，发现并修复真实缺陷——对话运行 pinned 模型配置只存闭包内存，回答恢复/崩溃接管重建工厂后回落当前指针，等待期间切换指针会中途更换在途任务的模型与价格（红测实锤：恢复第二轮实落新修订）；修复为 runs.model_pinned 随运行持久化，迁移 `c5e8b1f7a3d2`，首段固定/恢复/接管/唤醒接线 + 注入式工厂签名不变；另补仓库升级旧运行升级后执行仍用 v1 快照回归与旧运行价格不回落回归；受影响模块 86 passed）。
 
+P10-08 增量（2026-11-06）：上限配置记录与保留清理策略。六类上限（包大小 / 查询量 / 模型轮次 / 工具次数 / 超时 / 事件窗口）共 28 项集中声明于 `backend/app/infrastructure/limits.py`，执行侧全部改读同一来源（`test_executing_modules_read_the_same_source` 逐项比对，防「记录值 ≠ 执行值」漂移）；`GET /api/limits` 公布实际生效值与来源（`default`/`env`/`default(invalid)`），非法值回退并标注。**修掉一处死配置**：`QUERY_MAX_LIMIT` / `QUERY_TIMEOUT_SECONDS` 此前定义了无人读取，现分别与资源目录 `max_limit`、资源预算取更严者，超时提示改用同一 `budget_ms`（实测 limit=5000 → 生效 5、探测位 6）。新增保留清理策略 `backend/app/modules/retention.py`：事件只删终态且超过 30 天窗口的运行事件（进行中运行的事件保留，流仍需补发），修订每技能保留最近 20 个但**被运行 / 当前指针 / 共享版本来源引用的永不删除**（报告计入 `protected`）；两段默认干跑，`python -m app.retention_entry --apply` 才执行。检查：全量 `pytest` **470 passed**（新增 11 项于 `tests/test_limits_and_retention.py`）；受影响模块定向回归 54 + 52 passed。
+
 ## 6.2 首版必测项目逐项结论
 
 | 编号 | 结论 | 证据 |

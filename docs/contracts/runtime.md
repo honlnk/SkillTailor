@@ -107,3 +107,38 @@ queued → running → waiting_user → running → succeeded
 - 用户端与管理台会话分离（不同 Cookie 用途标记）；普通用户请求管理接口一律 403。
 - 工具执行携带当前用户上下文：资源授权范围、问题归属、技能归属均按 user_id 校验。
 - 终态检查在节点边界执行：取消、账号停用在恢复点重新校验。
+
+## 8. 运行上限与保留（P10-08）
+
+上限集中声明在 `backend/app/infrastructure/limits.py`，执行侧一律读同一来源；
+`GET /api/limits` 返回实际生效值与来源（`default` / `env` / `default(invalid)`），
+避免"配置存在但无人读取"。覆盖用同名环境变量，非法值回退默认并在来源上标出。
+
+| 类别 | 键 | 默认 | 单位 | 说明 |
+| --- | --- | --- | --- | --- |
+| 包大小 | `package.max_total_bytes` | 2097152 | 字节 | 全包总字节（UTF-8） |
+| 包大小 | `package.max_total_files` | 11 | 个 | 3 个固定文件 + references |
+| 包大小 | `package.max_reference_files` | 8 | 个 | `references/` 文件数 |
+| 包大小 | `package.workflow_json_max_bytes` | 1048576 | 字节 | 与校验器 `MAX_BYTES` 一致 |
+| 包大小 | `package.skill_md_max_bytes` | 65536 | 字节 | SKILL.md 单文件 |
+| 包大小 | `package.examples_json_max_bytes` / `package.reference_max_bytes` | 262144 | 字节 | 单文件 |
+| 查询量 | `query.max_limit` | 200 | 行 | 与资源目录取更严者（`QUERY_MAX_LIMIT`） |
+| 查询量 | `query.max_offset` / `query.default_limit` | 10000 / 20 | 行 | 偏移上限与缺省行数 |
+| 超时 | `query.timeout_seconds` | 10 | 秒 | 与资源预算、适配层上限取更小值（`QUERY_TIMEOUT_SECONDS`） |
+| 超时 | `query.request_timeout_cap_ms` | 8000 | 毫秒 | 单次网关请求硬上限 |
+| 模型轮次 | `agent.max_model_rounds` | 8 | 轮 | 单次运行（`AGENT_MAX_MODEL_ROUNDS`） |
+| 工具次数 | `agent.max_tool_calls` | 16 | 次 | 单次运行（`AGENT_MAX_TOOL_CALLS`） |
+| 工具次数 | `agent.max_validations_per_run` / `agent.max_submissions_per_run` | 5 / 5 | 次 | 制作循环配额（每执行段重置） |
+| 超时 | `agent.total_budget_seconds` | 300 | 秒 | 单次运行总预算，用户等待不计（`AGENT_TOTAL_BUDGET_SECONDS`） |
+| 超时 | `timeout.model_request_default_ms` / `_min_ms` / `_max_ms` | 120000 / 1000 / 600000 | 毫秒 | Provider 超时缺省与允许区间 |
+| 超时 | `timeout.worker_lease_seconds` | 60 | 秒 | 租约，实际取 `max(值, 预算+60)` |
+| 事件窗口 | `event.batch_limit` | 200 | 条 | 单次读取/SSE 补发批量（`EVENT_BATCH_LIMIT`） |
+| 事件窗口 | `event.retention_days` | 30 | 天 | 终态运行的事件保留天数（`EVENT_RETENTION_DAYS`） |
+| 事件窗口 | `event.heartbeat_seconds` / `event.poll_interval_seconds` | 15 / 0.5 | 秒 | 心跳与轮询 |
+| 保留 | `retention.keep_revisions` | 20 | 个 | 每技能保留的最近修订数（`RETENTION_KEEP_REVISIONS`） |
+
+**清理策略**（`backend/app/modules/retention.py`，命令 `python -m app.retention_entry`，默认干跑、`--apply` 才删除）：
+
+- 事件：只删**终态**（succeeded/failed/cancelled）且已结束超过窗口的运行所产生的事件；进行中、等待中的运行事件一律保留（流仍需补发）。运行行、步骤、问题、消息与 `model_calls` 不删——账目与历史结论必须留存。
+- 修订：每个技能只保留最近 N 个，更旧的删除（文件行随外键级联）。**仍被运行（`runs.skill_revision_id`）、当前指针（`skills.current_revision_id`）或共享版本来源（`repository_versions.source_revision_id`）引用的修订永不删除**，因此实际保留数可能大于 N；报告把这类计入 `protected`。
+- 两段都返回 `considered / deleted / protected` 计数，便于核对策略确实按预期取舍。
