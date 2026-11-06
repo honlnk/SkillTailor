@@ -20,6 +20,8 @@ P10-04 增量（2026-11-05）：版本与价格变更影响面复核补齐 A12�
 
 P10-08 增量（2026-11-06）：上限配置记录与保留清理策略。六类上限（包大小 / 查询量 / 模型轮次 / 工具次数 / 超时 / 事件窗口）共 28 项集中声明于 `backend/app/infrastructure/limits.py`，执行侧全部改读同一来源（`test_executing_modules_read_the_same_source` 逐项比对，防「记录值 ≠ 执行值」漂移）；`GET /api/limits` 公布实际生效值与来源（`default`/`env`/`default(invalid)`），非法值回退并标注。**修掉一处死配置**：`QUERY_MAX_LIMIT` / `QUERY_TIMEOUT_SECONDS` 此前定义了无人读取，现分别与资源目录 `max_limit`、资源预算取更严者，超时提示改用同一 `budget_ms`（实测 limit=5000 → 生效 5、探测位 6）。新增保留清理策略 `backend/app/modules/retention.py`：事件只删终态且超过 30 天窗口的运行事件（进行中运行的事件保留，流仍需补发），修订每技能保留最近 20 个但**被运行 / 当前指针 / 共享版本来源引用的永不删除**（报告计入 `protected`）；两段默认干跑，`python -m app.retention_entry --apply` 才执行。检查：全量 `pytest` **470 passed**（新增 11 项于 `tests/test_limits_and_retention.py`）；受影响模块定向回归 54 + 52 passed。
 
+P10-09 增量（2026-11-06）：CI 检查落地。新增 `scripts/Ci.ps1` 三档门禁——默认门禁要求真实 MySQL（启动前 `SELECT 1` 探活，不通即 `exit 2`，不做静默降级），跑后端全量 pytest + 迁移幂等 + 前端 typecheck/build；`-Quick` 只跑不连库的 189 项单元测试；`-WithBrowser` / `-RealModel` 为显式任务。后端按模块源码自动打 `integration` 标记（`tests/conftest.py`），实测 281 集成 / 189 单元 = 470。真实模型任务（`tests/test_real_model_task.py`）凭据只认环境变量、不读库内 Provider 配置、不回显，缺凭据时 skip 并写明缺哪几项；脚本层把「跳过」记为 `[SKIP] ... NOT a pass` 并追加提示，不允许以跳过充当通过。浏览器层（`tests/test_browser_gate.py`）校验两端 SPA 入口、`/api/health/live` 与 `/api/limits`、未登录受保护接口 401/403 而非 5xx，服务未运行时明确 skip。实测：`-Quick` exit 0；`-Quick -RealModel` 两项 SKIPPED 带原因；`-WithBrowser` 后端 475 passed + 2 skipped、迁移幂等、typecheck、build、浏览器 4 passed，exit 0。
+
 ## 6.2 首版必测项目逐项结论
 
 | 编号 | 结论 | 证据 |
