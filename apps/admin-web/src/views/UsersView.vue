@@ -372,22 +372,22 @@ onMounted(load)
   flex-direction: column;
   gap: 4px;
   font-size: 13px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .users-input {
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   padding: 5px 9px;
   font-size: 13px;
   width: 200px;
-  background: #ffffff;
+  background: var(--card-bg);
 }
 .users-input--wide {
   width: 240px;
 }
 .users-card {
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
   border-radius: 10px;
   padding: 14px 18px;
   margin-bottom: 16px;
@@ -405,15 +405,15 @@ onMounted(load)
 }
 .users-hint {
   font-size: 13px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .users-error {
   font-size: 13px;
-  color: #dc2626;
+  color: var(--danger);
 }
 .users-done {
   font-size: 13px;
-  color: #047857;
+  color: var(--success-text);
 }
 .users-onetime {
   display: flex;
@@ -421,9 +421,9 @@ onMounted(load)
   flex-wrap: wrap;
   gap: 8px;
   font-size: 13px;
-  color: #92400e;
-  background: #fef3c7;
-  border: 1px solid #fcd34d;
+  color: var(--notice-text);
+  background: var(--warn-badge-bg);
+  border: 1px solid var(--notice-border);
   border-radius: 8px;
   padding: 10px 14px;
   margin: 0 0 12px;
@@ -431,30 +431,30 @@ onMounted(load)
 .users-onetime code {
   font-size: 14px;
   font-weight: 600;
-  color: #78350f;
+  color: var(--warn-badge-text);
   user-select: all;
 }
 .users-self {
-  color: #6b7280;
+  color: var(--text-secondary);
   font-size: 12px;
 }
 .users-table {
   width: 100%;
   border-collapse: collapse;
   font-size: 13px;
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
   border-radius: 10px;
 }
 .users-table th,
 .users-table td {
   text-align: left;
   padding: 9px 12px;
-  border-bottom: 1px solid #f0f1f3;
+  border-bottom: 1px solid var(--divider);
   vertical-align: top;
 }
 .users-table th {
-  color: #6b7280;
+  color: var(--text-secondary);
   font-weight: 500;
 }
 .users-ops {

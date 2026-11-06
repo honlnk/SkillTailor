@@ -10,6 +10,6 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #f7f8fa;
+  background: var(--panel-bg);
 }
 </style>

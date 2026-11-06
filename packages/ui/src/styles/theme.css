@@ -1,0 +1,199 @@
+/**
+ * P10-05 浅色/深色主题令牌（两套调色板，同一结构）。
+ *
+ * 浅色取自 2026-11-01 定稿效果图（docs/assets/ui-chat.png、
+ * ui-skill-builder.png）的实测采样值：左侧导航/列表深色，主内容浅色；
+ * 深色主题保持同一结构，仅整体加深并相应提高前景对比。
+ *
+ * 使用约定：
+ * - 组件样式不得再写死颜色字面量，一律 var(--token)；
+ * - 新增语义先找既有令牌，确实缺失再加（两套都要给值）；
+ * - html[data-theme="dark"] 覆盖 :root 默认浅色；color-scheme 跟随，
+ *   使表单控件/滚动条由 UA 按主题渲染。
+ */
+
+:root {
+  color-scheme: light;
+
+  /* 表面（导航 → 列表 → 主区 → 面板，逐级变浅） */
+  --nav-bg: #191b1f;
+  --list-bg: #232529;
+  --list-hover: #2a2d33;
+  --list-active: #363940;
+  --list-border: #363940;
+  --main-bg: #ffffff;
+  --panel-bg: #f8f9fb;
+  --card-bg: #ffffff;
+  --hover-bg: #f0f2f5;
+  --hover-bg-strong: #e6e8ec;
+  --side-bg: #eef0f3;
+
+  /* 边线与阴影 */
+  --border: #e6e8ec;
+  --border-strong: #c7c9d1;
+  --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.12);
+  --shadow-card: 0 4px 14px rgba(0, 0, 0, 0.1);
+  --shadow-soft: 0 2px 10px rgba(0, 0, 0, 0.04);
+
+  /* 文本 */
+  --text: #1f2329;
+  --text-secondary: #626873;
+  --text-faint: #a5abb6;
+  --text-on-dark: #e3e6eb;
+  --text-on-dark-strong: #f5f6f8;
+  --text-on-dark-sub: #a5abb6;
+  --text-on-dark-faint: #7a8089;
+
+  /* 强调与交互 */
+  --accent: #1668dc;
+  --accent-strong: #0e5ac8;
+  --accent-bg: #eff4fe;
+  --btn-primary-bg: #252a33;
+  --btn-primary-text: #ffffff;
+  --btn-primary-hover: #3a4150;
+  --accent-solid: #1668dc;
+  --accent-solid-hover: #0e5ac8;
+  --text-on-accent: #ffffff;
+  --accent-border: #bfd5f9;
+  --disabled-bg: #d4d4d8;
+
+  /* 语义色（配文字使用，不做纯色灯号） */
+  --success: #34a853;
+  --success-bg: #eaf6ee;
+  --success-text: #1c7c3d;
+  --success-border: #bbf7d0;
+  --danger: #dc2626;
+  --danger-solid: #dc2626;
+  --danger-border: #fecaca;
+  --warn: #d97706;
+  --violet: #7c3aed;
+  --highlight-bg: #fef9c3;
+  --danger-strong: #b91c1c;
+  --danger-bg: #fdeeee;
+  --danger-text: #b91c1c;
+  --warn-badge-bg: #fbf3d9;
+  --warn-badge-text: #8c6d1f;
+  --notice-bg: #fbf3d9;
+  --notice-border: #fcd34d;
+  --notice-text: #92400e;
+  --neutral-badge-bg: #f0f2f5;
+  --neutral-badge-text: #626873;
+
+  /* 对话 */
+  --bubble-user: #f0f2f5;
+
+  /* 状态点（列表/状态栏小圆点） */
+  --dot-ok: #34a853;
+  --dot-idle: #a3a3a3;
+  --dot-error: #f87171;
+
+  /* 特殊：深色列表上的徽标与弱分隔（列表两套主题都是深底） */
+  --list-badge-bg: rgba(217, 119, 6, 0.18);
+  --list-badge-text: #fbbf24;
+  --list-divider: #2e2e2e;
+  --divider: #eef0f3;
+}
+
+html[data-theme='dark'] {
+  color-scheme: dark;
+
+  --nav-bg: #101114;
+  --list-bg: #14161a;
+  --list-hover: #1c1f24;
+  --list-active: #262a31;
+  --list-border: #2a2d33;
+  --main-bg: #17181c;
+  --panel-bg: #1e2024;
+  --card-bg: #232529;
+  --hover-bg: #2a2d34;
+  --hover-bg-strong: #33363d;
+  --side-bg: #14161a;
+
+  --border: #33363d;
+  --border-strong: #454952;
+  --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-card: 0 4px 14px rgba(0, 0, 0, 0.4);
+  --shadow-soft: 0 2px 10px rgba(0, 0, 0, 0.3);
+
+  --text: #e6e8ec;
+  --text-secondary: #9aa0ac;
+  --text-faint: #6e7480;
+  --text-on-dark: #d6dae1;
+  --text-on-dark-strong: #eef0f3;
+  --text-on-dark-sub: #9aa0ac;
+  --text-on-dark-faint: #6e7480;
+
+  --accent: #5b8def;
+  --accent-strong: #7aa4f5;
+  --accent-bg: #1d2a44;
+  --btn-primary-bg: #e8eaee;
+  --btn-primary-text: #1f2329;
+  --btn-primary-hover: #d6dae1;
+  --accent-solid: #1f6feb;
+  --accent-solid-hover: #388bfd;
+  --text-on-accent: #ffffff;
+  --accent-border: #2b4a7f;
+  --disabled-bg: #3a3d44;
+
+  --success: #4ade80;
+  --success-bg: #1c2f24;
+  --success-text: #6ee7a0;
+  --success-border: #22553a;
+  --danger: #f87171;
+  --danger-solid: #c93c37;
+  --danger-border: #6b2b2b;
+  --warn: #f59e0b;
+  --violet: #a78bfa;
+  --highlight-bg: #3d3a1e;
+  --danger-strong: #fca5a5;
+  --danger-bg: #39201f;
+  --danger-text: #fca5a5;
+  --warn-badge-bg: #3f3a22;
+  --warn-badge-text: #e7ce8c;
+  --notice-bg: #3f3a22;
+  --notice-border: #8a7a3d;
+  --notice-text: #e7ce8c;
+  --neutral-badge-bg: #2a2d34;
+  --neutral-badge-text: #9aa0ac;
+
+  --bubble-user: #2a2d34;
+
+  --dot-ok: #4ade80;
+  --dot-idle: #6e7480;
+  --dot-error: #f87171;
+
+  --list-badge-bg: rgba(217, 119, 6, 0.18);
+  --list-badge-text: #fbbf24;
+  --list-divider: #232529;
+  --divider: #2a2d33;
+}
+
+/* 页面底色随主题（组件之外的留白区域） */
+html {
+  background: var(--main-bg);
+  color: var(--text);
+}
+
+/* 全局重置（P10-05 布局对照）：body 默认 8px 外边距会把四区整体内缩，
+   与效果图的贴边布局不一致；盒模型统一 border-box 让 56/240/401px 面板
+   宽度可直接对齐效果图实测值。 */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+body {
+  background: var(--main-bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+#app {
+  min-height: 100vh;
+}

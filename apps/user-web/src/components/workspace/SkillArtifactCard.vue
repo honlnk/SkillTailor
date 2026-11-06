@@ -64,13 +64,13 @@ function open(): void {
   gap: 12px;
   margin: 6px 0 16px;
   padding: 12px 14px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 12px;
-  background: #f9fafb;
+  background: var(--panel-bg);
 }
 .artifact--draft {
-  border-color: #fde68a;
-  background: #fffbeb;
+  border-color: var(--notice-border);
+  background: var(--notice-bg);
 }
 .artifact__icon {
   flex: none;
@@ -79,16 +79,16 @@ function open(): void {
   display: grid;
   place-items: center;
   border-radius: 9px;
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--accent-bg);
+  color: var(--accent);
 }
 .artifact__icon svg {
   width: 18px;
   height: 18px;
 }
 .artifact--draft .artifact__icon {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--warn-badge-bg);
+  color: var(--warn-badge-text);
 }
 .artifact__main {
   flex: 1;
@@ -103,7 +103,7 @@ function open(): void {
 .artifact__name {
   font-size: 14px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -115,28 +115,28 @@ function open(): void {
   padding: 2px 9px;
 }
 .artifact__state--saved {
-  background: #dcfce7;
-  color: #15803d;
+  background: var(--success-bg);
+  color: var(--success-text);
 }
 .artifact__state--draft {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--warn-badge-bg);
+  color: var(--warn-badge-text);
 }
 .artifact__text {
   margin: 4px 0 0;
   font-size: 12.5px;
   line-height: 1.6;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .artifact__open {
   flex: none;
   display: flex;
   align-items: center;
   gap: 3px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: #ffffff;
-  color: #374151;
+  background: var(--card-bg);
+  color: var(--text);
   font-size: 13px;
   padding: 7px 10px;
   cursor: pointer;
@@ -146,7 +146,7 @@ function open(): void {
   height: 13px;
 }
 .artifact__open:hover {
-  border-color: #2563eb;
-  color: #2563eb;
+  border-color: var(--accent);
+  color: var(--accent);
 }
 </style>

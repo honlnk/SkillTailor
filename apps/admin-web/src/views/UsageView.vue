@@ -335,23 +335,23 @@ onMounted(() => {
   flex-direction: column;
   gap: 4px;
   font-size: 13px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .usage-input {
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   padding: 5px 9px;
   font-size: 13px;
-  background: #ffffff;
+  background: var(--card-bg);
 }
 .usage-note {
   margin: 0 0 16px;
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--text-faint);
 }
 .usage-card {
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
   border-radius: 10px;
   padding: 18px 20px;
   margin-bottom: 16px;
@@ -372,37 +372,37 @@ onMounted(() => {
   gap: 2px;
   padding: 8px 14px;
   font-size: 13px;
-  color: #6b7280;
-  background: #f9fafb;
-  border: 1px solid #e5e7eb;
+  color: var(--text-secondary);
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
   border-radius: 8px;
   cursor: pointer;
 }
 .usage-summary-item:hover {
-  border-color: #2563eb;
+  border-color: var(--accent);
 }
 .usage-summary-item--active {
-  border-color: #2563eb;
-  background: #eff6ff;
+  border-color: var(--accent);
+  background: var(--accent-bg);
 }
 .usage-summary-item strong {
   font-size: 14px;
-  color: #111827;
+  color: var(--text);
 }
 .usage-hint {
   font-size: 13px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .usage-error {
   font-size: 13px;
-  color: #dc2626;
+  color: var(--danger);
 }
 .usage-warn {
-  color: #b45309;
+  color: var(--warn-badge-text);
   font-weight: 500;
 }
 .usage-dim {
-  color: #6b7280;
+  color: var(--text-secondary);
   font-size: 12px;
 }
 .usage-table {
@@ -414,11 +414,11 @@ onMounted(() => {
 .usage-table td {
   text-align: left;
   padding: 8px 10px;
-  border-bottom: 1px solid #f0f1f3;
+  border-bottom: 1px solid var(--divider);
   vertical-align: top;
 }
 .usage-table thead th {
-  color: #6b7280;
+  color: var(--text-secondary);
   font-weight: 500;
 }
 </style>

@@ -75,8 +75,8 @@ async function submit() {
   flex-direction: column;
   gap: 14px;
   padding: 28px;
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
   border-radius: 10px;
 }
 .cpw__title {
@@ -86,24 +86,24 @@ async function submit() {
 .cpw__hint {
   margin: 0 0 6px;
   font-size: 13px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .cpw__field {
   display: flex;
   flex-direction: column;
   gap: 6px;
   font-size: 13px;
-  color: #374151;
+  color: var(--text);
 }
 .cpw__field input {
   padding: 8px 10px;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   font-size: 14px;
 }
 .cpw__error {
   margin: 0;
   font-size: 13px;
-  color: #dc2626;
+  color: var(--danger);
 }
 </style>

@@ -22,7 +22,7 @@ defineProps<{
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  background: #f7f8fa;
+  background: var(--panel-bg);
 }
 .app-frame__header {
   display: flex;
@@ -30,8 +30,8 @@ defineProps<{
   justify-content: space-between;
   padding: 0 24px;
   height: 52px;
-  background: #ffffff;
-  border-bottom: 1px solid #e5e7eb;
+  background: var(--card-bg);
+  border-bottom: 1px solid var(--border);
 }
 .app-frame__brand {
   font-weight: 600;

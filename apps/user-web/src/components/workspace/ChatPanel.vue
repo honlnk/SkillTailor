@@ -12,6 +12,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { ConversationMessageView, RunStatus, UserQuestion } from '@agent-platform/api-client'
 import { useChatStore } from '../../stores/chat'
 import Composer from './Composer.vue'
+import MarkdownContent from './MarkdownContent.vue'
 import ProcessGroup from './ProcessGroup.vue'
 import QuestionCard from './QuestionCard.vue'
 import QuestionForm from './QuestionForm.vue'
@@ -151,6 +152,7 @@ function toggleCategory(): void {
 
 function toggleWorkspace(): void {
   chat.workspaceOpen = !chat.workspaceOpen
+  if (chat.workspaceOpen) chat.pickLatestArtifact()  // P10-05：展开即跟随最新成果
 }
 </script>
 
@@ -217,7 +219,7 @@ function toggleWorkspace(): void {
                   </span>
                   <span class="assistant__name">工作助手</span>
                 </header>
-                <div class="assistant__content">{{ item.message?.content }}</div>
+                <div class="assistant__content"><MarkdownContent :source="item.message?.content ?? ''" /></div>
               </div>
             </div>
             <ProcessGroup
@@ -264,7 +266,7 @@ function toggleWorkspace(): void {
   min-width: 400px;
   display: flex;
   flex-direction: column;
-  background: #ffffff;
+  background: var(--main-bg);
   min-height: 0;
 }
 .chat__header {
@@ -274,7 +276,7 @@ function toggleWorkspace(): void {
   align-items: center;
   gap: 10px;
   padding: 0 16px;
-  border-bottom: 1px solid #ececef;
+  border-bottom: 1px solid var(--border);
 }
 .chat__icon-btn {
   width: 30px;
@@ -284,7 +286,7 @@ function toggleWorkspace(): void {
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: #6b7280;
+  color: var(--text-secondary);
   cursor: pointer;
 }
 .chat__icon-btn svg {
@@ -292,18 +294,18 @@ function toggleWorkspace(): void {
   height: 17px;
 }
 .chat__icon-btn:hover {
-  background: #f3f4f6;
-  color: #374151;
+  background: var(--hover-bg);
+  color: var(--text);
 }
 .chat__icon-btn--active {
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--accent-bg);
+  color: var(--accent);
 }
 .chat__title {
   flex: 1;
   font-size: 16px;
   font-weight: 500;
-  color: #1f2937;
+  color: var(--text);
   margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -332,27 +334,27 @@ function toggleWorkspace(): void {
   display: flex;
   align-items: center;
   gap: 6px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 999px;
-  background: #ffffff;
-  color: #4b5563;
+  background: var(--card-bg);
+  color: var(--text-secondary);
   font-size: 12.5px;
   padding: 7px 14px;
   cursor: pointer;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.10);
+  box-shadow: var(--shadow-card);
 }
 .chat__jump svg {
   width: 13px;
   height: 13px;
 }
 .chat__jump:hover {
-  border-color: #c7c9d1;
-  color: #1f2937;
+  border-color: var(--border-strong);
+  color: var(--text);
 }
 .chat__jump--fresh {
-  border-color: #fcd34d;
-  background: #fffbeb;
-  color: #92400e;
+  border-color: var(--notice-border);
+  background: var(--notice-bg);
+  color: var(--notice-text);
 }
 .chat__dock {
   flex: none;
@@ -368,7 +370,7 @@ function toggleWorkspace(): void {
 .chat__error {
   margin: 0 0 12px;
   font-size: 13px;
-  color: #b91c1c;
+  color: var(--danger-text);
 }
 
 .hero {
@@ -379,12 +381,12 @@ function toggleWorkspace(): void {
   margin: 0 0 10px;
   font-size: 22px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--text);
 }
 .hero__text {
   margin: 0 0 22px;
   font-size: 14.5px;
-  color: #6b7280;
+  color: var(--text-secondary);
   line-height: 1.7;
 }
 .hero__examples {
@@ -394,17 +396,17 @@ function toggleWorkspace(): void {
   gap: 10px;
 }
 .hero__chip {
-  border: 1px solid #e5e7eb;
-  background: #ffffff;
+  border: 1px solid var(--border);
+  background: var(--card-bg);
   border-radius: 999px;
   padding: 8px 16px;
   font-size: 13.5px;
-  color: #374151;
+  color: var(--text);
   cursor: pointer;
 }
 .hero__chip:hover {
-  border-color: #2563eb;
-  color: #2563eb;
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .bubble-row {
@@ -419,8 +421,8 @@ function toggleWorkspace(): void {
 }
 .bubble--user {
   max-width: 80%;
-  background: #f3f4f6;
-  color: #111827;
+  background: var(--hover-bg);
+  color: var(--text);
   border-radius: 14px;
   padding: 10px 14px;
   font-size: 15px;
@@ -444,8 +446,8 @@ function toggleWorkspace(): void {
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: #171717;
-  color: #ffffff;
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
 }
 .assistant__avatar svg {
   width: 15px;
@@ -454,12 +456,12 @@ function toggleWorkspace(): void {
 .assistant__name {
   font-size: 13px;
   font-weight: 500;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .assistant__content {
   font-size: 15px;
   line-height: 1.7;
-  color: #1f2937;
+  color: var(--text);
   white-space: pre-wrap;
   word-break: break-word;
 }

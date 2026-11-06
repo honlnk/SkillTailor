@@ -4,8 +4,9 @@
  * 对话、我的技能（P07-07）、技能仓库（P08-08 浏览/兼容检查/安装）与
  * 运行记录（P07-08）入口可用。
  */
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { currentTheme, toggleTheme } from '@agent-platform/ui'
 import { useSessionStore } from '../../stores/session'
 import type { NavEntry } from '../../stores/chat'
 
@@ -18,6 +19,12 @@ defineProps<{
 const emit = defineEmits<{ (e: 'update:modelValue', value: NavEntry): void }>()
 
 const accountOpen = ref(false)
+const theme = ref(currentTheme())
+const themeLabel = computed(() => (theme.value === 'dark' ? '切换浅色主题' : '切换深色主题'))
+
+function switchTheme(): void {
+  theme.value = toggleTheme()
+}
 
 const entries: Array<{ key: NavEntry; label: string; available: boolean }> = [
   { key: 'chat', label: '对话', available: true },
@@ -103,6 +110,7 @@ async function logout(): Promise<void> {
           <div class="icon-nav__id">{{ session.user?.username }}</div>
         </div>
         <button type="button" role="menuitem" @click="accountOpen = false; router.push('/change-password')">修改密码</button>
+        <button type="button" role="menuitem" @click="switchTheme">{{ themeLabel }}</button>
         <button type="button" role="menuitem" @click="logout">退出登录</button>
       </div>
     </div>
@@ -116,7 +124,7 @@ async function logout(): Promise<void> {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  background: #171717;
+  background: var(--nav-bg);
   position: relative;
   z-index: 30;
 }
@@ -136,7 +144,7 @@ async function logout(): Promise<void> {
   border: none;
   border-radius: 10px;
   background: transparent;
-  color: #a3a3a3;
+  color: var(--text-on-dark-sub);
   cursor: pointer;
 }
 .icon-nav__item svg {
@@ -144,12 +152,12 @@ async function logout(): Promise<void> {
   height: 21px;
 }
 .icon-nav__item:hover {
-  background: #262626;
-  color: #e5e5e5;
+  background: var(--list-hover);
+  color: var(--text-on-dark);
 }
 .icon-nav__item--active {
-  background: #2e2e2e;
-  color: #ffffff;
+  background: var(--list-active);
+  color: var(--text-on-dark);
 }
 .icon-nav__soon {
   position: absolute;
@@ -158,7 +166,7 @@ async function logout(): Promise<void> {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: #525252;
+  background: var(--text-on-dark-faint);
 }
 .icon-nav__account {
   position: relative;
@@ -169,29 +177,29 @@ async function logout(): Promise<void> {
   left: 52px;
   bottom: 4px;
   width: 180px;
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
   border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--shadow-overlay);
   padding: 4px;
   z-index: 40;
 }
 .icon-nav__who {
   padding: 8px 10px 6px;
-  border-bottom: 1px solid #f0f0f1;
+  border-bottom: 1px solid var(--divider);
   margin-bottom: 4px;
 }
 .icon-nav__name {
   font-size: 13px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .icon-nav__id {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -202,13 +210,13 @@ async function logout(): Promise<void> {
   text-align: left;
   padding: 7px 10px;
   font-size: 13px;
-  color: #374151;
+  color: var(--text);
   background: transparent;
   border: none;
   border-radius: 6px;
   cursor: pointer;
 }
 .icon-nav__popover button:hover {
-  background: #f3f4f6;
+  background: var(--hover-bg);
 }
 </style>

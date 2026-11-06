@@ -126,8 +126,8 @@ async function onNew(): Promise<void> {
   flex: none;
   display: flex;
   flex-direction: column;
-  background: #1f1f1f;
-  color: #d4d4d4;
+  background: var(--list-bg);
+  color: var(--text-on-dark);
   min-height: 0;
 }
 .category__header {
@@ -140,7 +140,7 @@ async function onNew(): Promise<void> {
 .category__title {
   font-size: 13px;
   font-weight: 600;
-  color: #a3a3a3;
+  color: var(--text-on-dark-sub);
   letter-spacing: 0.02em;
 }
 .category__new {
@@ -151,7 +151,7 @@ async function onNew(): Promise<void> {
   border: none;
   border-radius: 7px;
   background: transparent;
-  color: #d4d4d4;
+  color: var(--text-on-dark);
   cursor: pointer;
 }
 .category__new svg {
@@ -159,8 +159,8 @@ async function onNew(): Promise<void> {
   height: 15px;
 }
 .category__new:hover {
-  background: #2e2e2e;
-  color: #ffffff;
+  background: var(--list-active);
+  color: var(--text-on-dark-strong);
 }
 .category__list {
   flex: 1;
@@ -184,10 +184,10 @@ async function onNew(): Promise<void> {
   color: inherit;
 }
 .category__item:hover {
-  background: #2a2a2a;
+  background: var(--list-hover);
 }
 .category__item--active {
-  background: #2e2e2e;
+  background: var(--list-active);
 }
 .category__item-row {
   display: flex;
@@ -197,7 +197,7 @@ async function onNew(): Promise<void> {
 }
 .category__item-title {
   font-size: 13px;
-  color: #f5f5f5;
+  color: var(--text-on-dark-strong);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -209,7 +209,7 @@ async function onNew(): Promise<void> {
 }
 .category__status {
   font-size: 12px;
-  color: #d97706;
+  color: var(--warn);
 }
 .category__badge {
   flex: none;
@@ -217,23 +217,23 @@ async function onNew(): Promise<void> {
   line-height: 1;
   padding: 3px 6px;
   border-radius: 999px;
-  background: rgba(217, 119, 6, 0.18);
-  color: #fbbf24;
+  background: var(--list-badge-bg);
+  color: var(--list-badge-text);
 }
 .category__time {
   font-size: 11px;
-  color: #737373;
+  color: var(--text-on-dark-faint);
 }
 .category__empty {
   font-size: 12px;
-  color: #737373;
+  color: var(--text-on-dark-faint);
   padding: 10px 12px;
   line-height: 1.6;
   margin: 0;
 }
 .category__error {
   font-size: 12px;
-  color: #f87171;
+  color: var(--dot-error);
   padding: 10px 12px;
   margin: 0;
 }
@@ -243,7 +243,7 @@ async function onNew(): Promise<void> {
   align-items: center;
   gap: 7px;
   padding: 10px 14px;
-  border-top: 1px solid #2e2e2e;
+  border-top: 1px solid var(--list-divider);
 }
 .category__dot {
   width: 7px;
@@ -252,17 +252,17 @@ async function onNew(): Promise<void> {
   flex: none;
 }
 .category__dot--ok {
-  background: #34d399;
+  background: var(--dot-ok);
 }
 .category__dot--checking {
-  background: #a3a3a3;
+  background: var(--dot-idle);
 }
 .category__dot--down {
-  background: #f87171;
+  background: var(--dot-error);
 }
 .category__env {
   font-size: 12px;
-  color: #a3a3a3;
+  color: var(--text-on-dark-sub);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

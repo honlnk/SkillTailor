@@ -255,26 +255,26 @@ defineExpose({ fill })
 .composer__error {
   margin: 0 0 8px;
   font-size: 13px;
-  color: #b91c1c;
+  color: var(--danger-text);
 }
 .composer__notice {
   margin: 0 0 8px;
   font-size: 13px;
-  color: #92400e;
+  color: var(--notice-text);
 }
 .composer__box {
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
   border-radius: 16px;
   padding: 10px 12px 8px;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+  box-shadow: var(--shadow-soft);
   transition: border-color 0.15s ease;
 }
 .composer__box:focus-within {
-  border-color: #c7c9d1;
+  border-color: var(--border-strong);
 }
 .composer__box--blocked {
-  background: #fafafa;
+  background: var(--panel-bg);
 }
 .composer__input {
   display: block;
@@ -286,13 +286,13 @@ defineExpose({ fill })
   font: inherit;
   font-size: 15px;
   line-height: 1.6;
-  color: #1f2937;
+  color: var(--text);
   padding: 2px 2px 6px;
   max-height: 180px;
   box-sizing: border-box;
 }
 .composer__input::placeholder {
-  color: #9ca3af;
+  color: var(--text-faint);
 }
 .composer__bar {
   display: flex;
@@ -318,12 +318,12 @@ defineExpose({ fill })
   align-items: center;
   gap: 6px;
   max-width: 100%;
-  border: 1px solid #e5e7eb;
-  background: #f9fafb;
+  border: 1px solid var(--border);
+  background: var(--panel-bg);
   border-radius: 8px;
   padding: 3px 6px 3px 10px;
   font-size: 12.5px;
-  color: #374151;
+  color: var(--text);
 }
 .composer__ref-name {
   font-weight: 500;
@@ -333,7 +333,7 @@ defineExpose({ fill })
 }
 .composer__ref-version {
   flex: none;
-  color: #6b7280;
+  color: var(--text-secondary);
   white-space: nowrap;
 }
 .composer__ref-remove {
@@ -345,7 +345,7 @@ defineExpose({ fill })
   border: none;
   border-radius: 50%;
   background: transparent;
-  color: #9ca3af;
+  color: var(--text-faint);
   cursor: pointer;
 }
 .composer__ref-remove svg {
@@ -353,8 +353,8 @@ defineExpose({ fill })
   height: 11px;
 }
 .composer__ref-remove:hover {
-  background: #e5e7eb;
-  color: #374151;
+  background: var(--hover-bg-strong);
+  color: var(--text);
 }
 .composer__picker-anchor {
   position: relative;
@@ -364,12 +364,12 @@ defineExpose({ fill })
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 999px;
-  background: #ffffff;
+  background: var(--card-bg);
   padding: 4px 12px;
   font-size: 12.5px;
-  color: #4b5563;
+  color: var(--text-secondary);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -378,12 +378,12 @@ defineExpose({ fill })
   height: 12px;
 }
 .composer__pick:hover {
-  border-color: #c7c9d1;
-  color: #1f2937;
+  border-color: var(--border-strong);
+  color: var(--text);
 }
 .composer__pick--active {
-  border-color: #171717;
-  color: #171717;
+  border-color: var(--text);
+  color: var(--text);
 }
 .composer__picker {
   position: absolute;
@@ -392,20 +392,20 @@ defineExpose({ fill })
   width: 340px;
   max-height: 300px;
   overflow-y: auto;
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
   border-radius: 12px;
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.14);
+  box-shadow: var(--shadow-overlay);
   padding: 6px;
   z-index: 50;
 }
 .composer__picker-note {
   margin: 8px 10px;
   font-size: 12.5px;
-  color: #9ca3af;
+  color: var(--text-faint);
 }
 .composer__picker-note--error {
-  color: #b91c1c;
+  color: var(--danger-text);
 }
 .composer__picker-list {
   list-style: none;
@@ -421,12 +421,12 @@ defineExpose({ fill })
   border-radius: 8px;
 }
 .composer__picker-row:hover {
-  background: #f9fafb;
+  background: var(--panel-bg);
 }
 .composer__picker-name {
   min-width: 0;
   font-size: 13px;
-  color: #1f2937;
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -437,27 +437,27 @@ defineExpose({ fill })
   gap: 6px;
 }
 .composer__picker-version {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 999px;
-  background: #ffffff;
+  background: var(--card-bg);
   padding: 3px 10px;
   font-size: 12px;
-  color: #4b5563;
+  color: var(--text-secondary);
   cursor: pointer;
   white-space: nowrap;
 }
 .composer__picker-version:hover {
-  border-color: #c7c9d1;
-  color: #1f2937;
+  border-color: var(--border-strong);
+  color: var(--text);
 }
 .composer__picker-version--active {
-  border-color: #171717;
-  background: #171717;
-  color: #ffffff;
+  border-color: var(--text);
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
 }
 .composer__hint {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--text-faint);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -470,17 +470,17 @@ defineExpose({ fill })
 }
 .composer__stopping {
   font-size: 12px;
-  color: #a16207;
+  color: var(--warn-badge-text);
   white-space: nowrap;
 }
 .composer__stop {
   flex: none;
   width: 32px;
   height: 32px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 50%;
-  background: #ffffff;
-  color: #dc2626;
+  background: var(--card-bg);
+  color: var(--danger);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -490,8 +490,8 @@ defineExpose({ fill })
   height: 14px;
 }
 .composer__stop:hover {
-  border-color: #fca5a5;
-  background: #fef2f2;
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
 }
 .composer__send {
   flex: none;
@@ -499,8 +499,8 @@ defineExpose({ fill })
   height: 32px;
   border: none;
   border-radius: 50%;
-  background: #171717;
-  color: #ffffff;
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -510,7 +510,7 @@ defineExpose({ fill })
   height: 16px;
 }
 .composer__send:disabled {
-  background: #d4d4d8;
+  background: var(--disabled-bg);
   cursor: default;
 }
 </style>

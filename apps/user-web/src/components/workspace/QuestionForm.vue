@@ -49,15 +49,19 @@ async function submit(): Promise<void> {
   submitting.value = false
   if (!ok) submitError.value = '提交未生效：问题可能已被回答、取消或失效，状态以服务端为准'
 }
+
+/** 取消运行（效果图左下方链接）：停止由服务端裁决，问题随之失效。 */
+async function cancelRun(): Promise<void> {
+  await chat.stopConversation()
+}
 </script>
 
 <template>
   <section class="qform" aria-label="当前待处理问题">
     <header class="qform__head">
+      <p class="qform__text">{{ question.question }}</p>
       <span class="qform__tag">等待你回答</span>
-      <span class="qform__kind">{{ isChoice ? '选项选择' : '信息补充' }}</span>
     </header>
-    <p class="qform__text">{{ question.question }}</p>
 
     <template v-if="!submitted">
       <div v-if="isChoice" class="qform__choices" role="radiogroup" :aria-label="question.question">
@@ -81,8 +85,16 @@ async function submit(): Promise<void> {
       ></textarea>
 
       <div class="qform__actions">
+        <button
+          type="button"
+          class="qform__cancel"
+          :disabled="submitting || chat.stopping"
+          @click="cancelRun"
+        >
+          {{ chat.stopping ? '正在停止…' : '取消运行' }}
+        </button>
         <button type="button" class="qform__submit" :disabled="!canSubmit" @click="submit">
-          {{ submitting ? '提交中…' : '提交回答' }}
+          {{ submitting ? '提交中…' : '提交并继续' }}
         </button>
       </div>
       <p v-if="submitError" class="qform__error" role="alert">{{ submitError }}</p>
@@ -94,89 +106,101 @@ async function submit(): Promise<void> {
 
 <style scoped>
 .qform {
-  border: 1px solid #fde68a;
-  border-radius: 14px;
-  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px 12px;
   margin: 0 16px 10px;
-  background: #fffbeb;
+  background: var(--card-bg);
+  box-shadow: var(--shadow-soft);
 }
 .qform__head {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
 }
 .qform__tag {
-  font-size: 11px;
-  line-height: 1;
-  padding: 3px 7px;
-  border-radius: 999px;
-  background: rgba(217, 119, 6, 0.16);
-  color: #b45309;
-}
-.qform__kind {
+  flex: none;
   font-size: 12px;
-  color: #9ca3af;
+  line-height: 1;
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: var(--warn-badge-bg);
+  color: var(--warn-badge-text);
 }
 .qform__text {
-  margin: 0 0 10px;
+  margin: 0;
   font-size: 14.5px;
-  line-height: 1.7;
-  color: #1f2937;
+  line-height: 1.6;
+  color: var(--text);
   white-space: pre-wrap;
   word-break: break-word;
 }
 .qform__choices {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: 10px;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin: 2px 0 10px;
 }
 .qform__choice {
   display: flex;
   align-items: center;
   gap: 8px;
-  border: 1px solid #e5e7eb;
-  border-radius: 10px;
-  padding: 8px 12px;
-  background: #ffffff;
   font-size: 14px;
-  color: #374151;
+  color: var(--text);
   cursor: pointer;
 }
-.qform__choice:hover {
-  border-color: #2563eb;
-}
 .qform__choice input {
-  accent-color: #2563eb;
+  accent-color: var(--accent);
+  margin: 0;
 }
 .qform__input {
   width: 100%;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 10px;
   padding: 8px 12px;
+  margin-bottom: 10px;
   font-size: 14px;
   font-family: inherit;
   resize: vertical;
-  background: #ffffff;
-  color: #1f2937;
+  background: var(--card-bg);
+  color: var(--text);
+  box-sizing: border-box;
 }
 .qform__input:focus {
   outline: none;
-  border-color: #2563eb;
+  border-color: var(--accent);
 }
 .qform__actions {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.qform__cancel {
+  border: none;
+  background: transparent;
+  padding: 4px 0;
+  font-size: 13px;
+  color: var(--accent);
+  cursor: pointer;
+}
+.qform__cancel:disabled {
+  color: var(--text-faint);
+  cursor: not-allowed;
 }
 .qform__submit {
   border: none;
-  border-radius: 999px;
-  background: #111827;
-  color: #ffffff;
-  padding: 7px 16px;
+  border-radius: 8px;
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+  padding: 8px 16px;
   font-size: 13px;
   cursor: pointer;
+}
+.qform__submit:hover:not(:disabled) {
+  background: var(--btn-primary-hover);
 }
 .qform__submit:disabled {
   opacity: 0.45;
@@ -185,11 +209,11 @@ async function submit(): Promise<void> {
 .qform__error {
   margin: 8px 0 0;
   font-size: 12.5px;
-  color: #b91c1c;
+  color: var(--danger-text);
 }
 .qform__submitted {
   margin: 2px 0 0;
   font-size: 13px;
-  color: #15803d;
+  color: var(--success-text);
 }
 </style>

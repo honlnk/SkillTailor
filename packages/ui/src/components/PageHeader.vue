@@ -23,7 +23,7 @@ defineProps<{
 }
 .page-header__description {
   margin: 0;
-  color: #6b7280;
+  color: var(--text-secondary);
   font-size: 13px;
 }
 </style>

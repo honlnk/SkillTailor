@@ -36,15 +36,15 @@ const KIND = () => (props.choices && props.choices.length > 0 ? '选项选择' :
 
 <style scoped>
 .question {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 12px;
   padding: 12px 14px;
   margin: 12px 0;
-  background: #ffffff;
+  background: var(--card-bg);
 }
 .question--answered {
-  border-color: #e5e7eb;
-  background: #fafafa;
+  border-color: var(--border);
+  background: var(--panel-bg);
 }
 .question__head {
   display: flex;
@@ -57,30 +57,30 @@ const KIND = () => (props.choices && props.choices.length > 0 ? '选项选择' :
   line-height: 1;
   padding: 3px 7px;
   border-radius: 999px;
-  background: rgba(217, 119, 6, 0.12);
-  color: #b45309;
+  background: var(--warn-badge-bg);
+  color: var(--warn-badge-text);
 }
 .question--answered .question__tag {
-  background: rgba(22, 163, 74, 0.12);
-  color: #15803d;
+  background: var(--success-bg);
+  color: var(--success-text);
 }
 .question--invalidated .question__text,
 .question--invalidated .question__choices li {
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .question--invalidated .question__tag {
-  background: #f3f4f6;
-  color: #6b7280;
+  background: var(--hover-bg);
+  color: var(--text-secondary);
 }
 .question__kind {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--text-faint);
 }
 .question__text {
   margin: 0;
   font-size: 15px;
   line-height: 1.7;
-  color: #1f2937;
+  color: var(--text);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -94,17 +94,17 @@ const KIND = () => (props.choices && props.choices.length > 0 ? '选项选择' :
 .question__choices li {
   font-size: 14px;
   line-height: 1.6;
-  color: #374151;
+  color: var(--text);
 }
 .question__choice--picked {
-  color: #15803d;
+  color: var(--success-text);
   font-weight: 500;
 }
 .question__answer {
   margin: 8px 0 0;
   font-size: 14px;
   line-height: 1.6;
-  color: #15803d;
+  color: var(--success-text);
   white-space: pre-wrap;
   word-break: break-word;
 }

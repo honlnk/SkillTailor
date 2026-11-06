@@ -81,6 +81,6 @@ onBeforeUnmount(() => {
   height: 100vh;
   display: flex;
   overflow: hidden;
-  background: #ffffff;
+  background: var(--main-bg);
 }
 </style>

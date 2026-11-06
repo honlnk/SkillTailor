@@ -35,6 +35,7 @@ const failedToolCount = computed(
   () => props.events.filter((e) => e.type === 'tool_completed'
     && (e.payload as { status?: string }).status === 'failed').length)
 
+/** 完成后的一行摘要按效果图口径：一次工具调用给业务摘要（如“查询销售订单 · 返回 1 条”）。 */
 const summary = computed(() => {
   if (props.status === null) return '已提交'
   switch (props.status) {
@@ -44,8 +45,15 @@ const summary = computed(() => {
       return '正在执行…'
     case 'waiting_user':
       return '等待你回答'
-    case 'succeeded':
+    case 'succeeded': {
+      // 单次工具调用按效果图给业务摘要（“查询销售订单 · 返回 1 条”）；
+      // 多次调用收为一组计数（“2 次工具调用 · 已完成”）。
+      const toolLines = details.value.filter((row) => row.tool)
+      if (toolCount.value === 1 && toolLines.length > 0) {
+        return toolLines[toolLines.length - 1].text
+      }
       return toolCount.value > 0 ? `${toolCount.value} 次工具调用 · 已完成` : '已完成'
+    }
     case 'cancelled':
       return '已取消'
     case 'failed':
@@ -59,6 +67,12 @@ const summary = computed(() => {
 const TOOL_LABELS: Record<string, string> = {
   query_database: '查询数据',
   ask_user: '向你提问',
+  run_workflow: '运行技能',
+  validate_workflow: '校验流程',
+  manage_workflows: '制作技能',
+  browse_skill_repository: '浏览技能仓库',
+  install_skill: '安装技能',
+  upload_skill: '共享技能',
 }
 
 interface DetailRow {
@@ -66,6 +80,8 @@ interface DetailRow {
   text: string
   hint?: string
   state: 'run' | 'ok' | 'fail' | 'ask' | 'info'
+  /** 工具行标记：终态单次调用的业务摘要取最后一条工具行。 */
+  tool?: boolean
 }
 
 const details = computed<DetailRow[]>(() => {
@@ -77,20 +93,20 @@ const details = computed<DetailRow[]>(() => {
         rows.push({ key: event.event_id, text: '开始执行', state: 'info' })
         break
       case 'tool_started': {
-        const name = String(payload.tool_name ?? '')
-        const label = TOOL_LABELS[name] ?? name
+        const name = String(payload.tool ?? payload.tool_name ?? '')
+        const label = String(payload.label ?? TOOL_LABELS[name] ?? name)
         const input = payload.input_summary ? ` · ${String(payload.input_summary)}` : ''
-        rows.push({ key: event.event_id, text: `${label}${input}`, hint: name, state: 'run' })
+        rows.push({ key: event.event_id, text: `${label}${input}`, hint: name, state: 'run', tool: true })
         break
       }
       case 'tool_completed': {
-        const name = String(payload.tool_name ?? '')
-        const label = TOOL_LABELS[name] ?? name
+        const name = String(payload.tool ?? payload.tool_name ?? '')
+        const label = String(payload.label ?? TOOL_LABELS[name] ?? name)
         const state = payload.status === 'failed' ? 'fail' : 'ok'
         const tail = payload.result_summary
           ? ` · ${String(payload.result_summary)}`
           : payload.status === 'failed' ? ' · 失败' : ' · 完成'
-        rows.push({ key: event.event_id, text: `${label}${tail}`, hint: name, state })
+        rows.push({ key: event.event_id, text: `${label}${tail}`, hint: name, state, tool: true })
         break
       }
       case 'user_question':
@@ -162,11 +178,11 @@ const details = computed<DetailRow[]>(() => {
   margin-left: -8px;
   border-radius: 8px;
   cursor: pointer;
-  color: #6b7280;
+  color: var(--text-secondary);
   font-size: 13px;
 }
 .process__head:hover {
-  background: #f4f4f5;
+  background: var(--hover-bg);
 }
 .process__chevron {
   width: 13px;
@@ -182,7 +198,7 @@ const details = computed<DetailRow[]>(() => {
   height: 7px;
   flex: none;
   border-radius: 50%;
-  background: #2563eb;
+  background: var(--accent-solid);
   animation: process-pulse 1.2s ease-in-out infinite;
 }
 @keyframes process-pulse {
@@ -194,15 +210,15 @@ const details = computed<DetailRow[]>(() => {
 }
 .process__warn {
   font-size: 12px;
-  color: #b91c1c;
+  color: var(--danger-text);
 }
 .process--failed .process__summary {
-  color: #b91c1c;
+  color: var(--danger-text);
 }
 .process__details {
   margin: 4px 0 4px 12px;
   padding-left: 10px;
-  border-left: 1px solid #ececee;
+  border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -212,7 +228,7 @@ const details = computed<DetailRow[]>(() => {
   align-items: baseline;
   gap: 8px;
   font-size: 12.5px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .process__dot {
   width: 6px;
@@ -221,9 +237,9 @@ const details = computed<DetailRow[]>(() => {
   flex: none;
   transform: translateY(-1px);
 }
-.process__dot--info { background: #d1d5db; }
-.process__dot--run { background: #2563eb; }
-.process__dot--ok { background: #16a34a; }
-.process__dot--ask { background: #d97706; }
-.process__dot--fail { background: #dc2626; }
+.process__dot--info { background: var(--border-strong); }
+.process__dot--run { background: var(--accent-solid); }
+.process__dot--ok { background: var(--success); }
+.process__dot--ask { background: var(--warn); }
+.process__dot--fail { background: var(--danger-solid); }
 </style>

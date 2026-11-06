@@ -374,18 +374,18 @@ onMounted(load)
 .repo-hint,
 .repo-error {
   font-size: 13px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .repo-error {
-  color: #dc2626;
+  color: var(--danger);
 }
 .repo-done {
   font-size: 13px;
-  color: #047857;
+  color: var(--success-text);
 }
 .repo-card {
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
   border-radius: 10px;
   padding: 16px 18px;
   margin-bottom: 16px;
@@ -403,7 +403,7 @@ onMounted(load)
 .repo-card__meta {
   margin: 0;
   font-size: 13px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .repo-card__clear {
   margin-left: 10px;
@@ -413,8 +413,8 @@ onMounted(load)
   margin-left: 6px;
   padding: 1px 8px;
   border-radius: 999px;
-  background: #ecfdf5;
-  color: #047857;
+  background: var(--success-bg);
+  color: var(--success-text);
   font-size: 12px;
   font-weight: 500;
 }
@@ -430,11 +430,11 @@ onMounted(load)
 .repo-table td {
   text-align: left;
   padding: 8px 10px;
-  border-bottom: 1px solid #f0f1f3;
+  border-bottom: 1px solid var(--divider);
   vertical-align: top;
 }
 .repo-table th {
-  color: #6b7280;
+  color: var(--text-secondary);
   font-weight: 500;
 }
 .repo-table__ops {
@@ -444,10 +444,10 @@ onMounted(load)
   margin-right: 6px;
 }
 .repo-dim {
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .repo-flag {
-  color: #b45309;
+  color: var(--warn-badge-text);
 }
 .repo-note {
   max-width: 260px;
@@ -456,24 +456,24 @@ onMounted(load)
   text-overflow: ellipsis;
 }
 .repo-input {
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   padding: 4px 8px;
   font-size: 13px;
   width: 180px;
 }
 .repo-inspect {
-  background: #f9fafb;
+  background: var(--panel-bg);
 }
 .repo-inspect__title {
   margin: 4px 0 6px;
   font-size: 13px;
-  color: #374151;
+  color: var(--text);
 }
 .repo-inspect__meta {
   margin: 0 0 8px;
   font-size: 12px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .repo-inspect__block {
   margin: 0 0 10px;
@@ -481,13 +481,13 @@ onMounted(load)
 .repo-inspect__heading {
   margin: 0 0 4px;
   font-size: 13px;
-  color: #374151;
+  color: var(--text);
 }
 .repo-inspect__history {
   margin: 0;
   padding-left: 18px;
   font-size: 13px;
-  color: #374151;
+  color: var(--text);
 }
 .repo-inspect__files {
   margin: 0 0 6px;
@@ -496,20 +496,20 @@ onMounted(load)
   gap: 6px;
 }
 .repo-inspect__file--active {
-  border-color: #2563eb;
-  color: #2563eb;
+  border-color: var(--accent);
+  color: var(--accent);
 }
 .repo-inspect__flags {
   margin: 0 0 6px;
   padding-left: 18px;
   font-size: 13px;
-  color: #b45309;
+  color: var(--warn-badge-text);
 }
 .repo-inspect__content {
   margin: 0 0 6px;
   padding: 10px;
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
   border-radius: 6px;
   font-size: 12px;
   max-height: 240px;

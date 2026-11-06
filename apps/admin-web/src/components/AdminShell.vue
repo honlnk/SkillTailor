@@ -74,7 +74,7 @@ async function logout() {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  background: #f7f8fa;
+  background: var(--panel-bg);
 }
 .shell__header {
   display: flex;
@@ -82,8 +82,8 @@ async function logout() {
   gap: 16px;
   padding: 0 24px;
   height: 52px;
-  background: #ffffff;
-  border-bottom: 1px solid #e5e7eb;
+  background: var(--card-bg);
+  border-bottom: 1px solid var(--border);
   position: sticky;
   top: 0;
   z-index: 10;
@@ -91,13 +91,13 @@ async function logout() {
 .shell__brand {
   font-weight: 600;
   font-size: 16px;
-  color: #111827;
+  color: var(--text);
   text-decoration: none;
 }
 .shell__who {
   margin-left: auto;
   font-size: 13px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .shell__logout {
   margin-left: auto;
@@ -114,8 +114,8 @@ async function logout() {
   width: 220px;
   flex-shrink: 0;
   padding: 16px 0;
-  background: #eef0f3; /* 导航底色深一层（ui-design 视觉规范） */
-  border-right: 1px solid #e5e7eb;
+  background: var(--side-bg); /* 导航底色深一层（ui-design 视觉规范） */
+  border-right: 1px solid var(--border);
 }
 .shell__nav-item {
   display: flex;
@@ -123,16 +123,16 @@ async function logout() {
   gap: 2px;
   padding: 10px 20px;
   text-decoration: none;
-  color: #374151;
+  color: var(--text);
   border-left: 3px solid transparent;
 }
 .shell__nav-item:hover {
-  background: #e4e7eb;
+  background: var(--hover-bg-strong);
 }
 .shell__nav-item--active {
-  background: #ffffff;
-  border-left-color: #2563eb;
-  color: #111827;
+  background: var(--card-bg);
+  border-left-color: var(--accent);
+  color: var(--text);
 }
 .shell__nav-label {
   font-size: 14px;
@@ -140,7 +140,7 @@ async function logout() {
 }
 .shell__nav-desc {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .shell__main {
   flex: 1;

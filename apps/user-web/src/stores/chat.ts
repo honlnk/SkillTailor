@@ -173,6 +173,21 @@ export const useChatStore = defineStore('chat-workspace', () => {
     activeSkillId.value = skillId
     workspaceOpen.value = true
   }
+
+  /**
+   * 展开工作区时若还没选中技能，跟随本会话最新的成果（P10-05）。
+   *
+   * 刷新恢复路径只在「面板此前是打开的」时才自动选成果；用户刷新后手动点
+   * 工作区按钮会得到空白面板，尽管本会话明明产出过技能——这里补上同一
+   * 语义：没有选中就选最新的，已有选中则不改（不夺走用户的选择）。
+   */
+  function pickLatestArtifact(): void {
+    if (activeSkillId.value !== null) return
+    const all = Object.values(artifactsByRun.value).flat()
+    if (all.length === 0) return
+    const latest = [...all].sort((a, b) => a.sequence - b.sequence)
+    activeSkillId.value = latest[latest.length - 1].skill_id
+  }
   /**
    * 输入区状态：空闲 / 执行中 / 等待回答 / 正在停止（对齐 ui-design 输入区行为表）。
    * 正在停止不新增对外运行状态——是停止请求已落库、节点边界收敛前的窗口。
@@ -588,6 +603,7 @@ export const useChatStore = defineStore('chat-workspace', () => {
     artifactsByRun,
     checkResults,
     openSkillWorkspace,
+    pickLatestArtifact,
     closeStream,
   }
 })

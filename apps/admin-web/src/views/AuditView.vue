@@ -212,53 +212,53 @@ onMounted(load)
   flex-direction: column;
   gap: 4px;
   font-size: 13px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .audit-input {
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   padding: 5px 9px;
   font-size: 13px;
-  background: #ffffff;
+  background: var(--card-bg);
 }
 .audit-note {
   margin: 0 0 16px;
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--text-faint);
 }
 .audit-hint {
   font-size: 13px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .audit-error {
   font-size: 13px;
-  color: #dc2626;
+  color: var(--danger);
 }
 .audit-dim {
-  color: #6b7280;
+  color: var(--text-secondary);
   font-size: 12px;
 }
 .audit-reason {
-  color: #b45309;
+  color: var(--warn-badge-text);
   font-size: 12px;
 }
 .audit-table {
   width: 100%;
   border-collapse: collapse;
   font-size: 13px;
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
   border-radius: 10px;
 }
 .audit-table th,
 .audit-table td {
   text-align: left;
   padding: 8px 10px;
-  border-bottom: 1px solid #f0f1f3;
+  border-bottom: 1px solid var(--divider);
   vertical-align: top;
 }
 .audit-table thead th {
-  color: #6b7280;
+  color: var(--text-secondary);
   font-weight: 500;
 }
 </style>

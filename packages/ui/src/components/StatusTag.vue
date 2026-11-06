@@ -15,27 +15,27 @@ defineProps<{
   padding: 2px 8px;
   border-radius: 4px;
   font-size: 12px;
-  background: #f3f4f6;
-  color: #374151;
+  background: var(--hover-bg);
+  color: var(--text);
 }
 .status-tag--running {
-  background: #dbeafe;
-  color: #1d4ed8;
+  background: var(--accent-bg);
+  color: var(--accent-strong);
 }
 .status-tag--waiting_user {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--warn-badge-bg);
+  color: var(--warn-badge-text);
 }
 .status-tag--succeeded {
-  background: #dcfce7;
-  color: #15803d;
+  background: var(--success-bg);
+  color: var(--success-text);
 }
 .status-tag--failed {
-  background: #fee2e2;
-  color: #b91c1c;
+  background: var(--danger-bg);
+  color: var(--danger-text);
 }
 .status-tag--cancelled {
-  background: #f3f4f6;
-  color: #6b7280;
+  background: var(--hover-bg);
+  color: var(--text-secondary);
 }
 </style>

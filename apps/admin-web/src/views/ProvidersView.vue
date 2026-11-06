@@ -443,8 +443,8 @@ onMounted(loadAll)
 
 <style scoped>
 .pv-card {
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
   border-radius: 10px;
   padding: 18px 20px;
   margin-bottom: 16px;
@@ -456,22 +456,22 @@ onMounted(loadAll)
 .pv-subsection {
   margin: 14px 0 8px;
   font-size: 13px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .pv-hint {
   font-size: 13px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .pv-error {
   font-size: 13px;
-  color: #dc2626;
+  color: var(--danger);
 }
 .pv-ok {
   font-size: 13px;
-  color: #059669;
+  color: var(--success);
 }
 .pv-warn {
-  color: #b45309;
+  color: var(--warn-badge-text);
   font-weight: 500;
 }
 .pv-table {
@@ -483,15 +483,15 @@ onMounted(loadAll)
 .pv-table td {
   text-align: left;
   padding: 8px 10px;
-  border-bottom: 1px solid #f0f1f3;
+  border-bottom: 1px solid var(--divider);
   vertical-align: top;
 }
 .pv-table thead th {
-  color: #6b7280;
+  color: var(--text-secondary);
   font-weight: 500;
 }
 .pv-table tbody th {
-  color: #6b7280;
+  color: var(--text-secondary);
   font-weight: 500;
   width: 120px;
 }
@@ -501,11 +501,11 @@ onMounted(loadAll)
   word-break: break-all;
 }
 .pv-dim {
-  color: #6b7280;
+  color: var(--text-secondary);
   white-space: nowrap;
 }
 .pv-provider {
-  border: 1px solid #f0f1f3;
+  border: 1px solid var(--divider);
   border-radius: 8px;
   margin-bottom: 10px;
 }
@@ -524,13 +524,13 @@ onMounted(loadAll)
   font-weight: 600;
 }
 .pv-meta {
-  color: #6b7280;
+  color: var(--text-secondary);
   font-size: 12px;
 }
 .pv-badge {
   margin-left: auto;
-  background: #ecfdf5;
-  color: #047857;
+  background: var(--success-bg);
+  color: var(--success-text);
   border-radius: 999px;
   padding: 2px 10px;
   font-size: 12px;
@@ -560,11 +560,11 @@ onMounted(loadAll)
   font-size: 13px;
 }
 .pv-field > span {
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .pv-field input,
 .pv-field select {
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   padding: 7px 9px;
   font-size: 13px;
@@ -588,7 +588,7 @@ onMounted(loadAll)
 .pv-summary-item {
   display: flex;
   gap: 10px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 8px 12px;
   font-size: 13px;

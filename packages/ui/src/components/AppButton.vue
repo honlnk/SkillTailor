@@ -24,9 +24,9 @@ withDefaults(
   padding: 6px 14px;
   font-size: 14px;
   border-radius: 6px;
-  border: 1px solid #d1d5db;
-  background: #ffffff;
-  color: #111827;
+  border: 1px solid var(--border-strong);
+  background: var(--card-bg);
+  color: var(--text);
   cursor: pointer;
 }
 .app-button:disabled {
@@ -34,13 +34,13 @@ withDefaults(
   cursor: not-allowed;
 }
 .app-button--primary {
-  background: #2563eb;
-  border-color: #2563eb;
-  color: #ffffff;
+  background: var(--accent-solid);
+  border-color: var(--accent);
+  color: var(--text-on-accent);
 }
 .app-button--danger {
-  background: #dc2626;
-  border-color: #dc2626;
-  color: #ffffff;
+  background: var(--danger-solid);
+  border-color: var(--danger);
+  color: var(--text-on-accent);
 }
 </style>

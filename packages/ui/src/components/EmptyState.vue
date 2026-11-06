@@ -16,7 +16,7 @@ defineProps<{
 .empty-state {
   padding: 48px 16px;
   text-align: center;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .empty-state__text {
   margin: 0;
@@ -25,6 +25,6 @@ defineProps<{
 .empty-state__hint {
   margin: 8px 0 0;
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--text-faint);
 }
 </style>

@@ -454,15 +454,15 @@ watch(
   height: 100vh;
   display: flex;
   overflow: hidden;
-  background: #ffffff;
+  background: var(--main-bg);
 }
 .skills-side {
   width: 300px;
   flex: none;
   display: flex;
   flex-direction: column;
-  border-right: 1px solid #ececef;
-  background: #fafafa;
+  border-right: 1px solid var(--border);
+  background: var(--panel-bg);
   min-height: 0;
 }
 .skills-side__header {
@@ -474,11 +474,11 @@ watch(
 .skills-side__title {
   font-size: 15px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--text);
 }
 .skills-side__count {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--text-faint);
 }
 .skills-side__tools {
   padding: 0 12px 10px;
@@ -491,14 +491,14 @@ watch(
   box-sizing: border-box;
   padding: 7px 10px;
   font-size: 13px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: #ffffff;
-  color: #111827;
+  background: var(--card-bg);
+  color: var(--text);
 }
 .skills-side__search:focus {
   outline: none;
-  border-color: #2563eb;
+  border-color: var(--accent);
 }
 .skills-side__filters {
   display: flex;
@@ -508,19 +508,19 @@ watch(
 .skills-side__filter {
   padding: 4px 10px;
   font-size: 12px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 999px;
-  background: #ffffff;
-  color: #6b7280;
+  background: var(--card-bg);
+  color: var(--text-secondary);
   cursor: pointer;
 }
 .skills-side__filter:hover {
-  border-color: #d1d5db;
+  border-color: var(--border-strong);
 }
 .skills-side__filter--active {
-  border-color: #2563eb;
-  background: #eff6ff;
-  color: #2563eb;
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
 }
 .skills-side__list {
   flex: 1;
@@ -540,10 +540,10 @@ watch(
   cursor: pointer;
 }
 .skills-side__item:hover {
-  background: #f0f0f1;
+  background: var(--hover-bg);
 }
 .skills-side__item--active {
-  background: #eff6ff;
+  background: var(--accent-bg);
 }
 .skills-side__item-row {
   display: flex;
@@ -553,13 +553,13 @@ watch(
 }
 .skills-side__item-name {
   font-size: 13px;
-  color: #1f2937;
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .skills-side__item--active .skills-side__item-name {
-  color: #1d4ed8;
+  color: var(--accent-strong);
 }
 .skills-side__badge {
   flex: none;
@@ -568,19 +568,19 @@ watch(
   border-radius: 999px;
 }
 .skills-side__badge--on {
-  background: #dcfce7;
-  color: #15803d;
+  background: var(--success-bg);
+  color: var(--success-text);
 }
 .skills-side__badge--off {
-  background: #f3f4f6;
-  color: #6b7280;
+  background: var(--hover-bg);
+  color: var(--text-secondary);
 }
 .skills-side__item-sub {
   margin-top: 3px;
 }
 .skills-side__version {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--text-faint);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -588,17 +588,17 @@ watch(
 .skills-side__time {
   flex: none;
   font-size: 12px;
-  color: #c0c0c2;
+  color: var(--text-faint);
 }
 .skills-side__empty,
 .skills-side__error {
   padding: 24px 12px;
   font-size: 13px;
-  color: #9ca3af;
+  color: var(--text-faint);
   text-align: center;
 }
 .skills-side__error {
-  color: #dc2626;
+  color: var(--danger);
 }
 .skills-main {
   flex: 1;
@@ -614,7 +614,7 @@ watch(
 }
 .skills-main__hint {
   font-size: 14px;
-  color: #9ca3af;
+  color: var(--text-faint);
 }
 .skills-main__content {
   display: flex;
@@ -639,7 +639,7 @@ watch(
 .skills-main__name {
   font-size: 20px;
   font-weight: 600;
-  color: #111827;
+  color: var(--text);
   margin: 0;
 }
 .skills-main__state {
@@ -648,24 +648,24 @@ watch(
   border-radius: 999px;
 }
 .skills-main__state--on {
-  background: #dcfce7;
-  color: #15803d;
+  background: var(--success-bg);
+  color: var(--success-text);
 }
 .skills-main__state--off {
-  background: #f3f4f6;
-  color: #6b7280;
+  background: var(--hover-bg);
+  color: var(--text-secondary);
 }
 .skills-main__state--draft {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--warn-badge-bg);
+  color: var(--warn-badge-text);
 }
 .skills-main__rev {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .skills-main__version {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--text-faint);
 }
 .skills-main__actions {
   display: flex;
@@ -675,30 +675,30 @@ watch(
 .skills-main__action {
   padding: 6px 13px;
   font-size: 13px;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
-  background: #ffffff;
-  color: #374151;
+  background: var(--card-bg);
+  color: var(--text);
   cursor: pointer;
 }
 .skills-main__action:hover:not(:disabled) {
-  border-color: #2563eb;
-  color: #2563eb;
+  border-color: var(--accent);
+  color: var(--accent);
 }
 .skills-main__action:disabled {
-  border-color: #e5e7eb;
-  background: #f3f4f6;
-  color: #9ca3af;
+  border-color: var(--border);
+  background: var(--hover-bg);
+  color: var(--text-faint);
   cursor: not-allowed;
 }
 .skills-main__action--danger {
-  border-color: #fca5a5;
-  color: #dc2626;
+  border-color: var(--danger-border);
+  color: var(--danger);
 }
 .skills-main__action--danger:hover:not(:disabled) {
-  border-color: #dc2626;
-  background: #fef2f2;
-  color: #dc2626;
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 .skills-main__rename {
   display: flex;
@@ -710,13 +710,13 @@ watch(
   max-width: 360px;
   padding: 6px 10px;
   font-size: 13px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 8px;
-  color: #111827;
+  color: var(--text);
 }
 .skills-main__rename-input:focus {
   outline: none;
-  border-color: #2563eb;
+  border-color: var(--accent);
 }
 .skills-main__note {
   font-size: 12px;
@@ -725,10 +725,10 @@ watch(
   word-break: break-all;
 }
 .skills-main__note--ok {
-  color: #16a34a;
+  color: var(--success);
 }
 .skills-main__note--error {
-  color: #dc2626;
+  color: var(--danger);
 }
 .skills-main__body {
   display: flex;
@@ -736,7 +736,7 @@ watch(
   gap: 18px;
 }
 .skills-main__section {
-  border: 1px solid #ececef;
+  border: 1px solid var(--border);
   border-radius: 10px;
   padding: 14px 16px;
 }
@@ -750,7 +750,7 @@ watch(
 .skills-main__section-title {
   font-size: 14px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--text);
   margin: 0 0 10px;
 }
 .skills-main__section-head .skills-main__section-title {
@@ -763,16 +763,16 @@ watch(
 .skills-main__file-view {
   padding: 4px 10px;
   font-size: 12px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 999px;
-  background: #ffffff;
-  color: #6b7280;
+  background: var(--card-bg);
+  color: var(--text-secondary);
   cursor: pointer;
 }
 .skills-main__file-view--active {
-  border-color: #2563eb;
-  background: #eff6ff;
-  color: #2563eb;
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
 }
 .skills-main__revisions {
   width: 100%;
@@ -782,17 +782,17 @@ watch(
 .skills-main__revisions th {
   text-align: left;
   font-weight: 500;
-  color: #6b7280;
+  color: var(--text-secondary);
   padding: 6px 8px;
-  border-bottom: 1px solid #ececef;
+  border-bottom: 1px solid var(--border);
 }
 .skills-main__revisions td {
   padding: 7px 8px;
-  color: #374151;
-  border-bottom: 1px solid #f5f5f6;
+  color: var(--text);
+  border-bottom: 1px solid var(--divider);
 }
 .skills-main__revision--current td {
-  color: #1d4ed8;
+  color: var(--accent-strong);
 }
 .skills-main__files {
   display: flex;
@@ -806,25 +806,25 @@ watch(
   align-items: center;
   font-size: 12px;
   padding: 3px 9px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 999px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 .skills-main__file-path {
-  color: #374151;
+  color: var(--text);
 }
 .skills-main__file-bytes {
-  color: #9ca3af;
+  color: var(--text-faint);
 }
 .skills-main__code {
   margin: 0;
   padding: 12px;
   font-size: 12px;
   line-height: 1.6;
-  background: #f9fafb;
-  border: 1px solid #ececef;
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
   border-radius: 8px;
-  color: #374151;
+  color: var(--text);
   overflow: auto;
   max-height: 420px;
   white-space: pre-wrap;
