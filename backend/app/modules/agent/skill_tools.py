@@ -28,6 +28,7 @@ import json
 
 from app.infrastructure.db import get_session_factory
 from app.infrastructure.errors import AppError
+from app.infrastructure.limits import load_limits
 from app.modules.agent.loop import ToolExecutor
 from app.modules.tools.authorization import ActorScope
 
@@ -43,8 +44,10 @@ MAX_ISSUES = 20  # 单次校验返回的 issue 上限，超出截断并标记
 # P07-02 制作循环次数上限：校验与修正（create/save_draft 文件集提交）分别计数。
 # 作用域 = 一次图执行段（与 P05-07 预算按段重置一致；每次重置都需用户交互驱动，
 # 模型无法自行刷新预算）。全局兜底仍是 AgentLimits.max_tool_calls。
-MAX_VALIDATIONS_PER_RUN = 5
-MAX_SUBMISSIONS_PER_RUN = 5
+# P10-08：默认值统一声明在 infrastructure/limits，可用环境变量覆盖。
+_AUTHORING_LIMITS = load_limits()[0].agent
+MAX_VALIDATIONS_PER_RUN = _AUTHORING_LIMITS.max_validations_per_run
+MAX_SUBMISSIONS_PER_RUN = _AUTHORING_LIMITS.max_submissions_per_run
 
 MANAGE_ACTIONS = (
     "list",            # 本人技能清单（含当前修订摘要与草稿标记）

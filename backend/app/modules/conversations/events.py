@@ -19,11 +19,14 @@ from collections.abc import Iterator
 from sqlalchemy import select
 
 from app.infrastructure.db import session_scope
+from app.infrastructure.limits import load_limits
 from app.modules.runtime_models import Run, RunEvent
 
-POLL_INTERVAL_SECONDS = 0.5
-HEARTBEAT_SECONDS = 15.0
-BATCH_LIMIT = 200
+# P10-08：心跳、轮询与事件批量上限统一声明在 infrastructure/limits。
+_EVENT_LIMITS = load_limits()[0].event
+POLL_INTERVAL_SECONDS = _EVENT_LIMITS.poll_interval_seconds
+HEARTBEAT_SECONDS = _EVENT_LIMITS.heartbeat_seconds
+BATCH_LIMIT = _EVENT_LIMITS.batch_limit
 TERMINAL_STATUSES = ("succeeded", "failed", "cancelled")
 # 收尾事件：其后再无本执行阶段的事件，可作为收线依据
 CLOSING_EVENT_TYPES = ("run_finished", "error", "task_finished")

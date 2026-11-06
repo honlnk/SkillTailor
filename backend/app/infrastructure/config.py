@@ -69,6 +69,9 @@ class Settings:
         self.db2rest_datasource: str = os.getenv("DB2REST_DATASOURCE", "demo-business")
         # 与 compose 侧 .env 的 DB2REST_API_KEY 同名；DB2REST_TOKEN 为旧名兼容
         self.db2rest_api_key: str = os.getenv("DB2REST_API_KEY", "") or os.getenv("DB2REST_TOKEN", "")
+        # P10-08：查询上限与超时改由 infrastructure/limits 读同名环境变量并实际执行
+        # （此前这两项定义了却无人读取）。这里保留给既有读取方，新代码用
+        # limits.load_limits()。
         self.query_timeout_seconds: float = float(os.getenv("QUERY_TIMEOUT_SECONDS", "10"))
         self.query_max_limit: int = int(os.getenv("QUERY_MAX_LIMIT", "200"))
 

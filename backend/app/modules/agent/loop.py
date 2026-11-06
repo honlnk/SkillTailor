@@ -22,10 +22,14 @@ from typing import Callable, TypedDict
 from langgraph.errors import GraphInterrupt
 from langgraph.graph import END, START, StateGraph
 
+from app.infrastructure.limits import load_limits
 from app.modules.models.model_entry import ToolCallAggregated
 
 AGENT_NODE = "agent"
 TOOLS_NODE = "tools"
+
+# P10-08：轮次/工具次数/总预算的默认值统一从 infrastructure/limits 读取
+_AGENT_LIMITS = load_limits()[0].agent
 
 # 结束原因
 STOP_COMPLETED = "completed"
@@ -42,11 +46,15 @@ TOOL_FAILED_CODE = "tool_failed"
 
 @dataclass(frozen=True)
 class AgentLimits:
-    """循环预算：模型轮数 / 工具调用次数 / 总耗时（P05-02 接入正式工具时生效）。"""
+    """循环预算：模型轮数 / 工具调用次数 / 总耗时。
 
-    max_model_rounds: int = 8
-    max_tool_calls: int = 16
-    total_budget_seconds: float = 300.0
+    默认值取自 infrastructure/limits（P10-08 六类上限一处可查，支持环境变量
+    覆盖）；测试与调用方仍可显式传值。
+    """
+
+    max_model_rounds: int = _AGENT_LIMITS.max_model_rounds
+    max_tool_calls: int = _AGENT_LIMITS.max_tool_calls
+    total_budget_seconds: float = _AGENT_LIMITS.total_budget_seconds
 
 
 @dataclass

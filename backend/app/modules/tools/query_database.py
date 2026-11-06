@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, Stric
 
 from app.infrastructure.config import Settings, get_settings
 from app.infrastructure.errors import AppError
+from app.infrastructure.limits import load_limits
 from app.infrastructure.logging import get_logger
 from app.modules.tools.data_catalog import (
     DATETIME_RSQL_FORMAT,
@@ -259,7 +260,11 @@ def translate_query(
     sort_dir = inp.order_dir or (resource.default_sort_dir if not inp.order_by else "asc")
     params["sort"] = f"{sort_col};{sort_dir}"
 
-    effective_limit = min(inp.limit or resource.default_limit, resource.max_limit)
+    # P10-08：资源目录的 max_limit 是首选值，全局 QUERY_MAX_LIMIT 是更外层闸门
+    # ——任一更严者生效，避免新增资源误把它自己的上限设成远超全局口径。
+    global_max_limit = load_limits()[0].query.max_limit
+    effective_limit = min(inp.limit or resource.default_limit,
+                          resource.max_limit, global_max_limit)
     effective_offset = min(inp.offset or 0, resource.max_offset)
     params["limit"] = effective_limit + 1  # 探测位：多取一行用于精确判定 truncated
     params["offset"] = effective_offset
@@ -318,7 +323,10 @@ async def run_query_database(
     )
     base = f"{settings.db2rest_url.rstrip('/')}/v1/rdbms/{datasource.db_id}/{resource.table}"
     headers = {"X-API-KEY": settings.db2rest_api_key}
-    timeout = httpx.Timeout(min(resource.timeout_ms, datasource.request_timeout_cap_ms) / 1000)
+    # P10-08：QUERY_TIMEOUT_SECONDS 是全局超时上限，资源自身预算更小时取资源值。
+    budget_ms = min(resource.timeout_ms, datasource.request_timeout_cap_ms,
+                    int(load_limits()[0].query.timeout_seconds * 1000))
+    timeout = httpx.Timeout(budget_ms / 1000)
 
     start = time.monotonic()
     try:
@@ -339,7 +347,7 @@ async def run_query_database(
                 if count_resp.status_code == 200 and isinstance(count_resp.json().get("count"), int):
                     total_available = count_resp.json()["count"]
     except httpx.TimeoutException as exc:
-        raise QueryTimeoutError("查询超时", detail=f"{resource.name} 预算 {resource.timeout_ms}ms") from exc
+        raise QueryTimeoutError("查询超时", detail=f"{resource.name} 预算 {budget_ms}ms") from exc
     except httpx.TransportError as exc:
         raise QueryGatewayUnavailable("查询网关不可用", detail=type(exc).__name__) from exc
     except QueryGatewayError:

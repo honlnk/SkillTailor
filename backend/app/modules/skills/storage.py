@@ -33,6 +33,7 @@ from app.infrastructure.errors import (
     NotFoundError,
     PermissionDeniedError,
 )
+from app.infrastructure.limits import load_limits
 from app.modules.ownership import ensure_owned
 from app.modules.skills import contracts as skill_contracts
 from app.modules.skills import models
@@ -46,18 +47,21 @@ REFERENCE_PATTERN = re.compile(
 _WORKFLOW_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 _WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:")
 
-MAX_PATH_CHARS = 256
-MAX_REFERENCE_FILES = 8
-MAX_TOTAL_FILES = 3 + MAX_REFERENCE_FILES
-MAX_TOTAL_BYTES = 2 * 1_048_576
+# P10-08：包大小上限集中声明在 infrastructure/limits（六类上限一处可查），
+# 此处保留同名模块常量供既有代码与测试引用，取值来自同一来源。
+_PACKAGE_LIMITS = load_limits()[0].package
+MAX_PATH_CHARS = _PACKAGE_LIMITS.max_path_chars
+MAX_REFERENCE_FILES = _PACKAGE_LIMITS.max_reference_files
+MAX_TOTAL_FILES = _PACKAGE_LIMITS.max_total_files
+MAX_TOTAL_BYTES = _PACKAGE_LIMITS.max_total_bytes
 # workflow.json 与校验器 MAX_BYTES（1 MiB）一致；SKILL.md 是说明正文，参考
 # Agent Skills 常见规模取 64 KiB；examples 与单篇 references 取 256 KiB。
 FILE_MAX_BYTES = {
-    "SKILL.md": 64 * 1024,
-    "workflow.json": 1_048_576,
-    "examples.json": 256 * 1024,
+    "SKILL.md": _PACKAGE_LIMITS.skill_md_max_bytes,
+    "workflow.json": _PACKAGE_LIMITS.workflow_json_max_bytes,
+    "examples.json": _PACKAGE_LIMITS.examples_json_max_bytes,
 }
-REFERENCE_MAX_BYTES = 256 * 1024
+REFERENCE_MAX_BYTES = _PACKAGE_LIMITS.reference_max_bytes
 
 
 class SkillFileRejected(AppError):

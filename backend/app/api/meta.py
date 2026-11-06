@@ -1,6 +1,8 @@
 """元信息与健康检查。
 
 区分存活（进程可响应）与依赖就绪（应用数据库、DB2Rest 网关可达）。
+P10-08 增加 /limits：返回六类上限的实际生效值与来源，便于核对配置确实
+被读取（此前 QUERY_MAX_LIMIT / QUERY_TIMEOUT_SECONDS 定义了却无人读取）。
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from pydantic import BaseModel
 
 from app.infrastructure.config import get_settings
 from app.infrastructure.db import get_engine
+from app.infrastructure.limits import limits_snapshot
 
 router = APIRouter(tags=["meta"])
 
@@ -36,6 +39,12 @@ class Readiness(BaseModel):
 @router.get("/health/live", response_model=Liveness)
 async def liveness() -> Liveness:
     return Liveness()
+
+
+@router.get("/limits")
+async def limits() -> dict:
+    """六类运行上限的实际生效值与来源（default / env）。只读、无敏感值。"""
+    return limits_snapshot().as_dict()
 
 
 @router.get("/health/ready", response_model=Readiness)
