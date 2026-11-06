@@ -7,6 +7,15 @@ requires-python = ">=3.11"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+# P10-09：分组标记供 CI 分别调度。
+#   integration   需要真实 MySQL（work1）——这是本项目的默认门禁部分，缺库即失败
+#   browser       需要真实浏览器与运行中的 API/前端（显式任务，不进默认门禁）
+#   real_model    真实模型调用（显式任务；缺 Key 时跳过并说明，绝不算通过）
+markers = [
+    "integration: 需要真实 MySQL 应用库",
+    "browser: 需要运行中的 API/前端与浏览器",
+    "real_model: 真实模型调用（显式任务，缺 Key 跳过）",
+]
 
 [tool.ruff]
 line-length = 120
