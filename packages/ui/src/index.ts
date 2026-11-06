@@ -10,6 +10,8 @@ import StatusTag from './components/StatusTag.vue'
 export { AppFrame, PageHeader, EmptyState, AppButton, StatusTag }
 export { initTheme, toggleTheme, currentTheme, systemTheme } from './theme'
 export type { ThemeName } from './theme'
+export { useViewport, viewportName } from './viewport'
+export type { ViewportName } from './viewport'
 
 export interface PlatformInstallOptions {
   appName: string

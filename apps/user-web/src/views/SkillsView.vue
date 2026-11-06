@@ -19,6 +19,7 @@ import { ApiError } from '@agent-platform/api-client'
 import type { SkillListItem, SkillRevisionItem, SkillSummary } from '@agent-platform/api-client'
 import IconNav from '../components/workspace/IconNav.vue'
 import { userApi } from '../lib/api'
+import { useListDrawer } from '../lib/listDrawer'
 import { useChatStore, skillVersionLabel } from '../stores/chat'
 
 type SourceFilter = 'all' | 'draft' | 'saved' | 'disabled'
@@ -248,13 +249,68 @@ watch(
     }
   },
 )
+
+// ---- 响应式（P10-06）：<1024 列表转抽屉；选中后详情全宽并可返回列表 ----
+const { viewport, listOpen, navOpen, openList, closeList, openNav, closeOverlay } =
+  useListDrawer()
+
+/** 列表可见：宽屏常驻；窄屏无选中时直接占满（列表页），有选中则按抽屉开关。 */
+const listVisible = computed(() =>
+  !viewport.isNarrow.value || selectedId.value === null || listOpen.value)
+
+function selectFromList(skillId: string): void {
+  select(skillId)
+  closeList()
+}
+
+/** 详情页「列表」入口（窄屏）：打开抽屉但不丢选中，可回到原详情。 */
+function showListDrawer(): void {
+  openList()
+}
+
+/** 列表头的导航入口（<768）：导航也是抽屉，避免它长期占掉 56px。 */
+function navTarget(event: Event): void {
+  openNav(event)
+}
 </script>
 
 <template>
-  <div class="skills-page">
+  <div
+    class="skills-page"
+    :class="{
+      'skills-page--narrow': viewport.isNarrow.value,
+      'skills-page--list-open': listVisible && viewport.isNarrow.value,
+      'skills-page--nav-open': navOpen,
+    }"
+  >
     <IconNav v-model="chat.nav" />
-    <aside class="skills-side">
+    <div
+      v-if="(listOpen || navOpen) && viewport.isNarrow.value && (navOpen || selectedId !== null)"
+      class="skills-page__backdrop"
+      aria-hidden="true"
+      @click="closeOverlay"
+    ></div>
+    <aside
+      v-show="listVisible"
+      id="skills-list"
+      class="skills-side"
+      :class="{ 'skills-side--drawer': viewport.isNarrow.value && listOpen }"
+    >
       <header class="skills-side__header">
+        <button
+          v-if="viewport.isMobile.value"
+          type="button"
+          class="skills-side__nav"
+          title="导航"
+          aria-label="打开导航"
+          aria-controls="main-nav"
+          :aria-expanded="navOpen"
+          @click="navTarget"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 6h16M4 12h10M4 18h16" />
+          </svg>
+        </button>
         <span class="skills-side__title">我的技能</span>
         <span class="skills-side__count">{{ filtered.length }}/{{ skills.length }}</span>
       </header>
@@ -293,7 +349,7 @@ watch(
           role="listitem"
           class="skills-side__item"
           :class="{ 'skills-side__item--active': item.skill_id === selectedId }"
-          @click="select(item.skill_id)"
+          @click="selectFromList(item.skill_id)"
         >
           <div class="skills-side__item-row">
             <span class="skills-side__item-name">{{ item.name }}</span>
@@ -317,6 +373,14 @@ watch(
     </aside>
 
     <section class="skills-main" aria-label="技能详情">
+      <div v-if="viewport.isNarrow.value" class="skills-main__mobile-bar">
+        <button type="button" class="skills-main__back" @click="showListDrawer">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m15 6-6 6 6 6" />
+          </svg>
+          列表
+        </button>
+      </div>
       <div v-if="!selectedId" class="skills-main__placeholder">
         <p class="skills-main__hint">选择左侧技能查看详情、修订历史与操作</p>
       </div>
@@ -392,26 +456,28 @@ watch(
         <div class="skills-main__body">
           <section class="skills-main__section" aria-label="修订历史">
             <h2 class="skills-main__section-title">修订历史</h2>
-            <table class="skills-main__revisions">
-              <thead>
-                <tr>
-                  <th>修订</th><th>展示版本</th><th>文件</th><th>大小</th><th>保存时间</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="rev in revisions"
-                  :key="rev.revision_id"
-                  :class="{ 'skills-main__revision--current': rev.is_current }"
-                >
-                  <td>{{ rev.revision_no }}{{ rev.is_current ? '（当前）' : '' }}</td>
-                  <td>{{ rev.display_version ?? '—' }}</td>
-                  <td>{{ rev.file_count }}</td>
-                  <td>{{ rev.total_bytes }} B</td>
-                  <td>{{ timeText(rev.created_at) }}</td>
-                </tr>
-              </tbody>
-            </table>
+            <div class="ui-table-scroll">
+              <table class="skills-main__revisions">
+                <thead>
+                  <tr>
+                    <th>修订</th><th>展示版本</th><th>文件</th><th>大小</th><th>保存时间</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="rev in revisions"
+                    :key="rev.revision_id"
+                    :class="{ 'skills-main__revision--current': rev.is_current }"
+                  >
+                    <td>{{ rev.revision_no }}{{ rev.is_current ? '（当前）' : '' }}</td>
+                    <td>{{ rev.display_version ?? '—' }}</td>
+                    <td>{{ rev.file_count }}</td>
+                    <td>{{ rev.total_bytes }} B</td>
+                    <td>{{ timeText(rev.created_at) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </section>
 
           <section class="skills-main__section" aria-label="文件内容">
@@ -470,6 +536,9 @@ watch(
   align-items: center;
   justify-content: space-between;
   padding: 16px 16px 8px;
+}
+.skills-side__nav {
+  display: none;
 }
 .skills-side__title {
   font-size: 15px;
@@ -785,11 +854,14 @@ watch(
   color: var(--text-secondary);
   padding: 6px 8px;
   border-bottom: 1px solid var(--border);
+  white-space: nowrap;
 }
 .skills-main__revisions td {
   padding: 7px 8px;
   color: var(--text);
   border-bottom: 1px solid var(--divider);
+  /* 窄屏靠 .ui-table-scroll 横向滚动；单元格不折行，避免表头/日期被压成竖排 */
+  white-space: nowrap;
 }
 .skills-main__revision--current td {
   color: var(--accent-strong);
@@ -829,5 +901,134 @@ watch(
   max-height: 420px;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* ---- <1024 主从页转"列表 / 详情"单栏（P10-06） ---- */
+@media (max-width: 1023px) {
+  .skills-side {
+    width: 100%;
+    border-right: none;
+  }
+  .skills-side--drawer {
+    position: fixed;
+    left: 56px;
+    top: 0;
+    bottom: 0;
+    z-index: 26;
+    width: min(320px, 84vw);
+    box-shadow: var(--shadow-overlay);
+  }
+  .skills-page__backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 24;
+    background: rgba(0, 0, 0, 0.32);
+  }
+  .skills-main__mobile-bar {
+    display: flex;
+    align-items: center;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .skills-main__back {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--accent);
+    font-size: 13px;
+    padding: 6px 8px;
+    cursor: pointer;
+  }
+  .skills-main__back svg {
+    width: 16px;
+    height: 16px;
+  }
+  .skills-main__back:hover {
+    background: var(--hover-bg);
+  }
+  .skills-main__content {
+    padding: 12px 14px 28px;
+  }
+}
+@media (max-width: 767px) {
+  .skills-side__item {
+    min-height: var(--touch-target);
+    padding: 10px;
+  }
+  .skills-side__filter {
+    min-height: 32px;
+  }
+  .skills-side__search {
+    min-height: 36px;
+  }
+  .skills-main__mobile-bar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: var(--main-bg);
+  }
+  .skills-main__back {
+    min-height: var(--touch-target);
+    padding: 8px 10px;
+  }
+  .skills-main__actions {
+    gap: 6px;
+  }
+  .skills-main__action {
+    min-height: var(--touch-target);
+  }
+  .skills-main__content {
+    padding: 10px 12px 32px;
+  }
+  .skills-main__section {
+    padding: 12px;
+  }
+  .skills-side--drawer {
+    left: 0;
+    width: min(300px, 86vw);
+  }
+  /* <768 导航让位内容：图标导航转抽屉，列表/详情占满整屏 */
+  .skills-page :deep(.icon-nav) {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 28;
+    transform: translateX(-100%);
+    transition: transform 0.18s ease;
+  }
+  .skills-page--nav-open :deep(.icon-nav) {
+    transform: none;
+  }
+  .skills-page__backdrop {
+    z-index: 27;
+  }
+  .skills-side__nav {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--touch-target);
+    height: var(--touch-target);
+    margin-right: 4px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .skills-side__nav svg {
+    width: 18px;
+    height: 18px;
+  }
+  .skills-side__nav:hover {
+    background: var(--hover-bg);
+    color: var(--text);
+  }
+  .skills-side__header {
+    padding: 8px 12px 6px;
+  }
 }
 </style>

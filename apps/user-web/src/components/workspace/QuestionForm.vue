@@ -216,4 +216,36 @@ async function cancelRun(): Promise<void> {
   font-size: 13px;
   color: var(--success-text);
 }
+
+/* ---- <768 触屏档（P10-06）：选项整行可点、提交与取消各占 44px ---- */
+@media (max-width: 767px) {
+  .qform {
+    margin: 0 12px 8px;
+    padding: 12px 14px 10px;
+  }
+  .qform__choices {
+    flex-direction: column;
+    gap: 0;
+  }
+  .qform__choice {
+    min-height: var(--touch-target);
+    padding: 6px 0;
+  }
+  .qform__choice input {
+    width: 18px;
+    height: 18px;
+  }
+  .qform__actions {
+    flex-wrap: wrap;
+  }
+  .qform__submit {
+    min-height: var(--touch-target);
+    padding: 10px 18px;
+    font-size: 14px;
+  }
+  .qform__cancel {
+    min-height: var(--touch-target);
+    font-size: 14px;
+  }
+}
 </style>

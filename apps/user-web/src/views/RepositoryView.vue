@@ -23,6 +23,7 @@ import type {
 } from '@agent-platform/api-client'
 import IconNav from '../components/workspace/IconNav.vue'
 import { userApi } from '../lib/api'
+import { useListDrawer } from '../lib/listDrawer'
 import { useChatStore } from '../stores/chat'
 
 const STATUS_LABELS: Record<RepositoryVersionItem['status'], string> = {
@@ -137,6 +138,18 @@ function select(skillId: string): void {
   if (skillId === selectedId.value) return
   void router.replace({ name: 'repository', params: { skillId } })
   void loadDetail(skillId)
+}
+
+// ---- 响应式（P10-06）：<1024 列表转抽屉；选中后详情全宽并可回列表 ----
+const { viewport, listOpen, navOpen, openList, closeList, openNav, closeOverlay } =
+  useListDrawer()
+
+const listVisible = computed(() =>
+  !viewport.isNarrow.value || selectedId.value === null || listOpen.value)
+
+function selectFromList(skillId: string): void {
+  select(skillId)
+  closeList()
 }
 
 async function selectVersion(versionId: string): Promise<void> {
@@ -276,10 +289,37 @@ watch(
 </script>
 
 <template>
-  <div class="repo-page">
+  <div
+    class="repo-page"
+    :class="{
+      'repo-page--narrow': viewport.isNarrow.value,
+      'repo-page--list-open': listVisible && viewport.isNarrow.value,
+      'repo-page--nav-open': navOpen,
+    }"
+  >
     <IconNav v-model="chat.nav" />
-    <aside class="repo-side">
+    <div
+      v-if="(listOpen || navOpen) && viewport.isNarrow.value && (navOpen || selectedId !== null)"
+      class="repo-page__backdrop"
+      aria-hidden="true"
+      @click="closeOverlay"
+    ></div>
+    <aside v-show="listVisible" class="repo-side" :class="{ 'repo-side--drawer': viewport.isNarrow.value && listOpen }">
       <header class="repo-side__header">
+        <button
+          v-if="viewport.isMobile.value"
+          type="button"
+          class="repo-side__nav"
+          title="导航"
+          aria-label="打开导航"
+          aria-controls="main-nav"
+          :aria-expanded="navOpen"
+          @click="openNav"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 6h16M4 12h10M4 18h16" />
+          </svg>
+        </button>
         <span class="repo-side__title">技能仓库</span>
         <span class="repo-side__count">{{ skills.length }}</span>
       </header>
@@ -300,7 +340,7 @@ watch(
           role="listitem"
           class="repo-side__item"
           :class="{ 'repo-side__item--active': item.repository_skill_id === selectedId }"
-          @click="select(item.repository_skill_id)"
+          @click="selectFromList(item.repository_skill_id)"
         >
           <div class="repo-side__item-row">
             <span class="repo-side__item-name">{{ item.name }}</span>
@@ -320,6 +360,14 @@ watch(
     </aside>
 
     <section class="repo-main" aria-label="共享技能详情">
+      <div v-if="viewport.isNarrow.value" class="repo-main__mobile-bar">
+        <button type="button" class="repo-main__back" @click="openList">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m15 6-6 6 6 6" />
+          </svg>
+          列表
+        </button>
+      </div>
       <div v-if="!selectedId" class="repo-main__placeholder">
         <p class="repo-main__hint">选择左侧共享技能查看版本、兼容性与安装</p>
       </div>
@@ -339,7 +387,8 @@ watch(
 
         <section class="repo-main__section" aria-label="版本清单">
           <h2 class="repo-main__section-title">版本</h2>
-          <table class="repo-main__versions">
+          <div class="ui-table-scroll">
+            <table class="repo-main__versions">
             <thead>
               <tr>
                 <th>版本</th><th>状态</th><th>文件</th><th>大小</th><th>上传</th><th>日期</th><th></th>
@@ -396,6 +445,7 @@ watch(
               </tr>
             </tbody>
           </table>
+          </div>
           <p class="repo-main__tip">非已发布版本仅作者可见；只有已发布版本可安装</p>
         </section>
 
@@ -569,6 +619,9 @@ watch(
   align-items: center;
   justify-content: space-between;
   padding: 16px 16px 8px;
+}
+.repo-side__nav {
+  display: none;
 }
 .repo-side__title {
   font-size: 15px;
@@ -745,11 +798,14 @@ watch(
   color: var(--text-secondary);
   padding: 6px 8px;
   border-bottom: 1px solid var(--border);
+  /* 窄屏靠 .ui-table-scroll 横向滚动；单元格不折行，避免表头/日期被压成竖排 */
+  white-space: nowrap;
 }
 .repo-main__versions td {
   padding: 7px 8px;
   color: var(--text);
   border-bottom: 1px solid var(--divider);
+  white-space: nowrap;
 }
 .repo-main__versions tbody tr {
   cursor: pointer;
@@ -980,5 +1036,130 @@ watch(
   word-break: break-word;
   width: 100%;
   box-sizing: border-box;
+}
+
+/* ---- <1024 主从页转"列表 / 详情"单栏（P10-06） ---- */
+@media (max-width: 1023px) {
+  .repo-side {
+    width: 100%;
+    border-right: none;
+  }
+  .repo-side--drawer {
+    position: fixed;
+    left: 56px;
+    top: 0;
+    bottom: 0;
+    z-index: 26;
+    width: min(320px, 84vw);
+    box-shadow: var(--shadow-overlay);
+  }
+  .repo-page__backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 24;
+    background: rgba(0, 0, 0, 0.32);
+  }
+  .repo-main__mobile-bar {
+    display: flex;
+    align-items: center;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .repo-main__back {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--accent);
+    font-size: 13px;
+    padding: 6px 8px;
+    cursor: pointer;
+  }
+  .repo-main__back svg {
+    width: 16px;
+    height: 16px;
+  }
+  .repo-main__back:hover {
+    background: var(--hover-bg);
+  }
+  .repo-main__content {
+    padding: 12px 14px 28px;
+  }
+}
+@media (max-width: 767px) {
+  .repo-side__item {
+    min-height: var(--touch-target);
+    padding: 10px;
+  }
+  .repo-side__search {
+    min-height: 36px;
+  }
+  .repo-side--drawer {
+    left: 0;
+    width: min(300px, 86vw);
+  }
+  /* <768 导航让位内容：图标导航转抽屉，列表/详情占满整屏 */
+  .repo-page :deep(.icon-nav) {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 28;
+    transform: translateX(-100%);
+    transition: transform 0.18s ease;
+  }
+  .repo-page--nav-open :deep(.icon-nav) {
+    transform: none;
+  }
+  .repo-page__backdrop {
+    z-index: 27;
+  }
+  .repo-side__nav {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--touch-target);
+    height: var(--touch-target);
+    margin-right: 4px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .repo-side__nav svg {
+    width: 18px;
+    height: 18px;
+  }
+  .repo-side__nav:hover {
+    background: var(--hover-bg);
+    color: var(--text);
+  }
+  .repo-side__header {
+    padding: 8px 12px 6px;
+  }
+  .repo-main__mobile-bar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: var(--main-bg);
+  }
+  .repo-main__back {
+    min-height: var(--touch-target);
+    padding: 8px 10px;
+  }
+  .repo-main__action,
+  .repo-main__link,
+  .repo-main__file-view {
+    min-height: var(--touch-target);
+  }
+  .repo-main__content {
+    padding: 10px 12px 32px;
+  }
+  .repo-main__section {
+    padding: 12px;
+  }
 }
 </style>

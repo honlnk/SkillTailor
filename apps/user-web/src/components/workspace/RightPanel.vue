@@ -16,6 +16,7 @@
  * 驱动（每会话一次）。
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useViewport } from '@agent-platform/ui'
 import type {
   SkillDiff,
   SkillDiffFile,
@@ -30,6 +31,8 @@ import { userApi } from '../../lib/api'
 import { useChatStore } from '../../stores/chat'
 
 const chat = useChatStore()
+const viewport = useViewport()
+const emit = defineEmits<{ (e: 'close'): void }>()
 const tab = ref<'flow' | 'changes' | 'checks'>('flow')
 /** 流程页子视图：预览 / 说明（SKILL.md）/ 原始配置（workflow.json）。 */
 const flowView = ref<'preview' | 'readme' | 'raw'>('preview')
@@ -596,6 +599,11 @@ function startResize(event: PointerEvent): void {
 }
 
 function onClose(): void {
+  // 覆盖视图档（<768）关闭交由父级统一处理：回原会话位置并回收焦点
+  if (viewport.isMobile.value) {
+    emit('close')
+    return
+  }
   chat.workspaceOpen = false
 }
 
@@ -1816,5 +1824,52 @@ onBeforeUnmount(onPointerUp)
 .flow-row__branch--taken {
   color: var(--success-text);
   font-weight: 500;
+}
+
+/* ---- 窄屏覆盖视图（P10-06）：<768 全宽，操作目标放大到触屏尺寸 ---- */
+@media (max-width: 767px) {
+  .workspace__header {
+    height: 52px;
+    padding: 0 8px 0 16px;
+  }
+  .workspace__close {
+    width: var(--touch-target);
+    height: var(--touch-target);
+  }
+  .workspace__tab {
+    padding: 12px 12px;
+    min-height: var(--touch-target);
+  }
+  .workspace__action,
+  .trial__start {
+    min-height: var(--touch-target);
+  }
+  .workspace__footer {
+    padding: 8px 12px 12px;
+  }
+  .pane {
+    padding: 12px 12px 28px;
+  }
+  .pane__subview,
+  .pane__source {
+    padding: 8px 12px;
+    min-height: 36px;
+  }
+  .pane__run-select {
+    max-width: 150px;
+  }
+  /* 输入行与试运行字段在窄屏改为纵向，避免标签被压成多行 */
+  .trial__field {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+  .trial__input {
+    width: 100%;
+  }
+  .issue__locate,
+  .file-diff__head {
+    min-height: 36px;
+  }
 }
 </style>

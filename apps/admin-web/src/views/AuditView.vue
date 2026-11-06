@@ -171,7 +171,8 @@ onMounted(load)
       text="没有符合条件的审计记录"
       :hint="hasActiveFilter ? '换个筛选条件试试。' : '尚无管理端写操作。'"
     />
-    <table v-else class="audit-table" data-test="audit-table">
+    <div v-else class="ui-table-scroll">
+      <table class="audit-table" data-test="audit-table">
       <thead>
         <tr>
           <th>时间</th><th>操作者</th><th>动作</th><th>对象</th>
@@ -195,7 +196,8 @@ onMounted(load)
           </td>
         </tr>
       </tbody>
-    </table>
+      </table>
+    </div>
   </template>
 </template>
 
@@ -249,6 +251,7 @@ onMounted(load)
   background: var(--card-bg);
   border: 1px solid var(--border);
   border-radius: 10px;
+  min-width: 720px; /* 列多：窄屏由 .ui-table-scroll 局部横滚，不压成竖排 */
 }
 .audit-table th,
 .audit-table td {
@@ -256,9 +259,22 @@ onMounted(load)
   padding: 8px 10px;
   border-bottom: 1px solid var(--divider);
   vertical-align: top;
+  /* 动作/对象/原因等描述列允许折行，时间与结果不折；表格整体靠 .ui-table-scroll 横滚 */
+}
+.audit-table td:nth-child(1),
+.audit-table td:nth-child(2),
+.audit-table td:nth-child(5) {
+  white-space: nowrap;
 }
 .audit-table thead th {
   color: var(--text-secondary);
   font-weight: 500;
+  white-space: nowrap; /* 窄屏靠 .ui-table-scroll 横向滚动，表头不折成竖排 */
+}
+@media (max-width: 767px) {
+  .audit-table th,
+  .audit-table td {
+    padding: 8px 8px;
+  }
 }
 </style>

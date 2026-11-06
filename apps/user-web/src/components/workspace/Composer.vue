@@ -513,4 +513,31 @@ defineExpose({ fill })
   background: var(--disabled-bg);
   cursor: default;
 }
+
+/* ---- <768 触屏档（P10-06）：按钮放大到 44px，选择弹层不出屏 ---- */
+@media (max-width: 767px) {
+  .composer {
+    padding: 8px 12px 12px;
+  }
+  .composer__send,
+  .composer__stop {
+    width: var(--touch-target);
+    height: var(--touch-target);
+  }
+  .composer__send svg {
+    width: 18px;
+    height: 18px;
+  }
+  .composer__pick {
+    min-height: 32px;
+    padding: 6px 12px;
+  }
+  .composer__picker {
+    width: min(340px, calc(100vw - 32px));
+  }
+  /* 提示文案在窄屏让位给按钮，避免被挤成竖排 */
+  .composer__hint {
+    display: none;
+  }
+}
 </style>

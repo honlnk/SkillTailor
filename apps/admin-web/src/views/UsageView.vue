@@ -278,7 +278,8 @@ onMounted(() => {
     <section class="usage-card">
       <h2 class="usage-section">调用明细（新在前）</h2>
       <EmptyState v-if="!calls.length" text="该筛选范围内没有调用记录" />
-      <table v-else class="usage-table" data-test="usage-table">
+      <div v-else class="ui-table-scroll">
+      <table class="usage-table" data-test="usage-table">
         <thead>
           <tr>
             <th>时间</th><th>用途</th><th>归属</th><th>Provider</th><th>模型</th>
@@ -318,6 +319,7 @@ onMounted(() => {
           </tr>
         </tbody>
       </table>
+      </div>
     </section>
   </template>
 </template>
@@ -409,6 +411,7 @@ onMounted(() => {
   width: 100%;
   border-collapse: collapse;
   font-size: 13px;
+  min-width: 980px; /* 9 列：窄屏局部横滚，金额列不被挤断 */
 }
 .usage-table th,
 .usage-table td {
@@ -416,9 +419,34 @@ onMounted(() => {
   padding: 8px 10px;
   border-bottom: 1px solid var(--divider);
   vertical-align: top;
+  /* 窄屏靠 .ui-table-scroll 横向滚动；单元格不折行，避免金额/时间被压成多行 */
+  white-space: nowrap;
 }
 .usage-table thead th {
   color: var(--text-secondary);
   font-weight: 500;
+  white-space: nowrap;
+}
+
+/* ---- <1024 管理台窄屏（P10-06）：筛选与卡片内边距收紧 ---- */
+@media (max-width: 1023px) {
+  .usage-toolbar {
+    gap: 10px;
+  }
+  .usage-input {
+    width: 160px;
+  }
+  .usage-card {
+    padding: 14px 12px;
+  }
+}
+@media (max-width: 767px) {
+  .usage-filter,
+  .usage-input {
+    width: 100%;
+  }
+  .usage-input {
+    min-height: var(--touch-target);
+  }
 }
 </style>

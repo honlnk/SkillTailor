@@ -275,7 +275,8 @@ onMounted(load)
       text="没有符合条件的用户"
       :hint="users.length ? '换个关键词或状态试试。' : '尚无用户。'"
     />
-    <table v-else class="users-table" data-test="users-table">
+    <div v-else class="ui-table-scroll">
+    <table class="users-table" data-test="users-table">
     <thead>
       <tr>
         <th>用户名</th>
@@ -357,6 +358,7 @@ onMounted(load)
       </tr>
     </tbody>
   </table>
+  </div>
   </template>
 </template>
 
@@ -445,6 +447,7 @@ onMounted(load)
   background: var(--card-bg);
   border: 1px solid var(--border);
   border-radius: 10px;
+  min-width: 860px; /* 操作列多：窄屏局部横滚，操作按钮不竖排压扁 */
 }
 .users-table th,
 .users-table td {
@@ -452,15 +455,52 @@ onMounted(load)
   padding: 9px 12px;
   border-bottom: 1px solid var(--divider);
   vertical-align: top;
+  /* 窄屏靠 .ui-table-scroll 横向滚动；单元格不折行，避免状态/用量被压成多行 */
+  white-space: nowrap;
 }
 .users-table th {
   color: var(--text-secondary);
   font-weight: 500;
+  white-space: nowrap; /* 窄屏靠 .ui-table-scroll 横向滚动，表头不折成竖排 */
 }
 .users-ops {
   white-space: nowrap;
 }
 .users-ops > * {
   margin-right: 6px;
+}
+
+/* ---- <1024 管理台窄屏（P10-06）：工具栏换行、表单控件铺满 ---- */
+@media (max-width: 1023px) {
+  .users-toolbar {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .users-input {
+    width: 160px;
+  }
+  .users-input--wide {
+    width: 200px;
+  }
+}
+@media (max-width: 767px) {
+  .users-toolbar {
+    align-items: stretch;
+  }
+  .users-filter,
+  .users-input {
+    width: 100%;
+  }
+  .users-form {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .users-input {
+    min-height: var(--touch-target);
+  }
+  .users-card {
+    padding: 12px 12px;
+  }
 }
 </style>

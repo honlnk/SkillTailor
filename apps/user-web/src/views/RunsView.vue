@@ -17,6 +17,7 @@ import { ApiError } from '@agent-platform/api-client'
 import type { SkillRunDetail, SkillRunItem } from '@agent-platform/api-client'
 import IconNav from '../components/workspace/IconNav.vue'
 import { userApi } from '../lib/api'
+import { useListDrawer } from '../lib/listDrawer'
 import { useChatStore } from '../stores/chat'
 
 const TERMINAL_STATUSES = new Set(['succeeded', 'failed', 'cancelled'])
@@ -125,6 +126,18 @@ function select(runId: string): void {
   void loadDetail(runId)
 }
 
+// ---- 响应式（P10-06）：<1024 列表转抽屉；选中后详情全宽并可回列表 ----
+const { viewport, listOpen, navOpen, openList, closeList, openNav, closeOverlay } =
+  useListDrawer()
+
+const listVisible = computed(() =>
+  !viewport.isNarrow.value || selectedRunId.value === null || listOpen.value)
+
+function selectFromList(runId: string): void {
+  select(runId)
+  closeList()
+}
+
 /** 等待中运行就地作答：经对话问题端点（提交即恢复执行，与对话内一致）。 */
 async function submitAnswer(): Promise<void> {
   const current = detail.value
@@ -231,10 +244,37 @@ onBeforeUnmount(stopPolling)
 </script>
 
 <template>
-  <div class="runs-page">
+  <div
+    class="runs-page"
+    :class="{
+      'runs-page--narrow': viewport.isNarrow.value,
+      'runs-page--list-open': listVisible && viewport.isNarrow.value,
+      'runs-page--nav-open': navOpen,
+    }"
+  >
     <IconNav v-model="chat.nav" />
-    <aside class="runs-side">
+    <div
+      v-if="(listOpen || navOpen) && viewport.isNarrow.value && (navOpen || selectedRunId !== null)"
+      class="runs-page__backdrop"
+      aria-hidden="true"
+      @click="closeOverlay"
+    ></div>
+    <aside v-show="listVisible" class="runs-side" :class="{ 'runs-side--drawer': viewport.isNarrow.value && listOpen }">
       <header class="runs-side__header">
+        <button
+          v-if="viewport.isMobile.value"
+          type="button"
+          class="runs-side__nav"
+          title="导航"
+          aria-label="打开导航"
+          aria-controls="main-nav"
+          :aria-expanded="navOpen"
+          @click="openNav"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 6h16M4 12h10M4 18h16" />
+          </svg>
+        </button>
         <span class="runs-side__title">运行记录</span>
         <span class="runs-side__count">{{ runs.length }}</span>
       </header>
@@ -246,7 +286,7 @@ onBeforeUnmount(stopPolling)
           role="listitem"
           class="runs-side__item"
           :class="{ 'runs-side__item--active': item.run_id === selectedRunId }"
-          @click="select(item.run_id)"
+          @click="selectFromList(item.run_id)"
         >
           <div class="runs-side__item-row">
             <span class="runs-side__item-name">{{ item.skill_name ?? '（技能已删除）' }}</span>
@@ -267,6 +307,14 @@ onBeforeUnmount(stopPolling)
     </aside>
 
     <section class="runs-main" aria-label="运行详情">
+      <div v-if="viewport.isNarrow.value" class="runs-main__mobile-bar">
+        <button type="button" class="runs-main__back" @click="openList">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m15 6-6 6 6 6" />
+          </svg>
+          列表
+        </button>
+      </div>
       <div v-if="!selectedRunId" class="runs-main__placeholder">
         <p class="runs-main__hint">选择左侧运行查看模式、版本、输入、路径、步骤与错误</p>
       </div>
@@ -357,29 +405,31 @@ onBeforeUnmount(stopPolling)
 
           <section class="runs-main__section" aria-label="步骤">
             <h2 class="runs-main__section-title">步骤</h2>
-            <table class="runs-main__steps">
-              <thead>
-                <tr>
-                  <th>顺序</th><th>节点</th><th>类型</th><th>状态</th><th>输入摘要</th><th>输出摘要</th><th>错误</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="(step, index) in detail.steps" :key="`${step.node_id}-${index}`">
-                  <td>{{ index + 1 }}</td>
-                  <td>{{ step.node_id }}</td>
-                  <td>{{ NODE_TYPE_LABELS[step.node_type] ?? step.node_type }}</td>
-                  <td>{{ statusLabel(step.status) }}</td>
-                  <td class="runs-main__cell-summary">{{ step.input_summary ?? '—' }}</td>
-                  <td class="runs-main__cell-summary">{{ step.output_summary ?? '—' }}</td>
-                  <td class="runs-main__cell-summary runs-main__cell-error">
-                    {{ step.error ? (step.error.message ?? step.error.code) : '—' }}
-                  </td>
-                </tr>
-                <tr v-if="detail.steps.length === 0">
-                  <td colspan="7" class="runs-main__cell-summary">尚无步骤记录</td>
-                </tr>
-              </tbody>
-            </table>
+            <div class="ui-table-scroll">
+              <table class="runs-main__steps">
+                <thead>
+                  <tr>
+                    <th>顺序</th><th>节点</th><th>类型</th><th>状态</th><th>输入摘要</th><th>输出摘要</th><th>错误</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(step, index) in detail.steps" :key="`${step.node_id}-${index}`">
+                    <td>{{ index + 1 }}</td>
+                    <td>{{ step.node_id }}</td>
+                    <td>{{ NODE_TYPE_LABELS[step.node_type] ?? step.node_type }}</td>
+                    <td>{{ statusLabel(step.status) }}</td>
+                    <td class="runs-main__cell-summary">{{ step.input_summary ?? '—' }}</td>
+                    <td class="runs-main__cell-summary">{{ step.output_summary ?? '—' }}</td>
+                    <td class="runs-main__cell-summary runs-main__cell-error">
+                      {{ step.error ? (step.error.message ?? step.error.code) : '—' }}
+                    </td>
+                  </tr>
+                  <tr v-if="detail.steps.length === 0">
+                    <td colspan="7" class="runs-main__cell-summary">尚无步骤记录</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </section>
 
           <section v-if="detail.error" class="runs-main__section" aria-label="错误">
@@ -418,6 +468,9 @@ onBeforeUnmount(stopPolling)
   align-items: center;
   justify-content: space-between;
   padding: 16px 16px 8px;
+}
+.runs-side__nav {
+  display: none;
 }
 .runs-side__title {
   font-size: 15px;
@@ -739,12 +792,139 @@ onBeforeUnmount(stopPolling)
   color: var(--text);
   border-bottom: 1px solid var(--divider);
   vertical-align: top;
+  /* 前四列（顺序/节点/类型/状态）不折行；摘要列由 .runs-main__cell-summary 控制换行 */
+  white-space: nowrap;
 }
 .runs-main__cell-summary {
   max-width: 220px;
   word-break: break-all;
+  white-space: normal;
 }
 .runs-main__cell-error {
   color: var(--danger-text);
+}
+
+/* ---- <1024 主从页转"列表 / 详情"单栏（P10-06） ---- */
+@media (max-width: 1023px) {
+  .runs-side {
+    width: 100%;
+    border-right: none;
+  }
+  .runs-side--drawer {
+    position: fixed;
+    left: 56px;
+    top: 0;
+    bottom: 0;
+    z-index: 26;
+    width: min(340px, 86vw);
+    background: var(--panel-bg);
+    box-shadow: var(--shadow-overlay);
+  }
+  .runs-page__backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 24;
+    background: rgba(0, 0, 0, 0.32);
+  }
+  .runs-main__mobile-bar {
+    display: flex;
+    align-items: center;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .runs-main__back {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--accent);
+    font-size: 13px;
+    padding: 6px 8px;
+    cursor: pointer;
+  }
+  .runs-main__back svg {
+    width: 16px;
+    height: 16px;
+  }
+  .runs-main__back:hover {
+    background: var(--hover-bg);
+  }
+  .runs-main__content {
+    padding: 12px 14px 28px;
+  }
+}
+@media (max-width: 767px) {
+  .runs-side__item {
+    min-height: var(--touch-target);
+    padding: 10px;
+  }
+  .runs-side--drawer {
+    left: 0;
+    width: min(320px, 88vw);
+  }
+  /* <768 导航让位内容：图标导航转抽屉，列表/详情占满整屏 */
+  .runs-page :deep(.icon-nav) {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 28;
+    transform: translateX(-100%);
+    transition: transform 0.18s ease;
+  }
+  .runs-page--nav-open :deep(.icon-nav) {
+    transform: none;
+  }
+  .runs-page__backdrop {
+    z-index: 27;
+  }
+  .runs-side__nav {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--touch-target);
+    height: var(--touch-target);
+    margin-right: 4px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .runs-side__nav svg {
+    width: 18px;
+    height: 18px;
+  }
+  .runs-side__nav:hover {
+    background: var(--hover-bg);
+    color: var(--text);
+  }
+  .runs-side__header {
+    padding: 8px 12px 6px;
+  }
+  .runs-main__mobile-bar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: var(--main-bg);
+  }
+  .runs-main__back {
+    min-height: var(--touch-target);
+    padding: 8px 10px;
+  }
+  .runs-main__action {
+    min-height: var(--touch-target);
+  }
+  .runs-main__content {
+    padding: 10px 12px 32px;
+  }
+  .runs-main__section {
+    padding: 12px;
+  }
+  .runs-main__answer-input {
+    min-height: var(--touch-target);
+  }
 }
 </style>

@@ -5,12 +5,20 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import type { ConversationListItem } from '@agent-platform/api-client'
+import { useViewport } from '@agent-platform/ui'
 import { api } from '../../lib/api'
 import { useChatStore } from '../../stores/chat'
 
 const chat = useChatStore()
+const viewport = useViewport()
 const creating = ref(false)
 const health = ref<'checking' | 'ok' | 'down'>('checking')
+
+/** 抽屉档（<1024）：选中会话即收起列表回到对话，不留在遮罩上。 */
+function openConversation(id: string): void {
+  void chat.selectConversation(id)
+  if (viewport.isNarrow.value) chat.categoryCollapsed = true
+}
 
 onMounted(async () => {
   try {
@@ -60,7 +68,7 @@ async function onNew(): Promise<void> {
 </script>
 
 <template>
-  <aside class="category" aria-label="分类列表">
+  <aside id="category-panel" class="category" aria-label="分类列表">
     <template v-if="chat.nav === 'chat'">
       <header class="category__header">
         <span class="category__title">对话</span>
@@ -85,7 +93,7 @@ async function onNew(): Promise<void> {
           role="listitem"
           class="category__item"
           :class="{ 'category__item--active': chat.activeId === item.conversation_id }"
-          @click="chat.selectConversation(item.conversation_id)"
+          @click="openConversation(item.conversation_id)"
         >
           <div class="category__item-row">
             <span class="category__item-title">{{ titleText(item) }}</span>
@@ -266,5 +274,30 @@ async function onNew(): Promise<void> {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* <1024 抽屉档：条目与按钮放大到触屏目标，列表占满抽屉高度 */
+@media (max-width: 1023px) {
+  .category {
+    width: 260px;
+    box-shadow: var(--shadow-overlay);
+  }
+  .category__header {
+    padding: 16px 14px 12px;
+  }
+  .category__new {
+    width: var(--touch-target);
+    height: var(--touch-target);
+  }
+  .category__item {
+    padding: 10px 10px;
+    min-height: var(--touch-target);
+  }
+  .category__item-title {
+    font-size: 14px;
+  }
+  .category__empty {
+    font-size: 13px;
+  }
 }
 </style>

@@ -21,6 +21,20 @@ import SkillArtifactCard from './SkillArtifactCard.vue'
 const chat = useChatStore()
 const scroller = ref<HTMLElement | null>(null)
 const composer = ref<InstanceType<typeof Composer> | null>(null)
+const listToggle = ref<HTMLButtonElement | null>(null)
+const workspaceToggle = ref<HTMLButtonElement | null>(null)
+const emit = defineEmits<{ (e: 'toggle-list'): void }>()
+
+/** 抽屉关闭后把焦点还给入口（P10-06 键盘可操作/焦点可恢复）。 */
+function focusListToggle(): void {
+  listToggle.value?.focus()
+}
+
+/** 工作区关闭后把焦点还给头部的工作区入口。 */
+function focusWorkspaceToggle(): void {
+  workspaceToggle.value?.focus()
+}
+defineExpose({ focusListToggle, focusWorkspaceToggle })
 
 interface TimelineItem {
   key: string
@@ -147,7 +161,7 @@ onMounted(() => {
 })
 
 function toggleCategory(): void {
-  chat.categoryCollapsed = !chat.categoryCollapsed
+  emit('toggle-list')
 }
 
 function toggleWorkspace(): void {
@@ -161,10 +175,13 @@ function toggleWorkspace(): void {
     <header class="chat__header">
       <button
         v-if="chat.categoryCollapsed"
+        ref="listToggle"
         type="button"
         class="chat__icon-btn"
         title="展开列表"
         aria-label="展开列表"
+        aria-controls="category-panel"
+        :aria-expanded="false"
         @click="toggleCategory"
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
@@ -174,6 +191,7 @@ function toggleWorkspace(): void {
       <h1 class="chat__title" :title="title">{{ title }}</h1>
       <div class="chat__actions">
         <button
+          ref="workspaceToggle"
           type="button"
           class="chat__icon-btn"
           :class="{ 'chat__icon-btn--active': chat.workspaceOpen }"
@@ -303,6 +321,7 @@ function toggleWorkspace(): void {
 }
 .chat__title {
   flex: 1;
+  min-width: 0;
   font-size: 16px;
   font-weight: 500;
   color: var(--text);
@@ -464,5 +483,35 @@ function toggleWorkspace(): void {
   color: var(--text);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* ---- 窄屏（P10-06）：对话不再强制 400px 最小宽，正文内边距收窄 ---- */
+@media (max-width: 1023px) {
+  .chat {
+    min-width: 0;
+  }
+}
+@media (max-width: 767px) {
+  .chat__header {
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .chat__icon-btn {
+    width: var(--touch-target);
+    height: var(--touch-target);
+  }
+  .chat__body {
+    padding: 16px 12px 8px;
+  }
+  .hero {
+    padding: 40px 4px 16px;
+  }
+  .bubble--user {
+    max-width: 92%;
+    font-size: 14.5px;
+  }
+  .chat__jump {
+    min-height: 36px;
+  }
 }
 </style>

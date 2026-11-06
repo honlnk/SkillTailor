@@ -227,21 +227,23 @@ onMounted(loadAll)
       <!-- 当前指针 -->
       <section v-if="current" class="pv-card">
         <h2 class="pv-section">当前生效（单行指针，切换只影响之后启动的新任务）</h2>
-        <table class="pv-table">
-          <tbody>
-            <tr><th>Provider</th><td>{{ current.provider_name }}</td></tr>
-            <tr><th>配置修订</th><td>#{{ current.provider_revision.revision_no }} · {{ current.provider_revision.base_url }} · {{ current.provider_revision.model }}</td></tr>
-            <tr><th>Key</th><td>{{ current.provider_revision.has_api_key ? `已保存（指纹 ${current.provider_revision.key_fingerprint ?? '—'}）` : '未保存' }}</td></tr>
-            <tr>
-              <th>价格修订</th>
-              <td>#{{ current.price_revision.revision_no }} · {{ current.price_revision.currency }} / 每 {{ current.price_revision.unit_tokens.toLocaleString() }} tokens ·
-                {{ current.price_revision.input_mode === 'cache_split'
-                  ? `命中 ${trimPrice(current.price_revision.cache_hit_price)} / 未命中 ${trimPrice(current.price_revision.cache_miss_price)} / 输出 ${trimPrice(current.price_revision.output_price)}`
-                  : `输入 ${trimPrice(current.price_revision.input_price)} / 输出 ${trimPrice(current.price_revision.output_price)}` }}
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        <div class="ui-table-scroll">
+          <table class="pv-table">
+            <tbody>
+              <tr><th>Provider</th><td>{{ current.provider_name }}</td></tr>
+              <tr><th>配置修订</th><td>#{{ current.provider_revision.revision_no }} · {{ current.provider_revision.base_url }} · {{ current.provider_revision.model }}</td></tr>
+              <tr><th>Key</th><td>{{ current.provider_revision.has_api_key ? `已保存（指纹 ${current.provider_revision.key_fingerprint ?? '—'}）` : '未保存' }}</td></tr>
+              <tr>
+                <th>价格修订</th>
+                <td>#{{ current.price_revision.revision_no }} · {{ current.price_revision.currency }} / 每 {{ current.price_revision.unit_tokens.toLocaleString() }} tokens ·
+                  {{ current.price_revision.input_mode === 'cache_split'
+                    ? `命中 ${trimPrice(current.price_revision.cache_hit_price)} / 未命中 ${trimPrice(current.price_revision.cache_miss_price)} / 输出 ${trimPrice(current.price_revision.output_price)}`
+                    : `输入 ${trimPrice(current.price_revision.input_price)} / 输出 ${trimPrice(current.price_revision.output_price)}` }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <!-- Provider 列表 -->
@@ -255,51 +257,55 @@ onMounted(loadAll)
           </button>
           <div v-if="expanded === p.provider_id" class="pv-provider-body">
             <h3 class="pv-subsection">配置修订</h3>
-            <table class="pv-table">
-              <thead>
-                <tr><th>#</th><th>Base URL</th><th>模型</th><th>超时/重试</th><th>Key</th><th>备注</th><th>创建时间</th><th>操作</th></tr>
-              </thead>
-              <tbody>
-                <tr v-for="r in p.config_revisions" :key="r.revision_id">
-                  <td>{{ r.revision_no }}</td>
-                  <td class="pv-mono">{{ r.base_url }}</td>
-                  <td>{{ r.model }}</td>
-                  <td>{{ r.timeout_ms / 1000 }}s / {{ r.max_retries }}</td>
-                  <td>{{ r.has_api_key ? `指纹 ${r.key_fingerprint ?? '—'}` : '未保存' }}</td>
-                  <td>{{ r.note || '—' }}</td>
-                  <td class="pv-dim">{{ fmtTime(r.created_at) }}</td>
-                  <td class="pv-actions">
-                    <AppButton :disabled="!r.has_api_key || testingRevisionId === r.revision_id"
-                      @click="runTest(p, r)">
-                      {{ testingRevisionId === r.revision_id ? '测试中…' : '连接测试' }}
-                    </AppButton>
-                    <AppButton type="primary" @click="beginSwitch(p, r)">切换</AppButton>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+            <div class="ui-table-scroll">
+              <table class="pv-table pv-table--wide">
+                <thead>
+                  <tr><th>#</th><th>Base URL</th><th>模型</th><th>超时/重试</th><th>Key</th><th>备注</th><th>创建时间</th><th>操作</th></tr>
+                </thead>
+                <tbody>
+                  <tr v-for="r in p.config_revisions" :key="r.revision_id">
+                    <td>{{ r.revision_no }}</td>
+                    <td class="pv-mono">{{ r.base_url }}</td>
+                    <td>{{ r.model }}</td>
+                    <td>{{ r.timeout_ms / 1000 }}s / {{ r.max_retries }}</td>
+                    <td>{{ r.has_api_key ? `指纹 ${r.key_fingerprint ?? '—'}` : '未保存' }}</td>
+                    <td>{{ r.note || '—' }}</td>
+                    <td class="pv-dim">{{ fmtTime(r.created_at) }}</td>
+                    <td class="pv-actions">
+                      <AppButton :disabled="!r.has_api_key || testingRevisionId === r.revision_id"
+                        @click="runTest(p, r)">
+                        {{ testingRevisionId === r.revision_id ? '测试中…' : '连接测试' }}
+                      </AppButton>
+                      <AppButton type="primary" @click="beginSwitch(p, r)">切换</AppButton>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
             <h3 class="pv-subsection">价格修订（不可变；修改价格不改历史计量）</h3>
-            <table class="pv-table">
-              <thead>
-                <tr><th>#</th><th>模型</th><th>币种</th><th>计价单位</th><th>模式</th><th>价格</th><th>备注</th><th>创建时间</th></tr>
-              </thead>
-              <tbody>
-                <tr v-for="pr in p.price_revisions" :key="pr.price_revision_id">
-                  <td>{{ pr.revision_no }}</td>
-                  <td>{{ pr.model }}</td>
-                  <td>{{ pr.currency }}</td>
-                  <td>{{ pr.unit_tokens.toLocaleString() }} tokens</td>
-                  <td>{{ pr.input_mode === 'cache_split' ? '缓存命中/未命中' : '统一输入' }}</td>
-                  <td class="pv-mono">
-                    {{ pr.input_mode === 'cache_split'
-                      ? `${trimPrice(pr.cache_hit_price)} / ${trimPrice(pr.cache_miss_price)} / 输出 ${trimPrice(pr.output_price)}`
-                      : `${trimPrice(pr.input_price)} / 输出 ${trimPrice(pr.output_price)}` }}
-                  </td>
-                  <td>{{ pr.note || '—' }}</td>
-                  <td class="pv-dim">{{ fmtTime(pr.created_at) }}</td>
-                </tr>
-              </tbody>
-            </table>
+            <div class="ui-table-scroll">
+              <table class="pv-table pv-table--wide">
+                <thead>
+                  <tr><th>#</th><th>模型</th><th>币种</th><th>计价单位</th><th>模式</th><th>价格</th><th>备注</th><th>创建时间</th></tr>
+                </thead>
+                <tbody>
+                  <tr v-for="pr in p.price_revisions" :key="pr.price_revision_id">
+                    <td>{{ pr.revision_no }}</td>
+                    <td>{{ pr.model }}</td>
+                    <td>{{ pr.currency }}</td>
+                    <td>{{ pr.unit_tokens.toLocaleString() }} tokens</td>
+                    <td>{{ pr.input_mode === 'cache_split' ? '缓存命中/未命中' : '统一输入' }}</td>
+                    <td class="pv-mono">
+                      {{ pr.input_mode === 'cache_split'
+                        ? `${trimPrice(pr.cache_hit_price)} / ${trimPrice(pr.cache_miss_price)} / 输出 ${trimPrice(pr.output_price)}`
+                        : `${trimPrice(pr.input_price)} / 输出 ${trimPrice(pr.output_price)}` }}
+                    </td>
+                    <td>{{ pr.note || '—' }}</td>
+                    <td class="pv-dim">{{ fmtTime(pr.created_at) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
         <EmptyState v-if="!providers.length" text="还没有 Provider" hint="先用下方表单创建一个。" />
@@ -414,26 +420,28 @@ onMounted(loadAll)
             总体 <strong>{{ testResult.result.ok ? '通过' : '未通过' }}</strong> ·
             计量落库 {{ testResult.recorded_calls }} 条（归属系统管理，金额待确定——价格快照未知，绝不显示确定零）
           </p>
-          <table class="pv-table">
-            <tbody>
-              <tr>
-                <th>基础响应</th>
-                <td>
-                  <StatusTag :status="testResult.result.basic.ok ? 'succeeded' : 'failed'" />
-                  {{ testResult.result.basic.ok ? `通过 · ${testResult.result.basic.latency_ms ?? '—'} ms` : `失败（${testResult.result.basic.error_code ?? '—'}）` }}
-                </td>
-              </tr>
-              <tr>
-                <th>结构化工具调用</th>
-                <td>
-                  <StatusTag :status="testResult.result.tool_call.ok ? 'succeeded' : 'failed'" />
-                  {{ testResult.result.tool_call.ok
-                    ? `通过 · ${testResult.result.tool_call.function_name} · 兼容档位 ${testResult.result.tool_call.tool_choice_mode ?? '—'}`
-                    : `失败（${testResult.result.tool_call.error_code ?? '—'}）` }}
-                </td>
-              </tr>
-            </tbody>
-          </table>
+          <div class="ui-table-scroll">
+            <table class="pv-table">
+              <tbody>
+                <tr>
+                  <th>基础响应</th>
+                  <td>
+                    <StatusTag :status="testResult.result.basic.ok ? 'succeeded' : 'failed'" />
+                    {{ testResult.result.basic.ok ? `通过 · ${testResult.result.basic.latency_ms ?? '—'} ms` : `失败（${testResult.result.basic.error_code ?? '—'}）` }}
+                  </td>
+                </tr>
+                <tr>
+                  <th>结构化工具调用</th>
+                  <td>
+                    <StatusTag :status="testResult.result.tool_call.ok ? 'succeeded' : 'failed'" />
+                    {{ testResult.result.tool_call.ok
+                      ? `通过 · ${testResult.result.tool_call.function_name} · 兼容档位 ${testResult.result.tool_call.tool_choice_mode ?? '—'}`
+                      : `失败（${testResult.result.tool_call.error_code ?? '—'}）` }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </template>
       </section>
 
@@ -479,6 +487,13 @@ onMounted(loadAll)
   border-collapse: collapse;
   font-size: 13px;
 }
+.pv-table--wide {
+  min-width: 780px; /* 修订表 8 列：窄屏由 .ui-table-scroll 局部横滚 */
+}
+.pv-table--wide th,
+.pv-table--wide td {
+  white-space: nowrap;
+}
 .pv-table th,
 .pv-table td {
   text-align: left;
@@ -489,11 +504,13 @@ onMounted(loadAll)
 .pv-table thead th {
   color: var(--text-secondary);
   font-weight: 500;
+  white-space: nowrap; /* 窄屏靠 .ui-table-scroll 横向滚动，表头不折成竖排 */
 }
 .pv-table tbody th {
   color: var(--text-secondary);
   font-weight: 500;
   width: 120px;
+  white-space: nowrap;
 }
 .pv-mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -593,5 +610,39 @@ onMounted(loadAll)
   padding: 8px 12px;
   font-size: 13px;
   align-items: baseline;
+}
+
+/* ---- <1024 管理台窄屏（P10-06）：表单双列收为单列，操作行允许换行 ---- */
+@media (max-width: 1023px) {
+  .pv-grid {
+    grid-template-columns: 1fr;
+  }
+  .pv-card {
+    padding: 14px 12px;
+  }
+  .pv-provider-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .pv-actions {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 767px) {
+  .pv-row {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .pv-field input,
+  .pv-field select,
+  .pv-field textarea {
+    min-height: var(--touch-target);
+  }
+  .pv-inline {
+    max-width: none;
+  }
+  .pv-summary-item {
+    flex: 1 1 100%;
+  }
 }
 </style>

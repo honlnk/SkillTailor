@@ -210,6 +210,7 @@ onMounted(load)
           </AppButton>
         </p>
       </header>
+      <div class="ui-table-scroll">
       <table class="repo-table">
         <thead>
           <tr>
@@ -363,6 +364,7 @@ onMounted(load)
           </tr>
         </tbody>
       </table>
+      </div>
     </section>
   </div>
 </template>
@@ -425,6 +427,7 @@ onMounted(load)
   width: 100%;
   border-collapse: collapse;
   font-size: 13px;
+  min-width: 860px; /* 操作列多：窄屏局部横滚 */
 }
 .repo-table th,
 .repo-table td {
@@ -432,10 +435,13 @@ onMounted(load)
   padding: 8px 10px;
   border-bottom: 1px solid var(--divider);
   vertical-align: top;
+  /* 窄屏靠 .ui-table-scroll 横向滚动；单元格不折行，避免状态/时间被压成多行 */
+  white-space: nowrap;
 }
 .repo-table th {
   color: var(--text-secondary);
   font-weight: 500;
+  white-space: nowrap; /* 窄屏靠 .ui-table-scroll 横向滚动，表头不折成竖排 */
 }
 .repo-table__ops {
   white-space: nowrap;
@@ -518,5 +524,35 @@ onMounted(load)
 }
 .repo-inspect__close {
   margin: 0;
+}
+
+/* ---- <1024 管理台窄屏（P10-06）：卡片内边距收紧、检查块可横滚 ---- */
+@media (max-width: 1023px) {
+  .repo-card {
+    padding: 14px 12px;
+  }
+  .repo-card__head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .repo-input {
+    width: 140px;
+  }
+  .repo-inspect__content {
+    max-height: 200px;
+  }
+}
+@media (max-width: 767px) {
+  .repo-card__head {
+    align-items: flex-start;
+  }
+  .repo-input {
+    width: 100%;
+    min-height: var(--touch-target);
+  }
+  .repo-inspect__history,
+  .repo-inspect__flags {
+    font-size: 12.5px;
+  }
 }
 </style>

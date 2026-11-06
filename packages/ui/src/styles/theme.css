@@ -168,6 +168,20 @@ html[data-theme='dark'] {
   --divider: #2a2d33;
 }
 
+/* 表格局部横向滚动（P10-06）：窄视口下表格不撑破页面，改为自身滚动。
+   用在外层包裹容器上；表格仍按内容自然宽度（不强行 nowrap）。 */
+.ui-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+/* 触屏最小点击目标（P10-06）：<768 由组件媒体查询调用该变量。 */
+:root {
+  --touch-target: 44px;
+}
+
 /* 页面底色随主题（组件之外的留白区域） */
 html {
   background: var(--main-bg);

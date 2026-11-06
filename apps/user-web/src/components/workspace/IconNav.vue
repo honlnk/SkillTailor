@@ -55,7 +55,7 @@ async function logout(): Promise<void> {
 </script>
 
 <template>
-  <nav class="icon-nav" aria-label="主导航">
+  <nav id="main-nav" class="icon-nav" aria-label="主导航">
     <div class="icon-nav__main">
       <button
         v-for="entry in entries"
