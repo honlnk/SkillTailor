@@ -18,6 +18,44 @@
 
 > **F5「计费、工具契约与用户反馈」（问题 4、5、7、8、14、16）已完成（2026-11-07）**。问题 4：[usage_billing](../backend/app/modules/models/usage_billing/__init__.py) 矛盾判定扩展——总数小于任一已知分项（输入/输出/命中/未命中/推理），或输入缺失但 hit+miss 超过总数，即整条 `total_mismatch`，已知金额与最终金额都未知；仅缺字段无矛盾仍按已观测部分计价。问题 5：[call_log.py](../backend/app/modules/models/call_log.py) `summarize_amounts` 组内 known 仅累加观测行已知金额（真实观测零按 `is not None` 保留，整组无已知时为 None 不落零），final 仅全部完整时形成；[UsageView.vue](../apps/admin-web/src/views/UsageView.vue) 统一文案——「待确定（已观测可计部分：X）」/「待确定（暂无可计金额）」/真实零显示零。问题 7：[contracts.py](../backend/app/modules/skills/contracts.py) 查询输出契约 `total_available` 允许 `["integer", "null"]`，四种实际结果（空/未截断/截断计数成功/截断计数失败）序列化后全部通过正式输出 Schema。问题 8：`SkillFileRejected` 携带与 `ValidationIssue.as_dict` 同构的 issues，[errors.py](../backend/app/infrastructure/errors.py) 透传 `error.issues`，页面保存（[RightPanel.vue](../apps/user-web/src/components/workspace/RightPanel.vue) 渲染问题清单）与模型工具保存复用同一结构，既有 `app_error` 错误码与草稿不变语义保留；同一非法草稿三方等价、失败后草稿完整。问题 14：[skill_tools.py](../backend/app/modules/agent/skill_tools.py) `save_draft` 结果带 `skill_id`，skill_updated 成果事件随之携带同一技能标识（仅保存/连续创建到修订/刷新回灌三场景）。问题 16：[validation.py](../backend/app/modules/runtime/workflow_validation/validation.py) `additionalProperties: False` 诊断与声明 properties 求差集只列真正未声明字段，子 Schema 值失败归因子 Schema 不产生字段名单。后端 578 passed / 0 failed（560 基线 + 18 新增）；`scripts/ci.py` 默认门禁五步全过 exit 0；用量页种子实测五态文案（截图 `.tmp/f5_usage_page.png`）。矛盾推导仅覆盖两类可确定矛盾（其余形式未穷举，issues 机制保留扩展位）；门禁③页面保存失败的浏览器全链路以集成测试覆盖、F6 重验补齐。原 20 项复核清单与新增 21–28 全部完成修复，上表结论以基线 `648ff01` 为准不变。
 
+> **F6「全链路重新验收与首版门禁」（2026-11-08）已完成——25+3 项逐项转为「修复且验收通过」**。修复事实由 F0–F5 各阶段记录承载（不改动上表与各问题描述本身）；本条记录 F6 在全新独立测试库（默认门禁 exit 0：迁移 ×2、578 passed / 0 skipped、前端 typecheck+build、快照一致）、既有数据副本（升级/回退/升级中止 19/19）、双进程六腿（15/15，`.tmp/f6_process_drill_report.json`）、真实模型显式任务（3 passed，`scripts/ci.py --real-model`）与产品真实端到端（9 腿 + L6b 补验，`.tmp/f6_real_e2e_report.json`）、真实浏览器（截图 `.tmp/f6b_*.png` + DOM 快照 `.tmp/f6b_*_snapshot.txt`）上对每项的再验证。逐项结论：
+>
+> | 编号 | 阶段 | F6 再验证证据 |
+> | --- | --- | --- |
+> | 1 动作确认 | F4 | 确认卡片「确认执行/拒绝」独立不预选，浏览器截图与运行详情同构；①全量 test_f4 回归 |
+> | 2 链式提问停止 | F2 | 双进程腿 D 停止/回答竞态恰一胜出；①全量服务层回归 |
+> | 3 模型价格快照（原已修） | P10-04 | ①全量含 pinned 持久化回归；真实模型 L3/L4 运行全程单修订 |
+> | 4 矛盾 Token 金额 | F5 | 用量页实测矛盾口径「待确定（暂无可计金额）」；①全量 usage_billing 守卫 |
+> | 5 未知费用显示 | F5 | 管理台用量页真实渲染「待确定（已观测可计部分：0.000224519）」与「待确定（暂无可计金额）」双口径（`f6b_admin_usage_snapshot.txt`） |
+> | 6 完成事件重复 | F3 | 双进程对账补发 dedup_key 唯一（腿 E `dedup_key=succeeded`）；①全量 test_event_dedup |
+> | 7 查询输出契约 | F5 | ①全量四形态契约校验；真实查询 L2 输出符合契约 |
+> | 8 保存丢失校验原因 | F5 | 浏览器保存失败页「校验问题清单」卡片（`entry_missing@entry` 原因+修正提示，`f6b_save_issues.png`）——F5 门禁③补齐 |
+> | 9 并发草稿丢失 | F2 | ①全量 interleave 屏障回归 |
+> | 10 可选拒绝分支 | F2 | ①全量无分支编译运行回归 |
+> | 11 问题标识漂移 | F2 | ①全量接管重放单标识回归；L4 多轮问题一一对应 |
+> | 12 取消自锁 | F2 | ①全量取消 <15s 回归；腿 D 取消即时收敛 |
+> | 13 写工具重放 | F3 | 跨 Worker 重放 `records=1 skill_updated=1`（腿 F）；①全量逐类幂等回归 |
+> | 14 草稿事件缺 ID | F5 | L3 制作保存后成果卡定位正确技能（浏览器实测） |
+> | 15 技能答案分流（原已修） | P03 | ①全量回归；L4 技能问答经答案端点恢复 |
+> | 16 多余字段误报 | F5 | ①全量 validation 诊断回归 |
+> | 17 测试全表清理 | F0 | ①独立测试库强制 + AST 守卫；578 项在 `skilltailor_test` 通过且 work1 快照一致 |
+> | 18 JSON 凭据漏检 | F1 | 复扫预演演练库 2 版本 0 命中；①全量 screening 回归 |
+> | 19 模型布尔冒充共享 | F4 | L5 页面上传 + 工具共享确认双通道；拒绝零版本、确认恰一 pending |
+> | 20 窄屏裁切（原已修） | P10-06 | F6 浏览器 390/900 档位实测（`f6b_chat_390.png`/`f6b_chat_900.png`） |
+> | 21 改权旧白名单 | F1 | 双进程腿 B：改权后旧范围即时失效（缓存键=用户+版本+范围） |
+> | 22 结构化答案 | F4 | L4 selection 按内部值作答；①全量 8 类型 HTTP 全链路 |
+> | 23 快速门禁漏判 | F0 | ②快速门禁断网 exit 0，收集清单显式排除库/网/凭据 |
+> | 24 门禁误跑显式任务 | F0 | ②默认门禁合成凭据下不调度 real_model/online；`--real-model` 显式运行恰一次 3 passed |
+> | 25 浏览器门禁假绿 | F0 | 结构化结果区分通过/跳过；缺环境 exit 2「未完成」 |
+> | 26 待改密会话 | F1 | ①全量 must_reset 门禁矩阵 |
+> | 27 停用在途执行段 | F1 | 双进程腿 B3：`actor_unavailable` 无新模型轮；①全量 identity_recheck |
+> | 28 用户端 CSRF | F1 | ①全量八类写接口来源检查矩阵 |
+> | R-01 确认动作快照展示 | F4 | 确认卡片显示动作名/参数摘要/内容指纹（浏览器实测） |
+> | R-02 选项文案展示 | F4 | L4 问题卡显示文案提交内部值（`f6b_question_card.png`） |
+> | R-03 无分支拒绝收敛 | F2 | ①全量拒绝→cancelled 回归 |
+>
+> 遗留偏差如实登记：真实模型测试文件在 F6 前从未实际执行过（缺凭据环境只产生 skip），F6 修正其断言至 `ModelCallResult.final.*` 实际契约后首跑 3 passed——原报告「引用自动化测试」类证据的失效范围由此完全收敛。A21 双域名与 A23 备份恢复仍归 P11。
+
 ## 本轮验证及范围
 
 | 检查 | 结果与范围 |

@@ -14,6 +14,7 @@
 > 3. 本轮实跑的浏览器端到端与真实模型记录不受影响，仍为有效证据，但整个 P10 验收状态回到「待重新验收」，P11 交付保持阻塞；
 > 4. 修复计划与进度见 `docs/defect-remediation-plan.md`。
 > 5. **F0 完成后的证据边界（2026-11-07 更新）**：缺陷修复 F0（问题 17/23/24/25）已完成——默认门禁在真实 MySQL 上五步全过（全新库校验、迁移幂等 ×2、478 项离线+集成零跳过、前端 typecheck/build、默认应用库前后快照一致）。因此上表失效范围中的「全量 pytest 通过」类结论可以由重新运行的默认门禁结果替代；本报告 P10 验收状态**仍保持「待重新验收」**，须待 F1–F6 完成并按计划第 10 条全链路重新验收后方可登记，P11 交付继续阻塞。
+> 6. **F6 全链路重新验收完成，P10 验收状态登记为「通过（重新验收）」（2026-11-08）**：缺陷修复 F0–F5 与 F6 全链路重新验收全部完成（`docs/defect-remediation-plan.md` 施工日志）。全新独立测试库默认门禁 exit 0（迁移 ×2、578 passed / 0 skipped、前端 typecheck+build、快照一致）、既有数据副本升级/回退/升级中止演练 19/19、双进程六腿 15 项、真实模型显式任务 3 passed 且产品端到端 9 腿全过、真实浏览器关键路径双主题 + 响应式档位截图留档、复扫与日志审计零命中。上表「引用」类自动化证据已由 F6 ①的独立测试库全量结果替代；本轮实跑条目继续有效。逐项重验结论见下方「F6 全链路重新验收」一节。A21 双域名部署与 A23 备份恢复仍归 P11，未提前宣称。
 
 P10-02 增量（2026-11-05）：进程级故障与恢复 E2E 补齐 A07/A16/A17/A18（基线提交 `c7d3251` + `e3c8ca1`，A16/A18 两处真实缺陷发现并修复；相关测试模块 28 + 10 passed；临时对象清理残留 0、指针恢复模板）。
 
@@ -28,6 +29,55 @@ P10-04 增量（2026-11-05）：版本与价格变更影响面复核补齐 A12�
 P10-08 增量（2026-11-06）：上限配置记录与保留清理策略。六类上限（包大小 / 查询量 / 模型轮次 / 工具次数 / 超时 / 事件窗口）共 28 项集中声明于 `backend/app/infrastructure/limits.py`，执行侧全部改读同一来源（`test_executing_modules_read_the_same_source` 逐项比对，防「记录值 ≠ 执行值」漂移）；`GET /api/limits` 公布实际生效值与来源（`default`/`env`/`default(invalid)`），非法值回退并标注。**修掉一处死配置**：`QUERY_MAX_LIMIT` / `QUERY_TIMEOUT_SECONDS` 此前定义了无人读取，现分别与资源目录 `max_limit`、资源预算取更严者，超时提示改用同一 `budget_ms`（实测 limit=5000 → 生效 5、探测位 6）。新增保留清理策略 `backend/app/modules/retention.py`：事件只删终态且超过 30 天窗口的运行事件（进行中运行的事件保留，流仍需补发），修订每技能保留最近 20 个但**被运行 / 当前指针 / 共享版本来源引用的永不删除**（报告计入 `protected`）；两段默认干跑，`python -m app.retention_entry --apply` 才执行。检查：全量 `pytest` **470 passed**（新增 11 项于 `tests/test_limits_and_retention.py`）；受影响模块定向回归 54 + 52 passed。
 
 P10-09 增量（2026-11-06）：CI 检查落地。新增 `scripts/Ci.ps1` 三档门禁——默认门禁要求真实 MySQL（启动前 `SELECT 1` 探活，不通即 `exit 2`，不做静默降级），跑后端全量 pytest + 迁移幂等 + 前端 typecheck/build；`-Quick` 只跑不连库的 189 项单元测试；`-WithBrowser` / `-RealModel` 为显式任务。后端按模块源码自动打 `integration` 标记（`tests/conftest.py`），实测 281 集成 / 189 单元 = 470。真实模型任务（`tests/test_real_model_task.py`）凭据只认环境变量、不读库内 Provider 配置、不回显，缺凭据时 skip 并写明缺哪几项；脚本层把「跳过」记为 `[SKIP] ... NOT a pass` 并追加提示，不允许以跳过充当通过。浏览器层（`tests/test_browser_gate.py`）校验两端 SPA 入口、`/api/health/live` 与 `/api/limits`、未登录受保护接口 401/403 而非 5xx，服务未运行时明确 skip。实测：`-Quick` exit 0；`-Quick -RealModel` 两项 SKIPPED 带原因；`-WithBrowser` 后端 475 passed + 2 skipped、迁移幂等、typecheck、build、浏览器 4 passed，exit 0。
+
+> 该增量的 CI 可信度结论已被 2026-11-06 复核推翻（问题 23/24/25），其修复与重新实测见 F0 与下方 F6 一节；`tests/real_model/test_real_model_task.py` 断言契约在 F6 修正为 `ModelCallResult.final.*` 后首次真实执行通过（此前从未在持有凭据的环境实际运行过）。
+
+## F6 全链路重新验收（2026-11-08）——P10 重新验收登记
+
+按 `docs/defect-remediation-plan.md` F6 节九项清单执行；本节为逐项证据索引，替代上方矩阵中已被推翻的「引用」类证据。环境：全新独立测试库 `skilltailor_test`（迁移/全量测试）、既有数据副本 `work1_f6_drill`（升级演练与跨进程/真实模型/浏览器全链路）、真实模型 DeepSeek 兼容网关（凭据仅运行时经环境注入，指纹 `1a9b576f` 与 P04 记录一致，全程不回显）、DB2Rest + MySQL（northwind 只读）、API :8000/:8010 + Worker 多进程 + user-web :5173 + admin-web :5174。
+
+**① 独立测试库与数据副本**：全新库完整迁移 + 迁移幂等 ×2 + 全量后端 578 passed / 0 skipped（默认门禁五步 exit 0）；快速门禁 exit 0 且断网实测通过（无真实数据库/业务网络/项目凭据依赖，196 项离线）；默认门禁不调度 real_model/online 显式任务（合成凭据下收集清单核验）。既有数据副本演练：升级、回退、升级中止三类运行处理 19/19 通过（含无法排水 waiting_user 运行标 `upgrade_aborted`、可排水运行兼容路径、回退后新写入被旧版本安全忽略）。
+
+**② 双进程跨进程验证**（`.tmp/f6_process_drill_report.json`，六腿 15/15）：改权即时生效（B2/B3/B4：停用→撤会话→旧令牌 401→重登后工具目录与客户范围即时收敛）、停用中断（`actor_unavailable` 且无新模型轮）、Worker 强杀接管（kill -9 → 租约失效 → 第二 Worker 接管，`claimed_by` 换主、attempt 1→2）、回答与取消竞态两方向各恰一胜出（stop-won 与 answer-won 各实测一次，终态一致收敛）、完成事件去重（对账补发 `dedup_key=status` 唯一）、写工具跨进程重放恢复（worker2→worker3 换主后重放 `records=1 skill_updated=1`，不重复执行）。
+
+**③ 真实模型**（`.tmp/f6_real_e2e_report.json`，P0/P1/L1–L7 + L6b 补验全过）：
+- 显式任务 `scripts/ci.py --real-model` 3 passed、exit 0、输出无密钥泄漏（最小问答 + 错误 Key 诚实失败 + 默认门禁无显式开关证明）；
+- 产品端到端（管理台正常配置 Provider→价格修订→连接测试→切换指针，非测试专用通道）：L1 最小问答、L2 真实只读查询（订单 30 → `customer_id=27` 与库内真值一致，摘要「返回 1 条」）、L3 对话内真实模型制作技能并保存修订、L4 问题恢复多轮作答（selection 按选项值作答，运行收敛 succeeded）、L5 共享上传（用户上传 v1 → 管理员驳回草稿 → v2 复用 repository_skill_id → 发布）、L6+L6b 安装复用（user_b 安装已发布版本，对话内 `run_workflow` 运行安装副本成功，子运行 skill_run 计数 0→1）、L7 拒答探针（越权请求零工具事件、诚实拒绝）。
+- 凭据纪律：不读取库内 Provider 密文（admin API 配置经页面同源通道）、错误信息与日志无密钥本体。
+
+**④ 真实浏览器**（截图 `.tmp/f6b_*.png`、DOM 快照 `.tmp/f6b_*_snapshot.txt`）：
+- 对话：深色 + 浅色 1280（工具芯片「查询销售订单 · 返回 1 条」、答案富文本、技能运行卡片 succeeded + 输出）；响应式 900 与 390（390 导航转抽屉、对话满宽）；
+- 问题卡片（深色，选择处理方式表单）与运行记录详情（深色，命中路径/步骤/输出）；
+- F5 门禁③补齐：页面保存失败 → 错误横幅 + 「校验问题清单」卡片（`entry_missing@entry`，原因与修正提示同构呈现，截图 `f6b_save_issues.png`）；
+- 我的技能、技能仓库：真实页面截图/快照（3/3 技能列表、来源筛选；仓库 F6共享-f6dr-4e507f-048e「1 个已发布 · 最新 v2」）；
+- 管理台：真实登录（f6dr-4e507f-admin）→ 模型配置页（**Key 只显示指纹 `1a9b576f…`，不回显密钥本体**；价格修订 USD/每百万 tokens/输入 0.001/输出 0.002）→ 用量费用页（USD 73 次调用 · 不完整 37 · 「待确定（已观测可计部分：0.000224519）」；未知币种 10 次 · 「待确定（暂无可计金额）」——F5 两种文案口径在真实页面同屏正确）；
+- 双主题：深色 4 张 + 浅色 4 张（含 `data-theme` 持久化核验）；管理台两页以 DOM 快照留证。
+- 如实记录：IAB 原生截图表面在本会话多次「surface preparation timed out」，部分页面（管理台、技能/仓库列表）以完整 DOM 快照留证，像素截图覆盖对话/问题/运行详情/保存失败/双主题/三档视口。
+
+**⑤ 复扫与日志审计**：复扫脚本预演——`work1` 0 版本 0 命中；演练库 2 版本 **0 凭据命中**。模型调用 83 条全部为 `chat`(73)/`connection_test`(10)，0 错误，无计划外调用；`admin_audit_log` 动作全为演练预期（user.status/scopes、provider.*/switch、repository.version_status）。密钥泄漏扫描零命中（`model_calls.usage_raw`、`run_events.payload`、`admin_audit_log.detail`、`conversation_messages.content` 无 `sk-`/`Bearer` 模式；provider_revisions 全为密文 + sha256 指纹；`.tmp` 全部日志与报告无密钥模式）。测试数据越界为零：`work1` 无 f6dr-/f6drill-/F6- 残留，northwind 48 单只读未动。
+
+**⑥ 验收矩阵逐项重验结论**（未列出的 A06/A10/A11/A12/A15/A20/A24 由 F6 ①独立测试库全量 578 项（含对应回归模块）替代原「引用」证据，无一项以跳过充当通过）：
+
+| 编号 | F6 重验证据 |
+| --- | --- |
+| A01 真实订单查询 | L2 真值对照：`customer_id=27` 与 `docker exec` 根查询一致，摘要「返回 1 条」（截图 `f6b_chat_query_light.png`） |
+| A02 参数缺失和条件分支 | L4 选择题表单（选项文案+内部值分离，截图 `f6b_question_card.png`）；等待期无模型调用；10250/99999 not_found 分支由 ①全量测试覆盖 |
+| A03 流程生成和修改 | L3 真实模型制作→校验→保存修订（修订号经 API 取回并用于共享）；L4 多轮追问后收敛 succeeded |
+| A05 技能共享安装 | L5 上传→管理员驳回草稿→v2 复用共享 ID→发布；L6 安装 + L6b 对话内运行安装副本（skill_run 0→1）；哈希与来源由 ①全量覆盖 |
+| A07 用户问题恢复 | 双进程演练 waiting_user 运行在 API/Worker 重启与换主后问题仍可作答（③腿 D）；刷新恢复由 P10-01 实跑记录保留 |
+| A08 问题可信与幂等 | ③腿 D 双方向竞态恰一胜出；跨用户拒绝由 L7 + ①全量覆盖 |
+| A09 停止与取消竞态 | ③腿 D stop-won 实测（answer-won 于同腿另一轮实测），终态一致收敛 |
+| A10/A11/A12 | ①全量 578（含 P06/P08 包与查询权限、P10-04 pinned 回归模块）在全新独立测试库通过 |
+| A13 账号停用 | ③腿 B：停用→DB 终态→旧令牌 /me 401→重登恢复；`actor_unavailable` 关闭式中断（B3 无新模型轮） |
+| A14/A15 用量与不完整 | 管理台用量页实测：73 次调用、不完整 37、「待确定（已观测可计部分：0.000224519）」/「待确定（暂无可计金额）」双口径正确（快照 `f6b_admin_usage_snapshot.txt`） |
+| A16 Worker 接管 | ③腿 C：kill -9 → 租约失效 → worker2 接管（claimed_by 换主、attempt 1→2），11s 量级内续跑 |
+| A17 父子任务恢复 | ③腿 F 跨 Worker 重放 `records=1 skill_updated=1`；④L4 对话任务→子技能运行（`39e54430…`）完成唤醒父运行收敛 |
+| A18 SSE 重连 | ①全量覆盖 P10-02 回归（具名心跳+看门狗+停泊轮询）；浏览器会话中断线横幅与刷新重同步行为与既有实录一致 |
+| A19 管理访问边界 | ⑤管理台真实登录 + Provider 配置/价格/连接测试/切换全链路（④L0）；Key 只显指纹（快照 `f6b_admin_providers_snapshot.txt`）；19/19 非管理员被拒由 ①全量覆盖 |
+| A22 UI 与响应式 | 双主题 8 张截图 + 1280/900/390 三档（`f6b_chat_390.png`、`f6b_chat_900.png`），390 导航转抽屉、对话满宽；管理台五页导航与表格局部滚动沿用 P10-06 实测 |
+| A21 / A23 | **保留 P11**：双域名部署与备份恢复未在本轮执行，不提前宣称；开发态独立启动与新环境初始化由 ①全新库迁移 + 演练库升级确认 |
+
+**结论**：首版重新验收硬条件全部满足——快速与默认门禁通过、真实模型任务实际通过、在线页面烟测实际通过（默认门禁内含）、真实浏览器关键路径实际通过、独立测试库与跨进程证据齐全。P10 阶段验收登记为「通过（重新验收）」，解除 P11 阻塞；P11 部署交付仍按原计划独立执行（A21/A23 在 P11 完成后方可宣称）。
 
 ## 6.2 首版必测项目逐项结论
 
