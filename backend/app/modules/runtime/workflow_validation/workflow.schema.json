@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:work1:workflow:1.0",
-  "title": "Work1 workflow protocol 1.0",
+  "$id": "urn:agent-platform:workflow:1.0",
+  "title": "Agent platform workflow protocol 1.0",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "id", "inputs_schema", "dependencies", "entry", "nodes"],

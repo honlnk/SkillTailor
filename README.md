@@ -1,4 +1,4 @@
-# Agent 聊天与技能工作流平台（Work1）
+# Agent 聊天与技能工作流平台
 
 首版开发中。需求见 `docs/PRD.md`，架构见 `docs/architecture.md`，UI 见 `docs/ui-design.md`，
 执行计划见 `docs/development-plan.md`，进度见 `docs/development-progress.md`。
