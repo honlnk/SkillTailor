@@ -12,6 +12,7 @@ utf8mb4_unicode_ci，消除混合比较。该修复已在 P00 使用真实 MySQL
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import langgraph.checkpoint.mysql.base as _mysql_base
@@ -37,6 +38,24 @@ def build_checkpointer_from_settings() -> FixedCollationPyMySQLSaver:
     from app.infrastructure.config import get_settings
 
     import pymysql
+
+    if os.getenv("SKILLTAILOR_TEST_MODE") == "1":
+        from app.infrastructure.testing import require_test_database
+
+        test_settings = require_test_database()
+        conn = pymysql.connect(
+            host=os.getenv("TEST_MYSQL_HOST", "127.0.0.1"),
+            port=int(os.getenv("TEST_MYSQL_PORT", "3306")),
+            user=os.environ["TEST_MYSQL_USER"],
+            password=os.environ["TEST_MYSQL_PASSWORD"],
+            database=test_settings.checkpoint_database,
+            charset="utf8mb4",
+            collation="utf8mb4_unicode_ci",
+            autocommit=True,
+        )
+        saver = FixedCollationPyMySQLSaver(conn)
+        saver.setup()
+        return saver
 
     settings = get_settings()
     conn = pymysql.connect(

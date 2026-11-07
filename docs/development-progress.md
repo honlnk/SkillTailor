@@ -5,7 +5,7 @@
 
 ## 当前阶段和任务
 
-P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与浅色/深色主题已完成（主题令牌双套落地、711 处颜色字面量清零、过程行补齐工具事件、问题卡片与工作区头部按效果图重排、Markdown 正文渲染、全局 CSS 重置；浅/深两套浏览器实测，A22 视觉部分通过）。P10-06 响应式断点已完成（共享 `useViewport()` 四档断点、两端 `@media` 与抽屉/覆盖视图、`.ui-table-scroll` 局部滚动、44px 触控目标；七档浏览器实测通过，A22 转通过）。P10-07 长内容与异常态已完成（八项逐项实测，修复详情页长名撑破容器、失败原因只显示技术码、连点发送 409 误报、工作区标题恒为占位、详情页标题缺 `title` 五处缺陷；A22 长内容部分通过）。P10-08 上限配置记录已完成（六类上限 28 项集中声明于 `infrastructure/limits` 并由执行侧实读、`GET /api/limits` 公布生效值与来源、补上查询上限/超时两项死配置、新增保留清理策略且被引用的修订永不删除）。P10-09 CI 检查已完成（`scripts/Ci.ps1` 三档门禁：默认要求真实 MySQL、`-Quick` 无库可跑、显式 `-WithBrowser`/`-RealModel`；自动分组 281 集成 / 189 单元，真实模型缺凭据只跳过并明确标注不算通过）。P10 阶段任务已全部完成，下一步为阶段验收（P11 部署打包与交付）。
+缺陷修复 F0「测试隔离与门禁可信」—— 已完成，默认门禁于真实 MySQL 五步全过（P10 阶段验收与 P11 交付保持阻塞至 F1–F6 完成，见 `docs/defect-remediation-plan.md`）。P10 全链路验收与界面核对 —— 待缺陷修复后重新验收。P10-05 效果图对照与浅色/深色主题已完成（主题令牌双套落地、711 处颜色字面量清零、过程行补齐工具事件、问题卡片与工作区头部按效果图重排、Markdown 正文渲染、全局 CSS 重置；浅/深两套浏览器实测，A22 视觉部分通过）。P10-06 响应式断点已完成（共享 `useViewport()` 四档断点、两端 `@media` 与抽屉/覆盖视图、`.ui-table-scroll` 局部滚动、44px 触控目标；七档浏览器实测通过，A22 转通过）。P10-07 长内容与异常态已完成（八项逐项实测，修复详情页长名撑破容器、失败原因只显示技术码、连点发送 409 误报、工作区标题恒为占位、详情页标题缺 `title` 五处缺陷；A22 长内容部分通过）。P10-08 上限配置记录已完成（六类上限 28 项集中声明于 `infrastructure/limits` 并由执行侧实读、`GET /api/limits` 公布生效值与来源、补上查询上限/超时两项死配置、新增保留清理策略且被引用的修订永不删除）。P10-09 CI 检查已完成（`scripts/Ci.ps1` 三档门禁：默认要求真实 MySQL、`-Quick` 无库可跑、显式 `-WithBrowser`/`-RealModel`；自动分组 281 集成 / 189 单元，真实模型缺凭据只跳过并明确标注不算通过）。P10 阶段任务已全部完成，下一步为阶段验收（P11 部署打包与交付）。
 
 ## 已通过阶段
 
@@ -24,7 +24,20 @@ P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与�
 
 ## 本次完成内容
 
-### P10-09 CI 检查（2026-11-06 完成，门禁分三档、显式任务缺凭据只跳过不算通过）
+### F0 测试隔离与门禁可信（2026-11-07 完成，默认门禁于真实 MySQL 五步全过）
+
+- **测试目录即分类**：`backend/tests/unit`（离线）、`integration`（显式独立库）、`online`（HTTP 烟测/在线数据库探针）、`real_model`（真实模型）物理分目录；`tests/conftest.py` 只按目录声明 marker，未声明分类的新测试拒绝收集，不再扫描源码子串。快速模式只收集 `tests/unit`；默认模式只收集 `unit + integration`；`online` / `real_model` 只能由 `scripts/ci.py --online` / `--real-model` 显式选择。
+- **独立测试库强制**：新增 `app/infrastructure/testing.py`。集成测试、检查点和 Alembic 在 `SKILLTAILOR_TEST_MODE=1` 下只读 `TEST_MYSQL_*` / `TEST_CHECKPOINT_MYSQL_DATABASE`，必须与显式确认值一致、库名以 `_test` 结尾、专用测试账号；缺失或指向 `work1` 时在任何连接、迁移或写入前失败。`scripts/create_test_database.py` 用显式管理员环境变量创建 `skilltailor_test` 与仅授权该库的 `skilltailor_test` 账号。
+- **默认应用库保护**：`scripts/app_db_snapshot.py` 只认显式 `APP_DB_SNAPSHOT_URL`，输出表清单与 `CHECKSUM TABLE`；默认门禁在测试前后各拍一次并强制一致，不一致判失败，缺连接判“未完成”。
+- **快速模式外部访问保护**：`tests/quick_guard.py` 以审计钩子拦截项目 `.env*` 读取与业务 socket 连接（放行标准库 asyncio 唤醒 socketpair）；`scripts/ci.py --quick` 强制启用。
+- **清理语句收敛**：新增 `tests/fixtures.py` 按本用例用户/作者清理技能、修订、文件、共享版本、安装与推荐指针；至少 14 个原先无过滤整表清理的测试改为按范围清理；`tests/unit/test_cleanup_guard.py` 用 AST 静态禁止新的无过滤 `delete()` / `update()`。
+- **结构化门禁汇总**：`scripts/pytest_result_plugin.py` 逐用例记录 outcome；`scripts/ci.py` 按通过/失败/跳过汇总，任何跳过或必需环境缺失返回 exit 2“未完成”，零退出码或文本匹配不再作为通过依据。在线服务不可达记环境缺失；已响应但 5xx 直接失败（`test_online_http_smoke.py`，文件名不再称 browser，明确只是 HTTP 烟测）。
+- **实测（2026-11-07）**：`python scripts/ci.py --quick` = 后端离线 196 passed + 4 workspace typecheck + 双前端 build，exit 0；`--real-model` 缺凭据 = 1 passed + 2 skipped，exit 2；`--online` 服务未运行 = 4 skipped，exit 2；默认门禁缺独立库 = 前置检查明确“未完成”，exit 2。集成目录可无库收集 282 项。清理守卫初版把 `dict.update` / `hashlib digest.update` / `httpx client.delete` 误报为表级写（19 处全是此类），已收敛为只匹配 `Model.__table__.delete()/update()` 与 sqlalchemy 导入的 `delete()/update()` 两种写法，并用含真实违规的探针文件验证能命中探针两行后移除探针。
+- **默认门禁实测（2026-11-07，`mysql-3306` 容器 + `skilltailor-db2rest` 演示网关）**：独立库 `skilltailor_test` 与同名专用账号（仅该库全权，跨库仅 USAGE，门禁 SHOW GRANTS 检查通过）、快照账号仅持 `work1.*` SELECT。`python scripts/ci.py` 默认门禁 exit 0 五步全过：全新库校验（无业务表残留）→ `alembic upgrade head` 连续两次成功（迁移幂等）→ 478 passed / 0 skipped（196 单元 + 282 集成，结构化结果逐用例核对）→ 前端 typecheck + 双前端 build → 默认应用库前后快照表清单与 CHECKSUM 一致。首轮快照即抓到测试向 work1 写入 4 张 checkpoint 表的真实泄漏：`test_checkpointer_roundtrip` 经 `.env` 连到应用库，已改走 `TEST_*` 显式连接；另 24 个同样读 `.env` 的历史验证脚本迁入 `tests/online/stage-verification/`，`tests/integration/` 只剩 `test_*.py`。
+- **全量集成三轮收敛（478 通过 0 失败 0 错误，库零残留）**：首轮 32 失败/96 错误的根因链——夹具收尾异常（`Query.scalars` 误用或 FK 1451）→ 会话带未提交事务外泄 → 空表 supremum 间隙锁 → 后续插入整片 1205 锁风暴。三层修复：①`tests/fixtures.py` 清理助手补齐外键闭环（`skill_revisions.created_by` 按创建者兜底删除；无共享技能分支不再跳过个人技能清理）；②conftest 每用例 hookwrapper 清扫——引擎回收、同账号连接强杀（KILL）、非终态任务清除（防跨用例抢先认领）、孤儿运行清除（`runs.owner_user_id` 无外键，漏删不报错）；③`cleanup_runs` 统一运行链清理并修正 REPEATABLE READ 快照陷阱（`create_user` 末尾 `refresh` 使夹具会话快照停在 setup 时刻，用例体在其它连接提交的行对清理不可见——清理入口统一先 `rollback`，且必须先于其它手动删除调用）。共享技能名全局唯一后，13 处字面量改名断言同步收敛到夹具生成的唯一名。
+- **留尾巴**：`tests/online/stage-verification/` 的 24 个历史验证脚本待改造为在线门禁条目；个别夹具收尾仍可能先抛错再关连接（由 conftest 清扫兜底）；测试模式 MASTER_KEY 为固定合成值（32 字节、非任何真实凭据）。
+
+### P10-09 CI 检查（2026-11-06 完成，门禁分三档、显式任务缺凭据只跳过不算通过；结论已被 F0 复核推翻）
 
 - **门禁分档（新增 `scripts/Ci.ps1`）**：默认门禁 = 后端全量 `pytest`（含真实 MySQL 集成）+ `alembic upgrade head` 幂等 + 前端 `typecheck`（4 workspace）与 `build`（两应用）；`-Quick` = 只跑不连库的单元测试（189 项）+ 前端两项，供没有数据库的环境验证逻辑；`-WithBrowser` 与 `-RealModel` 为**显式任务**，不属于默认门禁。
 - **真实 MySQL 是默认门禁的硬前置**：脚本先做 `SELECT 1` 探活，不通直接 `exit 2` 并提示「P10-09 要求真实 MySQL 集成，可用 `-Quick` 只跑无库部分」——不会因为库不可用就悄悄降级成单元测试然后报绿。

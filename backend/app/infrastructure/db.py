@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Generator
 from contextlib import contextmanager
 
@@ -25,6 +26,19 @@ _session_factory: sessionmaker[Session] | None = None
 def get_engine():
     global _engine
     if _engine is None:
+        if os.getenv("SKILLTAILOR_TEST_MODE") == "1":
+            from sqlalchemy.engine import URL
+            from app.infrastructure.testing import require_test_database
+
+            require_test_database()
+            _engine = create_engine(URL.create(
+                "mysql+pymysql", username=os.environ["TEST_MYSQL_USER"],
+                password=os.environ["TEST_MYSQL_PASSWORD"],
+                host=os.getenv("TEST_MYSQL_HOST", "127.0.0.1"),
+                port=int(os.getenv("TEST_MYSQL_PORT", "3306")),
+                database=os.environ["TEST_MYSQL_DATABASE"], query={"charset": "utf8mb4"},
+            ), pool_pre_ping=True, future=True)
+            return _engine
         settings = get_settings()
         _engine = create_engine(
             settings.sqlalchemy_url,

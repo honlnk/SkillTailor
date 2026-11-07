@@ -12,9 +12,11 @@ asyncio_mode = "auto"
 #   browser       需要真实浏览器与运行中的 API/前端（显式任务，不进默认门禁）
 #   real_model    真实模型调用（显式任务；缺 Key 时跳过并说明，绝不算通过）
 markers = [
-    "integration: 需要真实 MySQL 应用库",
-    "browser: 需要运行中的 API/前端与浏览器",
-    "real_model: 真实模型调用（显式任务，缺 Key 跳过）",
+    "unit: 离线单元测试，禁止数据库、业务网络与项目凭据读取",
+    "integration: 需要显式 TEST_MYSQL_* 独立测试库",
+    "online: 在线 HTTP 烟测，需要运行中的 API/前端",
+    "real_model: 真实模型调用（显式任务，缺凭据跳过）",
+    "browser: 兼容旧标记，等同 online 显式任务",
 ]
 
 [tool.ruff]

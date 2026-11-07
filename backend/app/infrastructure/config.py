@@ -22,10 +22,14 @@ class Settings:
     """进程配置。API 与 Worker 共用同一应用数据库；DB2Rest 仅由 API/Worker 内部访问。"""
 
     def __init__(self) -> None:
-        # 优先加载项目根目录 .env（backend/app/infrastructure/config.py -> 根目录为 parents[3]）
-        root = Path(__file__).resolve().parents[3]
-        load_dotenv(root / ".env")
-        load_dotenv(root / ".env.local", override=True)
+        if os.getenv("SKILLTAILOR_TEST_MODE") == "1":
+            # 测试进程只认显式 TEST_* / 环境变量，绝不加载项目凭据文件。
+            pass
+        else:
+            # 优先加载项目根目录 .env（backend/app/infrastructure/config.py -> 根目录为 parents[3]）
+            root = Path(__file__).resolve().parents[3]
+            load_dotenv(root / ".env")
+            load_dotenv(root / ".env.local", override=True)
 
         self.env: str = os.getenv("APP_ENV", "development")
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from logging.config import fileConfig
 from pathlib import Path
@@ -13,6 +14,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from alembic import context
 from sqlalchemy import pool
+from sqlalchemy.engine import URL
 
 from app.infrastructure.config import get_settings
 from app.infrastructure.db import Base
@@ -40,13 +42,28 @@ EXCLUDED_TABLES = {
     "checkpoint_migrations",
 }
 
-settings = get_settings()
-config.set_main_option("sqlalchemy.url", settings.sqlalchemy_url)
+if os.getenv("SKILLTAILOR_TEST_MODE") == "1":
+    from app.infrastructure.testing import require_test_database
+
+    test_settings = require_test_database()
+    sqlalchemy_url = URL.create(
+        "mysql+pymysql", username=os.environ["TEST_MYSQL_USER"],
+        password=os.environ["TEST_MYSQL_PASSWORD"],
+        host=os.getenv("TEST_MYSQL_HOST", "127.0.0.1"),
+        port=int(os.getenv("TEST_MYSQL_PORT", "3306")), database=test_settings.database,
+        query={"charset": "utf8mb4"},
+    )
+else:
+    settings = get_settings()
+    sqlalchemy_url = settings.sqlalchemy_url
+if isinstance(sqlalchemy_url, URL):
+    sqlalchemy_url = sqlalchemy_url.render_as_string(hide_password=False)
+config.set_main_option("sqlalchemy.url", sqlalchemy_url)
 
 
 def run_migrations_offline() -> None:
     context.configure(
-        url=settings.sqlalchemy_url,
+        url=sqlalchemy_url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "format"},
@@ -67,7 +84,7 @@ def run_migrations_online() -> None:
     from sqlalchemy import create_engine
 
     connectable = create_engine(
-        settings.sqlalchemy_url,
+        sqlalchemy_url,
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
