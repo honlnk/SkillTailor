@@ -59,8 +59,8 @@ async def test_real_model_answers_with_content():
         )
     finally:
         await entry.aclose()
-    assert result.ok, f"真实模型调用失败：{result.error_code} {result.error_message}"
-    assert result.content.strip(), "正文为空"
+    assert result.ok, f"真实模型调用失败：{result.final.error_code} {result.final.error_message}"
+    assert result.final.content.strip(), "正文为空"
 
 
 @requires_credentials
@@ -80,8 +80,8 @@ async def test_real_model_invalid_key_fails_honestly():
     finally:
         await entry.aclose()
     assert not result.ok
-    assert result.error_code
-    assert bogus not in (result.error_message or "")
+    assert result.final and result.final.error_code
+    assert bogus not in (result.final.error_message or "")
 
 
 def test_default_gate_does_not_enable_real_model():
