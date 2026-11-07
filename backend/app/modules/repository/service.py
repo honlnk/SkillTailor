@@ -181,6 +181,7 @@ def browse_skills(session: Session, *, actor_user_id: str,
         "name": skill.name,
         "summary": skill.summary,
         "author_name": names.get(skill.created_by),
+        "is_mine": skill.created_by == actor_user_id,  # F4：我的技能页续传目标筛选
         "recommended_version_id": skill.recommended_version_id,
         "published_count": sum(
             1 for v in skill.versions if v.status == "published"),

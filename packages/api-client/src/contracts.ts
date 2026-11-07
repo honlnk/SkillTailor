@@ -81,12 +81,46 @@ export interface RunFinishedPayload {
   status: 'succeeded' | 'cancelled' | 'failed'
 }
 
+/**
+ * 问题答案的受限 JSON 值（F4/问题 22）：字符串/整数/浮点/布尔/数组/对象，
+ * 服务端按问题声明重校验并保持原始类型（"12" 不再隐式转 12）。
+ */
+export type JsonAnswerValue =
+  | string
+  | number
+  | boolean
+  | JsonAnswerValue[]
+  | { [key: string]: JsonAnswerValue }
+
+/** 选项的值/文案对（F4/问题 1）：界面显示文案，提交内部值。 */
+export interface QuestionOptionItem {
+  value: string
+  label: string
+}
+
+/** 确认动作的安全摘要（F4/R-01）：content_hash 绑定动作名与参数。 */
+export interface QuestionAction {
+  name: string
+  params: Record<string, unknown>
+  /** 64 位十六进制 SHA-256。 */
+  content_hash: string
+}
+
+/** 问题响应规范：type 决定前端控件（string/integer/number/boolean/object/array）。 */
+export interface QuestionResponseSchema {
+  type: 'string' | 'integer' | 'number' | 'boolean' | 'object' | 'array'
+  enum?: string[]
+  [key: string]: unknown
+}
+
 /** user_question payload：问题详情（与快照 open_questions 同源）。 */
 export interface UserQuestionEventPayload {
   question_id: string
   node_id?: string | null
   question: string
-  options?: { choices?: string[] } | null
+  kind?: AskUserKind
+  options?: { choices?: string[]; items?: QuestionOptionItem[] } | null
+  action?: QuestionAction | null
 }
 
 /** error payload。 */
@@ -140,10 +174,12 @@ export interface UserQuestion {
   node_id?: string | null
   kind: AskUserKind
   question: string
-  /** selection 时的选项（当前为 { choices: string[] }）。 */
-  options?: { choices?: string[] } | Record<string, unknown> | null
+  /** selection 时的选项：items（值/文案对）优先，choices（纯字符串）为旧数据回退。 */
+  options?: { choices?: string[]; items?: QuestionOptionItem[] } | Record<string, unknown> | null
   /** 答案规范，服务端校验提交内容。 */
-  response_schema?: Record<string, unknown> | null
+  response_schema?: QuestionResponseSchema | Record<string, unknown> | null
+  /** confirmation 的动作摘要；历史问题缺快照为 null（只读，禁止执行确认）。 */
+  action?: QuestionAction | null
   status: 'open' | 'answered' | 'cancelled' | 'invalidated'
 }
 
@@ -359,7 +395,11 @@ export interface SkillRunOpenQuestion {
   node_id: string | null
   kind: string
   question: string
-  options: { choices?: string[] } | Record<string, unknown> | null
+  options: { choices?: string[]; items?: QuestionOptionItem[] } | Record<string, unknown> | null
+  /** 答案规范（F4：决定控件与提交值类型）。 */
+  response_schema?: QuestionResponseSchema | Record<string, unknown> | null
+  /** confirmation 的动作摘要；历史问题缺快照为 null（只读，禁止执行确认）。 */
+  action?: QuestionAction | null
 }
 
 /** 页面发起运行受理结果（202：异步执行）。 */
@@ -463,6 +503,8 @@ export interface RepositorySkillView {
   name: string
   summary: string | null
   author_name: string | null
+  /** 是否本人创建（F4：「我的技能」续传目标筛选）。 */
+  is_mine: boolean
   recommended_version_id: string | null
   published_count: number
   latest_published: number | null

@@ -28,6 +28,7 @@ from app.infrastructure.errors import AppError
 from app.modules.agent.loop import AgentTurnResult, ToolExecutor
 from app.modules.models.chat_runner import execute_metered_call
 from app.modules.models.model_entry import CallContext, PinnedModelConfig
+from app.modules.runtime.records import NO_ANSWER, question_row_answer
 from app.modules.tools.authorization import ActorScope
 from app.modules.tools.data_catalog import FilterOp, get_datasource
 from app.modules.tools.query_database import (
@@ -242,6 +243,27 @@ def build_system_prompt(actor: ActorScope, skills_prompt: str = "") -> str:
 # ---------------------------------------------------------------- 执行器
 
 
+def await_question_answer(payload: dict, question_id: str | None):
+    """等用户回答；答案以问题行为准，interrupt 只是暂停信号（F4）。
+
+    同批多个 interrupt（如共享确认后跟提问）跨轮恢复时，恢复入口先
+    update_state 重置段时钟会连带重置任务 scratchpad——恢复值会错位送到
+    批内第一个 interrupt 调用点（详见 runtime.records.question_row_answer）。
+    因此不信任 interrupt 返回值：问题行已答直接取值返回；未答先挂起；
+    interrupt 意外返回（错位值被本调用点消费）且问题行仍未答时，再挂起
+    一次等待本题自己的答案（此时无更多恢复值，第二次必抛 GraphInterrupt）。
+    """
+    answer = question_row_answer(question_id)
+    if answer is not NO_ANSWER:
+        return answer
+    interrupt(payload)  # 无恢复值时抛 GraphInterrupt 挂起
+    answer = question_row_answer(question_id)
+    if answer is not NO_ANSWER:
+        return answer  # 正常恢复：答案先落问题行，恢复值只是触发信号
+    interrupt(payload)  # 错位值已被上一调用消费：再次挂起等本题答案
+    raise AssertionError("第二次 interrupt 应当挂起本任务")  # pragma: no cover
+
+
 def make_query_executor(actor: ActorScope) -> ToolExecutor:
     """query_database 执行器：结构化错误回填为该调用的结果，不抛出终止循环。"""
 
@@ -278,9 +300,10 @@ def make_ask_user_executor(
     """ask_user 执行器：interrupt 暂停等待回答，恢复后答案作为调用结果。
 
     on_question(payload) 在暂停前同步调用（持久化钩子：重要状态先落库再等回答，
-    P05-03 的对话任务接入时传入）。恢复时 langgraph 重放本节点并再次执行到
-    interrupt()，框架按 interrupt 顺序匹配、直接返回已提交的答案——因此
-    on_question 在重放路径会再次被调用，钩子必须幂等（先查后写，同题不重复落库）。
+    P05-03 的对话任务接入时传入）。恢复时 langgraph 重放本节点；答案以问题行
+    为准（F4：同批多 interrupt 的恢复值会错位，interrupt 返回值不参与答案
+    判定，见 await_question_answer）——on_question 在重放路径会再次被调用，
+    钩子必须幂等（先查后写，同题不重复落库）。
 
     question_id_for(call_id)（F2/问题 11）：把问题标识写入 interrupt 载荷。
     标识由（运行，工具调用）派生——调用 ID 随消息历史进检查点，重放/接管
@@ -309,7 +332,11 @@ def make_ask_user_executor(
             payload["question_id"] = question_id_for(call_id)
         if on_question is not None:
             on_question(payload)
-        answer = interrupt(payload)
+        if payload.get("question_id"):
+            # F4：答案以问题行为准——同批多 interrupt 的恢复值会错位
+            answer = await_question_answer(payload, payload["question_id"])
+        else:
+            answer = interrupt(payload)  # 无标识载荷（防御路径）：传输语义
         return _out({"answer": answer})
 
     return executor
@@ -330,7 +357,8 @@ def make_run_workflow_executor(
     - 创建被拒（技能停用/不存在/输入不合法/他人技能）返回结构化错误作为该
       调用的结果，循环继续；
     - interrupt 载荷带 child_run_id（无 question 键，与 ask_user 的等待区分）；
-      恢复值是子运行终态信封，原样回填给模型。
+      恢复后信封按子运行行重导出（F4：错位送达的恢复值到达时子运行未终态
+      则再次挂起，等 wake 任务按终态恢复）。
     """
 
     def executor(name: str, arguments: str, call_id: str = "") -> str:
@@ -355,10 +383,17 @@ def make_run_workflow_executor(
             skill_id=skill_id, inputs=inputs, mode=mode)
         if error is not None:
             return _out(error)  # 创建被拒：错误也是该调用的结果，不终止循环
-        interrupt({"child_run_id": child.id, "skill_id": skill_id,
-                   "call_id": call_id})
-        # 到这里说明恢复值已送达：wake 任务按子运行终态构造信封回填
-        return _out(skill_runner.child_result_envelope(child.id))
+        child_payload = {"child_run_id": child.id, "skill_id": skill_id,
+                         "call_id": call_id}
+        interrupt(child_payload)
+        # 到这里说明恢复值已送达：wake 任务按子运行终态构造信封回填。
+        # F4：恢复值可能是同批前序 interrupt（共享确认）错位送达——信封
+        # 以子运行行为准；未终态则再挂起（无更多恢复值，必抛），等 wake
+        # 任务按终态真正恢复，不把「运行中」当最终结果回填给模型。
+        envelope = skill_runner.child_result_envelope(child.id)
+        if envelope.get("status") not in ("succeeded", "failed", "cancelled"):
+            interrupt(child_payload)
+        return _out(envelope)
 
     return executor
 

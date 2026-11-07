@@ -36,7 +36,14 @@ class SubmitMessageBody(BaseModel):
 
 
 class SubmitAnswerBody(BaseModel):
-    answer: str = Field(min_length=1, max_length=2000)
+    """答案值（F4/问题 22）：受限 JSON——字符串/数值/布尔/对象/数组。
+
+    服务端按问题声明重新校验（confirmation 须布尔、对话文本/选项须字符串、
+    技能 information 按 response_schema），字符串不被隐式转换成其他类型；
+    文本 ≤2000 字符、结构化值序列化后 ≤8K（answers.guard_answer_size）。
+    """
+
+    answer: str | int | float | bool | list | dict
 
 
 @router.post("/conversations")

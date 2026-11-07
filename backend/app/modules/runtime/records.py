@@ -3,12 +3,16 @@
 - `emit_event`：task 内 sequence 严格递增（唯一约束兜底并发重试）；
 - `event_exists`：按 (task, 类型, 载荷字段) 查重——崩溃重放的幂等发布守卫；
 - `set_run` / `fail_run_with_error`：运行状态与 error 事件的成对写入，
-  重要状态先持久化再通知（对外推送一律以已落库事件为源）。
+  重要状态先持久化再通知（对外推送一律以已落库事件为源）；
+- `question_action_summary`：确认动作的安全摘要（F4/R-01）——动作名、
+  绑定参数与内容哈希，三个暴露面（快照/详情/事件）共用同一结构。
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import json
 import uuid
 
 from sqlalchemy import func, select, update
@@ -20,6 +24,51 @@ from app.infrastructure.db import get_session_factory
 
 def _new_session() -> Session:
     return get_session_factory()()
+
+
+def question_action_summary(action: dict | None) -> dict | None:
+    """确认动作的安全摘要：{name, params, content_hash}（F4/R-01）。
+
+    content_hash 绑定动作名与绑定后参数——用户核对的就是将要执行的；
+    执行侧以问题行快照为准，界面摘要与执行内容用同一哈希对账。
+    """
+    if not action:
+        return None
+    name = action.get("name")
+    params = action.get("params") or {}
+    digest = hashlib.sha256(json.dumps(
+        {"name": name, "params": params}, sort_keys=True,
+        ensure_ascii=False).encode("utf-8")).hexdigest()
+    return {"name": name, "params": params, "content_hash": digest}
+
+
+NO_ANSWER = object()  # 哨兵：问题行无答案（未问 / 未答 / 已取消）
+
+
+def question_row_answer(question_id: str | None):
+    """读问题行的答案值；无答案（未问/未答/已取消）返回 NO_ANSWER。
+
+    F4/同批多 interrupt 修复：langgraph 的恢复值按 interrupt 调用序匹配，
+    恢复入口先 update_state（段时钟重置，P05-07）会重置任务 scratchpad，
+    历史轮次已消费的恢复值随之丢失、后续轮次的值错位送到批内第一个
+    interrupt 调用点——同批两次及以上 interrupt 的运行会错答案甚至死锁。
+    因此 agent 工具等待用户输入一律以问题行为事实源（DB 驱动），
+    interrupt 只作暂停信号，返回值不参与答案判定。
+    """
+    if not question_id:
+        return NO_ANSWER
+    from app.modules.runtime_models import UserQuestion
+
+    session = _new_session()
+    try:
+        row = session.get(UserQuestion, question_id)
+        if row is not None and row.status == "answered":
+            value = (row.answer or {}).get("value")
+            if value is not None:
+                return value
+        return NO_ANSWER
+    finally:
+        session.close()
 
 
 def emit_event(task_id: str, event_type: str, *, run_id: str | None = None,

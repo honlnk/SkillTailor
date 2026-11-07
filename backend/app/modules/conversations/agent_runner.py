@@ -44,6 +44,7 @@ import json
 import time
 from dataclasses import asdict
 
+from langgraph.errors import GraphInterrupt
 from langgraph.types import Command
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -228,11 +229,15 @@ def ensure_question_row(run_id: str, *, owner_user_id: str, payload: dict) -> st
         session.add(UserQuestion(
             id=qid, run_id=run_id, task_id=run_id, node_id=ASK_NODE,
             sequence_no=seq, owner_user_id=owner_user_id,
-            kind="choice" if choices else "text",
+            # F4：payload 可携带完整问题声明（共享确认 confirmation 携带
+            # 动作快照与布尔 schema）；ask_user 普通提问保持 choice/text
+            kind=payload.get("kind") or ("choice" if choices else "text"),
             question_text=payload["question"],
             options={"choices": choices} if choices else None,
-            response_schema={"type": "string",
-                             **({"enum": list(choices)} if choices else {})},
+            response_schema=payload.get("response_schema") or {
+                "type": "string",
+                **({"enum": list(choices)} if choices else {})},
+            action=payload.get("action"),
             interrupt_id=f"{ASK_NODE}:{seq}",
             status="open",
         ))
@@ -263,11 +268,17 @@ def _persist_pending_questions(run_id: str, owner_user_id: str,
     for payload in pending:
         qid = ensure_question_row(run_id, owner_user_id=owner_user_id, payload=payload)
         if not event_exists(run_id, "user_question", question_id=qid):
+            from app.modules.runtime.records import question_action_summary
+
             emit_event(run_id, "user_question", run_id=run_id, payload={
                 "question_id": qid, "node_id": ASK_NODE,
+                "kind": payload.get("kind") or (
+                    "choice" if payload.get("choices") else "text"),
                 "question": payload.get("question"),
                 "options": {"choices": payload.get("choices")}
                 if payload.get("choices") else None,
+                # F4/R-01：事件与快照/详情同构——确认动作摘要随问题透出
+                "action": question_action_summary(payload.get("action")),
             })
 
 
@@ -374,8 +385,11 @@ def _build_app(saver, *, run: Run, actor: ActorScope):
                 run.id, make_browse_repository_executor(actor)),
             INSTALL_TOOL: _with_tool_events(  # P08-10
                 run.id, make_install_skill_executor(actor, record_run_id=run.id)),
-            UPLOAD_TOOL: _with_tool_events(  # P08-10
-                run.id, make_upload_skill_executor(actor, record_run_id=run.id)),
+            UPLOAD_TOOL: _with_tool_events(  # P08-10/F4：interrupt 用户确认
+                run.id, make_upload_skill_executor(
+                    actor, record_run_id=run.id,
+                    question_id_for=lambda call_id: question_id_for_call(
+                        run.id, call_id))),
         },
         saver=saver,
         cancel_check=lambda: _cancel_requested(run.id),  # P05-07 节点边界
@@ -600,6 +614,10 @@ def _with_tool_events(run_id: str, executor):
             })
         try:
             content = executor(name, arguments, call_id)
+        except GraphInterrupt:
+            # F4：interrupt 等待用户（共享确认）不是失败——不记失败事件，
+            # 恢复后节点重放经此处再次执行到真正的完成/失败
+            raise
         except Exception:  # 异常逃逸：补失败事件后按原语义抛出（循环侧照常收敛）
             if not event_exists(run_id, "tool_completed", call_id=call_id):
                 emit_event(run_id, "tool_completed", run_id=run_id, payload={

@@ -9,8 +9,9 @@
  * 保持可见。当前待处理问题的唯一可提交表单在输入区上方（QuestionForm）。
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import type { ConversationMessageView, RunStatus, UserQuestion } from '@agent-platform/api-client'
+import type { ConversationMessageView, JsonAnswerValue, RunStatus, UserQuestion } from '@agent-platform/api-client'
 import { useChatStore } from '../../stores/chat'
+import type { QuestionHistoryItem } from '../../stores/chat'
 import Composer from './Composer.vue'
 import MarkdownContent from './MarkdownContent.vue'
 import ProcessGroup from './ProcessGroup.vue'
@@ -41,7 +42,7 @@ interface TimelineItem {
   kind: 'user' | 'assistant' | 'process' | 'question' | 'artifact'
   message?: ConversationMessageView
   runId?: string
-  question?: { question_id: string; question: string; choices: string[]; answer: string | null }
+  question?: QuestionHistoryItem
   artifact?: { skill_id: string; name: string; action: 'create' | 'save_draft' | 'save_revision'; revision_no?: number; run_id: string; sequence: number }
 }
 
@@ -90,7 +91,7 @@ function eventsOf(runId: string) {
  * 未回答的问题是否已失效（P05-07）：所在运行已终态（取消/失败）后，
  * 该问题不再可作答——历史卡片如实标记，不保留“等待回答”的误导。
  */
-function questionInvalidated(runId: string, answer: string | null): boolean {
+function questionInvalidated(runId: string, answer: JsonAnswerValue | null): boolean {
   if (answer !== null) return false
   const status = runStatusOf(runId)
   return status === 'cancelled' || status === 'failed'
@@ -247,9 +248,7 @@ function toggleWorkspace(): void {
             />
             <QuestionCard
               v-else-if="item.kind === 'question' && item.question"
-              :question="item.question.question"
-              :choices="item.question.choices"
-              :answer="item.question.answer"
+              :question="item.question"
               :invalidated="questionInvalidated(item.runId ?? '', item.question.answer)"
             />
             <SkillArtifactCard v-else-if="item.kind === 'artifact' && item.artifact" :artifact="item.artifact" />

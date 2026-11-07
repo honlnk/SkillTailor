@@ -4,32 +4,76 @@
  * 运行已取消/失败时未回答的问题标记已失效（P05-07，不可再作答）。
  * 只读展示——可提交的操作表单只在输入区上方（QuestionForm），
  * 两处指向同一个问题，不创建两份可独立提交的表单。
+ * F4：确认问题显示动作摘要与是/否结论；选项答案以内部值回查显示文案
+ * （旧数据 choices 文案=值）；布尔答案显示 是/否。
  */
+import { computed } from 'vue'
+import type { QuestionHistoryItem } from '../../stores/chat'
+
 const props = defineProps<{
-  question: string
-  choices?: string[]
+  question: QuestionHistoryItem
   /** 已回答时的答案（null=等待回答中）。 */
-  answer?: string | null
-  /** 运行已终态（取消/失败）且该问题未回答：已失效。 */
   invalidated?: boolean
 }>()
 
-const KIND = () => (props.choices && props.choices.length > 0 ? '选项选择' : '信息补充')
+const KIND_LABELS: Record<string, string> = {
+  information: '信息补充',
+  text: '信息补充',
+  selection: '选项选择',
+  choice: '选项选择',
+  confirmation: '动作确认',
+}
+
+const kindLabel = computed(() => KIND_LABELS[props.question.kind] ?? '信息补充')
+const answered = computed(() => props.question.answer !== null && props.question.answer !== undefined)
+const invalidated = computed(() => props.invalidated && !answered.value)
+
+const isConfirmation = computed(() => props.question.kind === 'confirmation')
+
+/** 已回答的显示文本：选项回查文案，布尔显示是/否，其余原样/JSON。 */
+const answerText = computed<string | null>(() => {
+  if (!answered.value) return null
+  const value = props.question.answer
+  if (isConfirmation.value) return value === true ? '已确认' : '已拒绝'
+  if (typeof value === 'boolean') return value ? '是' : '否'
+  if (typeof value === 'string') return props.question.items.length > 0
+    ? (props.question.items.find((item) => item.value === value)?.label ?? value)
+    : value
+  return JSON.stringify(value)
+})
+
+const shortHash = computed(() => {
+  const hash = props.question.action?.content_hash
+  return hash ? (hash.length > 12 ? `${hash.slice(0, 12)}…` : hash) : ''
+})
 </script>
 
 <template>
-  <section class="question" :class="{ 'question--answered': answer !== null && answer !== undefined, 'question--invalidated': invalidated && (answer === null || answer === undefined) }" aria-label="待回答问题">
+  <section class="question" :class="{ 'question--answered': answered, 'question--invalidated': invalidated }" aria-label="问题记录">
     <header class="question__head">
-      <span v-if="invalidated && (answer === null || answer === undefined)" class="question__tag">已失效</span>
-      <span v-else class="question__tag">{{ answer === null || answer === undefined ? '等待回答' : '已回答' }}</span>
-      <span class="question__kind">{{ KIND() }}</span>
+      <span v-if="invalidated" class="question__tag">已失效</span>
+      <span v-else class="question__tag">{{ answered ? '已回答' : '等待回答' }}</span>
+      <span class="question__kind">{{ kindLabel }}</span>
     </header>
-    <p class="question__text">{{ question }}</p>
-    <ul v-if="choices && choices.length > 0" class="question__choices">
-      <li v-for="(choice, index) in choices" :key="index" :class="{ 'question__choice--picked': answer === choice }">{{ choice }}</li>
+    <p class="question__text">{{ question.question }}</p>
+
+    <!-- 确认问题：动作摘要（历史数据缺快照则只说明） -->
+    <div v-if="isConfirmation && question.action" class="question__action">
+      <span class="question__action-name">动作：<code>{{ question.action.name }}</code></span>
+      <span class="question__hash" :title="question.action.content_hash">指纹 {{ shortHash }}</span>
+    </div>
+
+    <ul v-if="!isConfirmation && question.items.length > 0" class="question__choices">
+      <li v-for="item in question.items" :key="item.value" :class="{ 'question__choice--picked': question.answer === item.value }">
+        {{ item.label }}
+      </li>
     </ul>
-    <p v-if="answer !== null && answer !== undefined && (choices === undefined || choices.length === 0)" class="question__answer">
-      {{ answer }}
+    <ul v-else-if="!isConfirmation && question.choices.length > 0" class="question__choices">
+      <li v-for="(choice, index) in question.choices" :key="index" :class="{ 'question__choice--picked': question.answer === choice }">{{ choice }}</li>
+    </ul>
+
+    <p v-if="answerText !== null" class="question__answer">
+      {{ answerText }}
     </p>
   </section>
 </template>
@@ -83,6 +127,24 @@ const KIND = () => (props.choices && props.choices.length > 0 ? '选项选择' :
   color: var(--text);
   white-space: pre-wrap;
   word-break: break-word;
+}
+.question__action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.question__action-name code {
+  font-size: 12.5px;
+  color: var(--accent);
+}
+.question__hash {
+  font-size: 12px;
+  color: var(--text-faint);
+  word-break: break-all;
 }
 .question__choices {
   margin: 8px 0 0;

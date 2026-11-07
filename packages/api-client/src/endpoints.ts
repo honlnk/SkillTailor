@@ -17,6 +17,7 @@ import type {
   CreateSkillRunResult,
   EventEnvelope,
   EventType,
+  JsonAnswerValue,
   QueryDatabaseInput,
   QueryDatabaseResult,
   RepositoryCompatibilityReport,
@@ -215,8 +216,8 @@ export class UserApi {
     )
   }
 
-  /** 答案只能经此端点提交；重复同答案 → duplicate，冲突答案 → 409。 */
-  submitAnswer(conversationId: string, questionId: string, answer: string): Promise<{ status: 'accepted' | 'duplicate'; question_id: string; job_id?: string }> {
+  /** 答案只能经此端点提交（F4：受限 JSON 值保持类型）；重复同答案 → duplicate，冲突答案 → 409。 */
+  submitAnswer(conversationId: string, questionId: string, answer: JsonAnswerValue): Promise<{ status: 'accepted' | 'duplicate'; question_id: string; job_id?: string }> {
     return this.api.post(`/api/user/conversations/${conversationId}/questions/${questionId}/answers`, { answer })
   }
 
@@ -370,6 +371,35 @@ export class UserApi {
    */
   upgradeRepositoryVersion(versionId: string): Promise<RepositoryUpgradeResult> {
     return this.api.post(`/api/user/repository/versions/${versionId}/upgrade`, {})
+  }
+
+  /**
+   * 上传本人选定修订为共享版本（F4/问题 19）：页面直传的确认按钮即用户
+   * 真实意图（confirm_share=true 由用户点击产生）；新建共享技能给 name
+   * （全局唯一），续传给 repository_skill_id（仅该共享技能作者）。版本
+   * 插入即 pending，发布由管理员流转。
+   */
+  uploadToRepository(body: {
+    skill_id: string
+    revision_id: string
+    display_version: string
+    name?: string
+    repository_skill_id?: string
+    summary?: string
+  }): Promise<{
+    repository_skill_id: string
+    repository_skill_name: string
+    version_id: string
+    version_no: number
+    display_version: string
+    status: string
+    content_hash: string
+    source_revision_id: string
+  }> {
+    return this.api.post('/api/user/repository/upload', {
+      ...body,
+      confirm_share: true, // 页面确认按钮即用户真实共享意图
+    })
   }
 
   /**

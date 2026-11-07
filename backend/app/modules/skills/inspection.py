@@ -138,12 +138,16 @@ def _open_question(session: Session, run: Run) -> dict | None:
     ).scalar_one_or_none()
     if question is None:
         return None
+    from app.modules.runtime.records import question_action_summary
+
     return {
         "question_id": question.id,
         "node_id": question.node_id,
         "kind": question.kind,
         "question": question.question_text,
         "options": question.options,
+        "response_schema": question.response_schema,  # F4：答案结构
+        "action": question_action_summary(question.action),  # F4/R-01
     }
 
 

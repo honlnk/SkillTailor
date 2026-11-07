@@ -26,10 +26,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.infrastructure.errors import AppError, NotFoundError, ValidationAppError
+from app.modules import answers
+from app.modules.answers import answer_value_equal
 from app.modules.conversations.models import Conversation, ConversationMessage
 from app.modules.jobs_models import Job
 from app.modules.ownership import ensure_owned
 from app.modules.runtime_models import Run, RunEvent, UserQuestion
+from app.modules.runtime.records import question_action_summary
 from app.modules.scheduler import enqueue_job_in_tx
 from app.modules.tools.authorization import get_actor_scope, require_actor_scope
 
@@ -170,7 +173,7 @@ def list_messages(session: Session, conversation_id: str, *,
 
 def accept_conversation_answer(session: Session, *, conversation_id: str,
                                question_id: str, owner_user_id: str,
-                               answer: str) -> dict:
+                               answer) -> dict:
     """接受对话问题的答案：问题 answered + 恢复任务入队，同一事务提交。
 
     答案只经本入口生效——普通消息提交（含输入框草稿内容）不构成答案。
@@ -188,7 +191,9 @@ def accept_conversation_answer(session: Session, *, conversation_id: str,
 
 def _accept_conversation_answer(session: Session, *, conversation_id: str,
                                 question_id: str, owner_user_id: str,
-                                answer: str) -> dict:
+                                answer) -> dict:
+    from app.modules.answers import guard_answer_size
+
     question = session.execute(
         select(UserQuestion).where(UserQuestion.id == question_id).with_for_update()
     ).scalar_one_or_none()
@@ -211,35 +216,56 @@ def _accept_conversation_answer(session: Session, *, conversation_id: str,
         what="运行", exc_factory=AnswerRejected,
     )
 
+    # F4/决策 8：历史确认问题缺动作快照——同意没有可执行依据，只读口径
+    # 拒绝（拒绝/停止不受影响）。不能借新界面获得执行权限。
+    if (question.kind == "confirmation" and answer is True
+            and not question.action):
+        raise AnswerRejected(
+            "该确认问题缺少动作快照（历史数据），无法执行确认；可拒绝或停止运行")
+    # F4/问题 22：受限 JSON 值统一大小守卫（文本 2000，结构化 8K）
+    try:
+        guard_answer_size(answer)
+    except ValueError as exc:
+        raise AnswerRejected(str(exc)) from None
+
     if run.kind != CONVERSATION_RUN_KIND:
         # 对话内 run_workflow 子技能运行的问题（P06-10）：运行记录页与对话内
         # 表单都提交到会话答案端点，但恢复必须走技能通道——skill_resume 在
         # 技能图/线程（skill-run-*）上重放，误入对话恢复会在空线程上以
-        # invalid_interrupt 失败（P07 验收实测发现）。确认题把 true/false
-        # 文本转布尔，其余按问题种类交技能侧校验。
+        # invalid_interrupt 失败（P07 验收实测发现）。答案按原始类型交技能侧
+        # 按声明校验（F4：字符串不再隐式转型）；确认题在此先做布尔校验，
+        # 并把技能侧异常映射为本层错误类（HTTP 统一 400/409 信封）。
         from app.modules.skills.runner import accept_skill_answer
-        value = answer
-        if question.kind == "confirmation":
-            if answer == "true":
-                value = True
-            elif answer == "false":
-                value = False
-            else:
-                raise AnswerRejected("确认答案必须是 true/false")
-        return accept_skill_answer(
-            session, run_id=run.id, question_id=question_id,
-            owner_user_id=owner_user_id, answer=value)
 
-    text = (answer or "").strip()
-    choices = ((question.options or {}).get("choices")) if question.options else None
-    if choices:
-        if text not in choices:
-            raise AnswerRejected(f"答案必须是 {choices} 之一")
-    elif not text:
-        raise AnswerRejected("答案不能为空")
+        if question.kind == "confirmation" and not isinstance(answer, bool):
+            raise AnswerRejected("确认答案必须是布尔值（true/false）")
+        try:
+            return accept_skill_answer(
+                session, run_id=run.id, question_id=question_id,
+                owner_user_id=owner_user_id, answer=answer)
+        except answers.AnswerConflict as exc:
+            raise AnswerConflict(str(exc)) from None
+        except answers.AnswerRejected as exc:
+            raise AnswerRejected(str(exc)) from None
+
+    # 对话本体问题（text/choice + F4 共享确认 confirmation）：按声明校验
+    if question.kind == "confirmation":
+        if not isinstance(answer, bool):
+            raise AnswerRejected("确认答案必须是布尔值（true/false）")
+        value = answer
+    else:
+        if not isinstance(answer, str):
+            raise AnswerRejected("答案必须是字符串")
+        value = answer.strip()
+        choices = ((question.options or {}).get("choices")) if question.options else None
+        if choices:
+            if value not in choices:
+                raise AnswerRejected(f"答案必须是 {choices} 之一")
+        elif not value:
+            raise AnswerRejected("答案不能为空")
 
     if question.status == "answered":
-        same = (question.answer or {}).get("value") == text
+        same = answer_value_equal((question.answer or {}).get("value"), value)
         session.rollback()  # 只读判定：立即释放问题/运行行锁
         if same:
             return {"status": "duplicate", "question_id": question_id}
@@ -252,14 +278,14 @@ def _accept_conversation_answer(session: Session, *, conversation_id: str,
     session.execute(
         UserQuestion.__table__.update()
         .where(UserQuestion.id == question_id)
-        .values(status="answered", answer={"value": text},
+        .values(status="answered", answer={"value": value},
                 answered_at=dt.datetime.utcnow())
     )
     job = enqueue_job_in_tx(
         session,
         kind=CONVERSATION_RESUME_JOB,
         payload=json.dumps(
-            {"run_id": run.id, "question_id": question_id, "answer": text},
+            {"run_id": run.id, "question_id": question_id, "answer": value},
             ensure_ascii=False),
         run_id=run.id,
         idempotency_key=f"convresume:{question_id}",
@@ -439,6 +465,7 @@ def question_summary(question: UserQuestion) -> dict:
         "node_id": question.node_id, "kind": question.kind,
         "question": question.question_text, "options": question.options,
         "response_schema": question.response_schema,
+        "action": question_action_summary(question.action),  # F4/R-01
         "status": question.status,
     }
 

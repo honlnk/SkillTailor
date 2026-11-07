@@ -32,6 +32,10 @@ from app.modules.tools.authorization import get_actor_scope
 
 CHOICES = flow.ASK_CHOICES
 
+# 答案值上限（F4/问题 22）：文本沿用 2000 字符；结构化值按序列化后长度限幅
+ANSWER_TEXT_MAX_CHARS = 2000
+ANSWER_JSON_MAX_CHARS = 8192
+
 
 class AnswerConflict(Exception):
     """同一问题提交了不同的答案。"""
@@ -39,6 +43,29 @@ class AnswerConflict(Exception):
 
 class AnswerRejected(Exception):
     """问题/运行状态不允许接受该答案。"""
+
+
+def answer_value_equal(a, b) -> bool:
+    """答案值等价判定（F4/决策 6）：布尔与数字是不同值（True != 1）。"""
+    if isinstance(a, bool) != isinstance(b, bool):
+        return False
+    return a == b
+
+
+def guard_answer_size(answer) -> None:
+    """受限 JSON 答案的统一大小守卫（conversations.service 与 skills.runner 共用）。"""
+    import json as _json
+
+    if isinstance(answer, str):
+        if len(answer) > ANSWER_TEXT_MAX_CHARS:
+            raise ValueError(f"答案长度超过 {ANSWER_TEXT_MAX_CHARS} 字符上限")
+        return
+    try:
+        text = _json.dumps(answer, ensure_ascii=False)
+    except (TypeError, ValueError):
+        raise ValueError("答案必须是合法 JSON 值") from None
+    if len(text) > ANSWER_JSON_MAX_CHARS:
+        raise ValueError(f"答案内容超过 {ANSWER_JSON_MAX_CHARS} 字符上限")
 
 
 def load_run(session: Session, run_id: str) -> Run:

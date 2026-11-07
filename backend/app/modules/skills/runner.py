@@ -37,13 +37,14 @@ from langgraph.types import Command, interrupt
 
 from app.infrastructure.db import get_session_factory
 from app.infrastructure.errors import AppError, PermissionDeniedError
-from app.modules.answers import AnswerConflict, AnswerRejected
+from app.modules.answers import AnswerConflict, AnswerRejected, answer_value_equal
 from app.modules.minimal_flow import record_step
 from app.modules.ownership import ensure_owned
 from app.modules.runtime.records import (
     emit_event,
     event_exists,
     fail_run_with_error,
+    question_action_summary,
     set_run,
 )
 from app.modules.runtime.workflow_validation.validation import (
@@ -635,7 +636,8 @@ def _ask_node_fn(ctx: RunContext, node: dict):
                                        question_id=qid):
             emit_event(ctx.run_id, "user_question", run_id=ctx.run_id, payload={
                 "question_id": qid, "node_id": nid, "kind": kind,
-                "question": node["question"], "options": options})
+                "question": node["question"], "options": options,
+                "action": question_action_summary(action_snapshot)})  # F4/R-01
         answer = interrupt({"question_id": qid, "node_id": nid, "kind": kind})
         if not _validate_answer(node, answer):
             raise SkillRunError("invalid_answer", node_id=nid,
@@ -1023,9 +1025,16 @@ def accept_skill_answer(session: Session, *, run_id: str, question_id: str,
     if get_actor_scope(owner_user_id) is None:
         raise AnswerRejected("账号已停用或授权已收回，不能提交答案")
     _check_answer_value(question, answer)
+    # F4/决策 8：历史确认问题缺动作快照——同意没有可执行依据（执行侧
+    # confirm_snapshot_missing 会 fail-closed），入口即拒绝，只读口径。
+    if (question.kind == "confirmation" and answer is True
+            and not question.action):
+        raise AnswerRejected(
+            "该确认问题缺少动作快照（历史数据），无法执行确认；可拒绝或停止运行")
 
     if question.status == "answered":
-        if question.answer == {"value": answer}:
+        current = (question.answer or {}).get("value")
+        if answer_value_equal(current, answer):  # F4/决策 6：布尔≠数字
             return {"status": "duplicate", "question_id": question_id}
         raise AnswerConflict("该问题已用不同答案回答")
     if question.status != "open":

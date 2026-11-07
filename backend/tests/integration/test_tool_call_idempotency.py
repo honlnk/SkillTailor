@@ -176,7 +176,11 @@ def test_replayed_save_revision_returns_first_result(skill_env, saver, monkeypat
 
 
 def test_replayed_upload_creates_single_version(skill_env, saver, monkeypatch):
-    """上传成功后同批 ask 中断 → 恢复重放绝不产生第二个共享版本。"""
+    """用户确认上传后同批 ask 中断 → 恢复重放绝不产生第二个共享版本。
+
+    F4 起 upload 只发起用户确认（模型布尔授权移除）：先答共享确认为真，
+    再答批内 ask；ask 恢复触发整节点重放——上传 dispatch 二次执行由
+    调用结果记录收敛（本用例的 F3 证据点）。"""
     session, user = skill_env["session"], skill_env["user"]
     skill, revision = _mk_skill(session, user.id)
     revision_id = revision.id  # 提前取标量
@@ -191,20 +195,48 @@ def test_replayed_upload_creates_single_version(skill_env, saver, monkeypatch):
     session.commit()
     repo_skill_id = first.repository_skill_id
 
-    run_id, _ = _drive_to_success(skill_env, saver, monkeypatch, batch=[
-        ToolCallAggregated(id="up1", name="upload_skill", arguments=json.dumps({
-            "skill_id": skill.id, "revision_id": revision_id,
-            "display_version": "1.1.0", "confirm_share": True,
-            "repository_skill_id": repo_skill_id})),
-        _ask("上传完成了吗？"),
-    ])
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="up1", name="upload_skill", arguments=json.dumps({
+                "skill_id": skill.id, "revision_id": revision_id,
+                "display_version": "1.1.0",
+                "repository_skill_id": repo_skill_id})),
+            _ask("上传完成了吗？"),
+        ]),
+        AgentTurnResult(ok=True, content="已处理。"),
+    ]))
+    cid = skill_env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="共享并告诉我")
+    run_id = result["run_id"]
+    _drain_jobs(saver, session)
+
+    # 第一问 = 共享确认（F4）：用户同意 → 上传执行 + ask 中断
+    share_q = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run_id,
+                                   UserQuestion.kind == "confirmation")
+    ).scalar_one()
+    accept_conversation_answer(session, conversation_id=cid,
+                               question_id=share_q.id,
+                               owner_user_id=user.id, answer=True)
+    _drain_jobs(saver, session)
+    # 第二问 = 批内 ask：恢复 → 整节点重放 → 上传 dispatch 再次执行
+    ask_q = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run_id,
+                                   UserQuestion.kind != "confirmation")
+    ).scalar_one()
+    accept_conversation_answer(session, conversation_id=cid,
+                               question_id=ask_q.id,
+                               owner_user_id=user.id, answer="是")
+    _drain_jobs(saver, session)
+    assert _run(session, run_id).status == "succeeded"
 
     from app.modules.repository import models as repo_models
 
     versions = session.execute(select(repo_models.RepositoryVersion).where(
         repo_models.RepositoryVersion.repository_skill_id == repo_skill_id)
         .order_by(repo_models.RepositoryVersion.version_no)).scalars().all()
-    # 预置 1.0.0 + 批内 1.1.0 恰两个；旧实现重放再续传 → 三个
+    # 预置 1.0.0 + 用户确认的 1.1.0 恰两个；无记录收敛的重放会再续传
     assert [v.version_no for v in versions] == [1, 2], [v.version_no for v in versions]
     payload = _tool_payloads(saver, skill_env, run_id)["up1"]
     assert "error" not in payload and payload.get("version_no") == 2, payload

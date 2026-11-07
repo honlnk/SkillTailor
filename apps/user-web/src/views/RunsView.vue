@@ -14,8 +14,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '@agent-platform/api-client'
-import type { SkillRunDetail, SkillRunItem } from '@agent-platform/api-client'
+import type { JsonAnswerValue, SkillRunDetail, SkillRunItem } from '@agent-platform/api-client'
 import IconNav from '../components/workspace/IconNav.vue'
+import QuestionAnswerForm from '../components/workspace/QuestionAnswerForm.vue'
 import { userApi } from '../lib/api'
 import { useListDrawer } from '../lib/listDrawer'
 import { useChatStore } from '../stores/chat'
@@ -53,7 +54,6 @@ const detailLoading = ref(false)
 const detailError = ref<string | null>(null)
 const actionError = ref<string | null>(null)
 const rerunning = ref(false)
-const answerValue = ref('')
 const answering = ref(false)
 
 let pollTimer: ReturnType<typeof setTimeout> | null = null
@@ -88,7 +88,6 @@ async function loadDetail(runId: string): Promise<void> {
   detail.value = null
   detailError.value = null
   actionError.value = null
-  answerValue.value = ''
   stopPolling()
   detailLoading.value = true
   try {
@@ -138,16 +137,11 @@ function selectFromList(runId: string): void {
   closeList()
 }
 
-/** 等待中运行就地作答：经对话问题端点（提交即恢复执行，与对话内一致）。 */
-async function submitAnswer(): Promise<void> {
+/** 等待中运行就地作答（F4 类型化答案）：经对话问题端点，与对话内一致。 */
+async function submitAnswer(answer: JsonAnswerValue): Promise<void> {
   const current = detail.value
   const question = current?.open_question
   if (!current || !question || answering.value) return
-  const answer = answerValue.value.trim()
-  if (!answer) {
-    actionError.value = '请填写答案'
-    return
-  }
   if (!current.conversation_id) {
     actionError.value = '该运行没有对话上下文，请在对话中回答'
     return
@@ -156,7 +150,6 @@ async function submitAnswer(): Promise<void> {
   actionError.value = null
   try {
     await userApi.submitAnswer(current.conversation_id, question.question_id, answer)
-    answerValue.value = ''
     await loadDetail(current.run_id)
   } catch (err) {
     actionError.value = err instanceof ApiError ? err.message : '答案提交失败'
@@ -209,12 +202,6 @@ function timeText(iso: string | null): string {
     month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
   })
 }
-
-const questionChoices = computed<string[] | null>(() => {
-  const options = detail.value?.open_question?.options
-  const choices = (options as { choices?: string[] } | null | undefined)?.choices
-  return Array.isArray(choices) && choices.length > 0 ? choices : null
-})
 
 onMounted(async () => {
   chat.nav = 'runs'
@@ -353,30 +340,12 @@ onBeforeUnmount(stopPolling)
           aria-label="等待回答的问题"
         >
           <h2 class="runs-main__section-title">等待你回答</h2>
-          <p class="runs-main__question-text">{{ detail.open_question.question }}</p>
-          <form class="runs-main__answer" @submit.prevent="submitAnswer">
-            <select
-              v-if="questionChoices"
-              v-model="answerValue"
-              class="runs-main__answer-input"
-              aria-label="选择答案"
-            >
-              <option value="" disabled>请选择</option>
-              <option v-for="choice in questionChoices" :key="choice" :value="choice">
-                {{ choice }}
-              </option>
-            </select>
-            <input
-              v-else
-              v-model="answerValue"
-              class="runs-main__answer-input"
-              type="text"
-              maxlength="2000"
-              aria-label="填写答案"
-              placeholder="填写答案"
-            />
-            <button type="submit" class="runs-main__action" :disabled="answering">提交答案</button>
-          </form>
+          <QuestionAnswerForm
+            :question="detail.open_question"
+            :disabled="answering"
+            submit-label="提交答案"
+            @submit="submitAnswer"
+          />
           <p class="runs-main__note">提交后运行继续执行；答案也可在对话中提交。</p>
         </section>
 
@@ -696,32 +665,6 @@ onBeforeUnmount(stopPolling)
   border-color: var(--notice-border);
   background: var(--notice-bg);
 }
-.runs-main__question-text {
-  font-size: 14px;
-  color: var(--text);
-  margin: 0 0 10px;
-}
-.runs-main__answer {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.runs-main__answer-input {
-  flex: 1;
-  min-width: 220px;
-  max-width: 420px;
-  padding: 7px 10px;
-  font-size: 13px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--card-bg);
-  color: var(--text);
-}
-.runs-main__answer-input:focus {
-  outline: none;
-  border-color: var(--accent);
-}
 .runs-main__question .runs-main__note {
   margin-top: 8px;
 }
@@ -926,9 +869,6 @@ onBeforeUnmount(stopPolling)
   }
   .runs-main__section {
     padding: 12px;
-  }
-  .runs-main__answer-input {
-    min-height: var(--touch-target);
   }
 }
 </style>

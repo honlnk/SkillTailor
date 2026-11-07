@@ -16,7 +16,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '@agent-platform/api-client'
-import type { SkillListItem, SkillRevisionItem, SkillSummary } from '@agent-platform/api-client'
+import type { RepositorySkillView, SkillListItem, SkillRevisionItem, SkillSummary } from '@agent-platform/api-client'
 import IconNav from '../components/workspace/IconNav.vue'
 import { userApi } from '../lib/api'
 import { useListDrawer } from '../lib/listDrawer'
@@ -49,6 +49,18 @@ const busySkillId = ref<string | null>(null)
 const deletingId = ref<string | null>(null)
 const renamingId = ref<string | null>(null)
 const renameValue = ref('')
+
+// ---- 共享到仓库（F4/问题 19：页面直传与 Agent 工具共用归属/筛查/版本规则）----
+const shareOpen = ref(false)
+const shareMode = ref<'create' | 'continue'>('create')
+const shareRevisionId = ref('')
+const shareName = ref('')
+const shareSummary = ref('')
+const shareTargetId = ref('')
+const shareVersion = ref('')
+const shareBusy = ref(false)
+const mySharedSkills = ref<RepositorySkillView[]>([])
+const mySharedLoading = ref(false)
 
 const filtered = computed(() => {
   const keyword = search.value.trim().toLowerCase()
@@ -167,6 +179,78 @@ async function copyForEdit(item: SkillListItem): Promise<void> {
     await loadList()
     select(created.skill_id)
   })
+}
+
+// ---- 共享到仓库（F4/问题 19）：选定修订 + 共享信息 + 明确确认上传 ----
+
+/** 展开共享表单：默认选定当前修订，并拉取本人的共享技能作续传目标。 */
+function openShare(): void {
+  shareOpen.value = true
+  actionError.value = null
+  actionNote.value = null
+  const current = revisions.value.find((rev) => rev.is_current)
+  shareRevisionId.value = current?.revision_id ?? revisions.value[0]?.revision_id ?? ''
+  if (mySharedSkills.value.length === 0) void loadMySharedSkills()
+}
+
+async function loadMySharedSkills(): Promise<void> {
+  mySharedLoading.value = true
+  try {
+    const result = await userApi.browseRepositorySkills()
+    mySharedSkills.value = result.skills.filter((skill) => skill.is_mine)
+  } catch {
+    mySharedSkills.value = [] // 续传目标拉取失败不阻塞新建共享
+  } finally {
+    mySharedLoading.value = false
+  }
+}
+
+/** 确认上传：页面确认按钮即用户真实共享意图（confirm_share=true）。
+ * 与 Agent 工具共用同一服务端规则：归属/修订/名称唯一/续传仅本人/内容筛查。 */
+async function submitShare(): Promise<void> {
+  const skillId = detail.value?.skill_id
+  if (!skillId || shareBusy.value) return
+  if (!shareRevisionId.value) {
+    actionError.value = '请选定要共享的修订'
+    return
+  }
+  const displayVersion = shareVersion.value.trim()
+  if (!displayVersion) {
+    actionError.value = '请填写共享版本号'
+    return
+  }
+  if (shareMode.value === 'create' && !shareName.value.trim()) {
+    actionError.value = '新建共享技能需填写共享名称'
+    return
+  }
+  if (shareMode.value === 'continue' && !shareTargetId.value) {
+    actionError.value = '请选择续传目标'
+    return
+  }
+  shareBusy.value = true
+  actionError.value = null
+  actionNote.value = null
+  try {
+    const result = await userApi.uploadToRepository({
+      skill_id: skillId,
+      revision_id: shareRevisionId.value,
+      display_version: displayVersion,
+      ...(shareMode.value === 'create'
+        ? { name: shareName.value.trim(), summary: shareSummary.value.trim() || undefined }
+        : { repository_skill_id: shareTargetId.value }),
+    })
+    actionNote.value = `已提交共享：${result.repository_skill_name} v${result.display_version}` +
+      `（版本 ${result.version_no}，待管理员发布）`
+    shareOpen.value = false
+    shareName.value = ''
+    shareSummary.value = ''
+    shareVersion.value = ''
+    shareTargetId.value = ''
+  } catch (err) {
+    actionError.value = err instanceof ApiError ? err.message : '共享上传失败'
+  } finally {
+    shareBusy.value = false
+  }
 }
 
 async function removeSkill(item: SkillListItem): Promise<void> {
@@ -481,6 +565,97 @@ function navTarget(event: Event): void {
                 </tbody>
               </table>
             </div>
+          </section>
+
+          <section class="skills-main__section" aria-label="共享到仓库">
+            <div class="skills-main__section-head">
+              <h2 class="skills-main__section-title">共享到仓库</h2>
+              <button
+                v-if="!shareOpen"
+                type="button"
+                class="skills-main__action"
+                :disabled="revisions.length === 0"
+                @click="openShare"
+              >共享修订…</button>
+            </div>
+            <form v-if="shareOpen" class="skills-main__share" @submit.prevent="submitShare">
+              <div class="skills-main__share-row">
+                <label class="skills-main__share-label" for="share-revision">共享修订</label>
+                <select id="share-revision" v-model="shareRevisionId" class="skills-main__share-input" :disabled="shareBusy">
+                  <option v-for="rev in revisions" :key="rev.revision_id" :value="rev.revision_id">
+                    修订 {{ rev.revision_no }}{{ rev.display_version ? `（${rev.display_version}）` : '' }}{{ rev.is_current ? ' · 当前' : '' }}
+                  </option>
+                </select>
+              </div>
+              <div class="skills-main__share-row">
+                <label class="skills-main__share-label">目标</label>
+                <label class="skills-main__share-radio">
+                  <input v-model="shareMode" type="radio" value="create" :disabled="shareBusy" />
+                  <span>新建共享技能</span>
+                </label>
+                <label class="skills-main__share-radio">
+                  <input v-model="shareMode" type="radio" value="continue" :disabled="shareBusy || mySharedSkills.length === 0" />
+                  <span>续传我的共享技能</span>
+                </label>
+              </div>
+              <div v-if="shareMode === 'create'" class="skills-main__share-row">
+                <label class="skills-main__share-label" for="share-name">共享名称</label>
+                <input
+                  id="share-name"
+                  v-model="shareName"
+                  class="skills-main__share-input"
+                  type="text"
+                  maxlength="200"
+                  placeholder="全局唯一（1~200 字符）"
+                  :disabled="shareBusy"
+                />
+              </div>
+              <div v-if="shareMode === 'create'" class="skills-main__share-row">
+                <label class="skills-main__share-label" for="share-summary">简介</label>
+                <input
+                  id="share-summary"
+                  v-model="shareSummary"
+                  class="skills-main__share-input"
+                  type="text"
+                  maxlength="500"
+                  placeholder="可选"
+                  :disabled="shareBusy"
+                />
+              </div>
+              <div v-if="shareMode === 'continue'" class="skills-main__share-row">
+                <label class="skills-main__share-label" for="share-target">续传目标</label>
+                <select id="share-target" v-model="shareTargetId" class="skills-main__share-input" :disabled="shareBusy">
+                  <option value="" disabled>{{ mySharedLoading ? '加载中…' : '请选择本人的共享技能' }}</option>
+                  <option v-for="skill in mySharedSkills" :key="skill.repository_skill_id" :value="skill.repository_skill_id">
+                    {{ skill.name }}
+                  </option>
+                </select>
+              </div>
+              <div class="skills-main__share-row">
+                <label class="skills-main__share-label" for="share-version">共享版本号</label>
+                <input
+                  id="share-version"
+                  v-model="shareVersion"
+                  class="skills-main__share-input"
+                  type="text"
+                  maxlength="32"
+                  placeholder="如 1.0.0"
+                  :disabled="shareBusy"
+                />
+              </div>
+              <p class="skills-main__share-note">
+                内容将经过与对话上传同一套安全筛查；版本提交后为待发布，由管理员流转发布。
+              </p>
+              <div class="skills-main__share-actions">
+                <button type="button" class="skills-main__action" :disabled="shareBusy" @click="shareOpen = false">取消</button>
+                <button type="submit" class="skills-main__action" :disabled="shareBusy">
+                  {{ shareBusy ? '提交中…' : '确认上传' }}
+                </button>
+              </div>
+            </form>
+            <p v-else class="skills-main__share-note">
+              选定一个修订，填写共享信息后上传；对话内 Agent 发起的共享也走同一套归属与筛查规则。
+            </p>
           </section>
 
           <section class="skills-main__section" aria-label="文件内容">
@@ -823,6 +998,63 @@ function navTarget(event: Event): void {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+}
+/* ---- 共享到仓库表单（F4） ---- */
+.skills-main__share {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+}
+.skills-main__share-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.skills-main__share-label {
+  flex: none;
+  width: 84px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.skills-main__share-input {
+  flex: 1;
+  min-width: 220px;
+  max-width: 460px;
+  padding: 7px 10px;
+  font-size: 13px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card-bg);
+  color: var(--text);
+}
+.skills-main__share-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.skills-main__share-radio {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+.skills-main__share-radio input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+.skills-main__share-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-faint);
+}
+.skills-main__share-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
 }
 .skills-main__section-title {
   font-size: 14px;

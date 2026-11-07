@@ -6,9 +6,9 @@
   与页面同源（他人未发布 permission_denied 结构化回填，不抛出）；
 - install/upgrade：与页面共用同一实现——安装出副本与事实行、同版本/其它
   版本/未安装/pending 守卫错误结构化回填给模型；
-- upload：confirm_share 非 true 在进服务前即拒（missing_share_intent，
-  零落库）；显式 true 才创建 pending 版本并绑定选定修订；他人技能
-  permission_denied；
+- upload（F4/问题 19 重设计）：模型布尔授权（confirm_share）关闭式拒绝；
+  预检（归属/目标/版本规则/重名/空修订）不产生确认问题；共享确认只能由
+  用户经答案接口完成，模型不能代替用户决定共享；
 - 场景限制：固定流程校验器（真实契约注册表）拒绝三工具作为 tool 节点
   （见 workflow_validation/test_validation.py 的参数化，此处用服务端注册表
   复核一次）。
@@ -204,10 +204,9 @@ def test_repository_tools_complete_the_eight_tool_registry():
     assert set(install["properties"]["action"]["enum"]) == set(INSTALL_ACTIONS)
 
     upload = repo[UPLOAD_TOOL]["function"]["parameters"]
-    # 共享意图必须显式传入（缺省不能是共享）
-    assert upload["required"] == ["skill_id", "revision_id", "display_version",
-                                  "confirm_share"]
-    assert upload["properties"]["confirm_share"]["type"] == "boolean"
+    # F4/问题 19：模型布尔授权移除——共享只能由用户经确认问题完成
+    assert upload["required"] == ["skill_id", "revision_id", "display_version"]
+    assert "confirm_share" not in upload["properties"]
 
 
 def test_repository_tools_forbidden_in_fixed_workflows():
@@ -346,10 +345,12 @@ def test_install_upgrade_executor_through_service(env):
     assert json.loads(install(INSTALL_TOOL, "不是json"))["error"] == "invalid_arguments"
 
 
-# ---------------------------------------------------------------- upload（共享意图闸门）
+# ---------------------------------------------------------------- upload（用户确认发起，模型布尔关闭）
 
 
-def test_upload_executor_requires_explicit_share_intent(env):
+def test_upload_executor_prechecks_and_closes_model_boolean(env):
+    """F4/问题 19：upload 只发起用户确认——直接调用只能看到预检结果与
+    关闭式拒绝；成功上传必须经对话图的用户确认（见 F4 集成测试）。"""
     author = _actor(env["author"].id)
     upload = make_upload_skill_executor(author)
     session = env["session"]
@@ -359,54 +360,39 @@ def test_upload_executor_requires_explicit_share_intent(env):
         return session.execute(select(func.count()).select_from(
             models.RepositoryVersion)).scalar_one()
 
-    # 缺 confirm_share / false / 字符串 "true" 都不进服务层——零落库
     before = version_rows()
-    missing = _call(upload, UPLOAD_TOOL, skill_id=env["personal"].id,
-                    revision_id=env["rev1"].id, display_version="9.0.0")
-    assert missing["error"] == "missing_share_intent" and "共享意图" in missing["message"]
+    # 旧布尔授权路径关闭式拒绝：带 confirm_share 的调用零落库零确认
+    legacy = _call(upload, UPLOAD_TOOL, skill_id=env["personal"].id,
+                   revision_id=env["rev1"].id, display_version="9.0.0",
+                   confirm_share=True, name="模型布尔不能授权")
+    assert legacy["error"] == "model_cannot_confirm_share"
+    assert "不能代替用户" in legacy["message"]
     falsy = _call(upload, UPLOAD_TOOL, skill_id=env["personal"].id,
                   revision_id=env["rev1"].id, display_version="9.0.0",
                   confirm_share=False)
-    assert falsy["error"] == "missing_share_intent"
-    truthy_string = _call(upload, UPLOAD_TOOL, skill_id=env["personal"].id,
-                          revision_id=env["rev1"].id, display_version="9.0.0",
-                          confirm_share="true")
-    assert truthy_string["error"] == "missing_share_intent"
+    assert falsy["error"] == "model_cannot_confirm_share"
     assert version_rows() == before
 
-    # 显式 true：绑定选定修订创建 pending 版本（内容与修订一致）
-    uploaded = _call(upload, UPLOAD_TOOL, skill_id=env["personal"].id,
-                     revision_id=env["rev1"].id, display_version="1.5.0",
-                     confirm_share=True, name="仓库工具新共享技能")
-    assert uploaded["status"] == "pending"
-    assert uploaded["source_revision_id"] == env["rev1"].id
-    assert uploaded["content_hash"] == env["rev1"].content_hash
-    assert version_rows() == before + 1
-
-    # 续传到本人共享技能：版本号递增
-    again = _call(upload, UPLOAD_TOOL, skill_id=env["personal"].id,
-                  revision_id=env["rev2"].id, display_version="2.5.0",
-                  confirm_share=True, repository_skill_id=env["skill"])
-    assert again["version_no"] == 4 and again["status"] == "pending"
-
-    # 归属：他人技能 permission_denied；未知修订 not_found；参数缺失
+    # 预检（确认生成之前）参数与归属错误结构化回填
+    result = _call(upload, UPLOAD_TOOL, skill_id=env["personal"].id,
+                   revision_id="", display_version="9.0.0")
+    assert result["error"] == "invalid_arguments"
+    result = _call(upload, UPLOAD_TOOL, skill_id=env["personal"].id,
+                   revision_id=env["rev1"].id, display_version="9.0.0")
+    assert result["error"] == "invalid_arguments"  # 缺新建名/续传目标
     denied = make_upload_skill_executor(_actor(env["installer"].id))
     result = _call(denied, UPLOAD_TOOL, skill_id=env["personal"].id,
                    revision_id=env["rev1"].id, display_version="9.0.0",
-                   confirm_share=True, name="别人的共享")
+                   name="别人的共享")
     assert result["error"] == "permission_denied"
     result = _call(upload, UPLOAD_TOOL, skill_id=env["personal"].id,
-                   revision_id="none", display_version="9.0.0",
-                   confirm_share=True, name="未知修订")
+                   revision_id="none", display_version="9.0.0", name="未知修订")
     assert result["error"] == "not_found"
     result = _call(upload, UPLOAD_TOOL, skill_id=env["personal"].id,
-                   revision_id="", display_version="9.0.0", confirm_share=True)
-    assert result["error"] == "invalid_arguments"
-    # 新建缺 name 且无续传目标：服务层拒绝（validation_failed）
-    result = _call(upload, UPLOAD_TOOL, skill_id=env["personal"].id,
                    revision_id=env["rev1"].id, display_version="9.0.0",
-                   confirm_share=True)
-    assert result["error"] == "validation_failed"
+                   name="仓库工具共享技能")  # 既有共享技能同名冲突
+    assert result["error"] == "conflict"
+    assert version_rows() == before
 
 
 # ---------------------------------------------------------------- 对话级接线

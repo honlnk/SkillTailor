@@ -13,6 +13,9 @@ import type {
   ConversationSnapshot,
   EventEnvelope,
   EventStreamHandle,
+  JsonAnswerValue,
+  QuestionAction,
+  QuestionOptionItem,
   RunStatus,
   SkillUpdatedEventPayload,
   SkillValidatedEventPayload,
@@ -20,6 +23,21 @@ import type {
 import { userApi } from '../lib/api'
 
 export type NavEntry = 'chat' | 'skills' | 'repository' | 'runs'
+
+/** 正文问题历史条目（questionHistoryOf）：答案保留原始类型。 */
+export interface QuestionHistoryItem {
+  question_id: string
+  kind: string
+  question: string
+  /** 旧数据回退：纯字符串选项。 */
+  choices: string[]
+  /** F4：值/文案对（items 优先于 choices）。 */
+  items: QuestionOptionItem[]
+  /** confirmation 的动作摘要（历史问题为 null）。 */
+  action: QuestionAction | null
+  /** 原始类型答案；未回答为 null。 */
+  answer: JsonAnswerValue | null
+}
 
 /**
  * 输入区预选的技能引用（P07-09）：显式选择技能与版本后，随下一条消息
@@ -118,7 +136,7 @@ export const useChatStore = defineStore('chat-workspace', () => {
   const streamDisconnected = ref(false)
 
   /** 已提交答案的问题（前端记忆“答案已提交，正在继续”窗口，终态后由事件/快照接管）。 */
-  const submittedQuestions = reactive<Record<string, { answer: string; at: number }>>({})
+  const submittedQuestions = reactive<Record<string, { answer: JsonAnswerValue; at: number }>>({})
 
   const activeRun = computed(() => snapshot.value?.active_run ?? null)
 
@@ -542,25 +560,30 @@ export const useChatStore = defineStore('chat-workspace', () => {
   /**
    * 正文的问题历史（P05-06）：从运行事件推导 user_question 及其答案，
    * 保留时间轴历史位置。事件补拉（刷新恢复）与 SSE 实时同源，不重复。
+   * F4：问题携带 kind/选项 items（值文案对）/确认动作摘要，答案保留
+   * 原始类型（布尔≠数字），选项答案以内部值回查显示文案。
    */
-  function questionHistoryOf(runId: string): { question_id: string; question: string; choices: string[]; answer: string | null }[] {
+  function questionHistoryOf(runId: string): QuestionHistoryItem[] {
     const events = eventsByRun[runId] ?? []
-    const questions: { question_id: string; question: string; choices: string[]; answer: string | null }[] = []
+    const questions: QuestionHistoryItem[] = []
     for (const envelope of events) {
       const payload = envelope.payload as Record<string, unknown>
       if (envelope.type === 'user_question') {
-        const options = payload.options as { choices?: string[] } | null | undefined
+        const options = payload.options as { choices?: string[]; items?: QuestionOptionItem[] } | null | undefined
         questions.push({
           question_id: String(payload.question_id ?? ''),
+          kind: typeof payload.kind === 'string' ? payload.kind : 'text',
           question: String(payload.question ?? ''),
           choices: Array.isArray(options?.choices) ? options.choices : [],
+          items: Array.isArray(options?.items) ? options.items : [],
+          action: (payload.action as QuestionAction | null | undefined) ?? null,
           answer: null,
         })
       } else if (envelope.type === 'user_question_resolved') {
         const qid = String(payload.question_id ?? '')
-        const value = (payload.answer as { value?: unknown } | undefined)?.value
+        const value = (payload.answer as { value?: JsonAnswerValue | null } | undefined)?.value
         const row = questions.find((q) => q.question_id === qid)
-        if (row) row.answer = value === undefined || value === null ? null : String(value)
+        if (row) row.answer = value === undefined || value === null ? null : value
       }
     }
     return questions
@@ -573,7 +596,7 @@ export const useChatStore = defineStore('chat-workspace', () => {
    * 也算提交成功）。提交后记录前端记忆并重取快照——运行随即离开 waiting_user
    * （恢复任务入队），操作表单随快照消失；重复响应与取消冲突由后端裁决。
    */
-  async function submitAnswer(questionId: string, answer: string): Promise<boolean> {
+  async function submitAnswer(questionId: string, answer: JsonAnswerValue): Promise<boolean> {
     const conversationId = activeId.value
     if (conversationId === null || composerState.value !== 'waiting') return false
     try {
