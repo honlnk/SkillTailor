@@ -6,10 +6,12 @@
   用户输入；
 - execute_conversation_resume_job：执行 conversation_resume 任务（答案已由
   accept_conversation_answer 落库）。只有"有效 interrupt"才恢复——checkpoint
-  存在待恢复 interrupt 且其问题文本与目标问题行一致；失效即 fail-closed 终态失败；
-- 问题持久化在 invoke 之后按 checkpoint 待恢复 interrupt 幂等落库（open 同题
-  复用，否则按序号新建 run:agent-ask:N）并发布 user_question 事件——工具执行器
-  零数据库副作用，任何重放路径都不产生重复问题行；
+  存在待恢复 interrupt 且与目标问题行按标识对账（F2/问题 11：新载荷带
+  question_id 精确匹配；历史载荷退回文本对账）；失效即 fail-closed 终态失败；
+- 问题持久化在 invoke 之后按 checkpoint 待恢复 interrupt 幂等落库（标识按
+  工具调用派生、按标识查回；历史无标识载荷退回 open 同题复用）并发布
+  user_question 事件——工具执行器零数据库副作用，任何重放路径都不产生
+  重复问题行；
 - 完成：final_answer 落 assistant 消息 + Run succeeded + run_finished 事件；
   触达限制/模型错误 → Run failed + error 事件；空 final_answer → failed
   （empty_result，不允许以成功状态携带空结果，P05-07）；
@@ -37,6 +39,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import time
 from dataclasses import asdict
@@ -98,6 +101,16 @@ from app.modules.tools.authorization import ActorScope, get_actor_scope
 ASK_NODE = "agent-ask"
 
 TERMINAL_STATUSES = ("succeeded", "cancelled", "failed")
+
+
+def question_id_for_call(run_id: str, call_id: str) -> str:
+    """对话问题标识 =（运行，工具调用）的稳定派生（F2/问题 11）。
+
+    调用 ID 随消息历史进检查点：首次执行、重放、Worker 接管取同一标识。
+    摘要 12 位十六进制——run_id(32) + 节点段 + 摘要控制在 id 列宽内。
+    """
+    digest = hashlib.sha256(f"{ASK_NODE}#{call_id}".encode()).hexdigest()[:12]
+    return f"{run_id}:{ASK_NODE}:{digest}"
 
 
 def _session_factory():
@@ -184,26 +197,33 @@ def _child_payloads(pending: list[dict]) -> list[dict]:
 def ensure_question_row(run_id: str, *, owner_user_id: str, payload: dict) -> str:
     """按待恢复 interrupt 幂等落问题行；返回问题 id。
 
-    open 同题复用（崩溃/任务重放不重复建行）；否则按序号新建
-    run:agent-ask:N。问题行先落库，waiting_user 状态才可见。
+    F2/问题 11：载荷带 question_id 时按标识查回同一行（状态不限——已答行
+    也命中，接管重放不产生幻影行）；历史检查点（无标识载荷）退回 open 同题
+    复用。新行标识取载荷标识（调用派生），序号仅作展示排序。
     """
+    payload_qid = payload.get("question_id")
     session = _session_factory()
     try:
-        existing = session.execute(
-            select(UserQuestion).where(
-                UserQuestion.run_id == run_id,
-                UserQuestion.status == "open",
-                UserQuestion.question_text == payload["question"],
-            ).order_by(UserQuestion.sequence_no.desc()).limit(1)
-        ).scalar_one_or_none()
-        if existing is not None:
-            return existing.id
+        if payload_qid:
+            existing = session.get(UserQuestion, payload_qid)
+            if existing is not None:
+                return existing.id
+        else:  # 历史检查点兼容：无标识载荷按 open 同题复用
+            existing = session.execute(
+                select(UserQuestion).where(
+                    UserQuestion.run_id == run_id,
+                    UserQuestion.status == "open",
+                    UserQuestion.question_text == payload["question"],
+                ).order_by(UserQuestion.sequence_no.desc()).limit(1)
+            ).scalar_one_or_none()
+            if existing is not None:
+                return existing.id
         seq = (session.execute(
             select(func.max(UserQuestion.sequence_no)).where(
                 UserQuestion.run_id == run_id,
                 UserQuestion.node_id == ASK_NODE)
         ).scalar_one() or 0) + 1
-        qid = f"{run_id}:{ASK_NODE}:{seq}"
+        qid = payload_qid or f"{run_id}:{ASK_NODE}:{seq}"
         choices = payload.get("choices")
         session.add(UserQuestion(
             id=qid, run_id=run_id, task_id=run_id, node_id=ASK_NODE,
@@ -219,14 +239,17 @@ def ensure_question_row(run_id: str, *, owner_user_id: str, payload: dict) -> st
         session.commit()
         return qid
     except IntegrityError:
-        session.rollback()  # 并发重放：查回已存在的问题行
-        row = session.execute(
-            select(UserQuestion).where(
-                UserQuestion.run_id == run_id,
-                UserQuestion.status == "open",
-                UserQuestion.question_text == payload["question"],
-            ).order_by(UserQuestion.sequence_no.desc()).limit(1)
-        ).scalar_one_or_none()
+        session.rollback()  # 并发重放：按标识查回已存在的问题行
+        if payload_qid:
+            row = session.get(UserQuestion, payload_qid)
+        else:
+            row = session.execute(
+                select(UserQuestion).where(
+                    UserQuestion.run_id == run_id,
+                    UserQuestion.status == "open",
+                    UserQuestion.question_text == payload["question"],
+                ).order_by(UserQuestion.sequence_no.desc()).limit(1)
+            ).scalar_one_or_none()
         if row is None:
             raise
         return row.id
@@ -264,10 +287,18 @@ def _load_question(session: Session, question_id: str) -> UserQuestion | None:
 
 def _pending_interrupt_for_question(app, run_id: str,
                                     question: UserQuestion):
-    """待恢复 interrupt 是否与目标问题行一致（按问题文本对账）。"""
+    """待恢复 interrupt 与目标问题行按标识对账（F2/问题 11）。
+
+    新载荷带 question_id：按标识精确匹配。历史检查点（无标识）退回问题
+    文本对账，保持存量运行可恢复。都不一致 → None → 恢复入口 fail-closed。
+    """
     for payload in _pending_interrupts(app, _thread_config(run_id)):
-        if payload.get("question") == question.question_text:
-            return payload
+        payload_qid = payload.get("question_id")
+        if payload_qid is not None:
+            if payload_qid == question.id:
+                return payload
+        elif payload.get("question") == question.question_text:
+            return payload  # 历史检查点兼容
     return None
 
 
@@ -325,7 +356,10 @@ def _build_app(saver, *, run: Run, actor: ActorScope):
         chat=chat,
         tool_executors={
             QUERY_TOOL: _with_tool_events(run.id, make_query_executor(actor)),
-            ASK_TOOL: make_ask_user_executor(),  # 执行器零数据库副作用
+            # 执行器零数据库副作用；问题标识随调用派生（F2/问题 11）
+            ASK_TOOL: make_ask_user_executor(
+                question_id_for=lambda call_id: question_id_for_call(
+                    run.id, call_id)),
             # P06-10 幂等子运行；停泊事件由 _emit_child_started 发布，不重复包装
             RUN_WORKFLOW_TOOL: make_run_workflow_executor(
                 actor, parent_run_id=run.id, conversation_id=run.conversation_id),

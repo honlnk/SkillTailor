@@ -82,18 +82,23 @@ def save_revision_from_draft(
     session: Session, *, actor_user_id: str, skill_id: str,
     display_version: str | None = None,
 ) -> models.SkillRevision:
-    """把当前草稿作为新修订正式保存（完整文件集 + 全图校验），成功后清空草稿。"""
-    skill = storage.get_owned_skill(session, actor_user_id=actor_user_id,
-                                    skill_id=skill_id)
+    """把当前草稿作为新修订正式保存（完整文件集 + 全图校验），成功后清空草稿。
+
+    F2/问题 9：进入服务即锁定技能行——读草稿、全图校验、建修订、移动当前
+    指针、清空草稿在同一把行锁与同一事务内完成（save_draft 共用同一把锁）。
+    并发保存的新草稿要么先于本事务提交（本事务读到它、修订即取它）、要么
+    在本事务之后写入（保留为新草稿），不会出现"保存旧 A 却删掉并发的新 B"。
+    校验失败回滚：草稿与指针都不变。
+    """
+    skill = _locked_skill(session, actor_user_id, skill_id)
     if not skill.draft_files:
         raise NotFoundError("没有可保存的草稿")
     files = dict(skill.draft_files)
     revision = storage.save_revision(
         session, actor_user_id=actor_user_id, skill_id=skill_id,
         files=files, display_version=display_version)
-    locked = _locked_skill(session, actor_user_id, skill_id)
-    locked.draft_files = None
-    locked.draft_updated_at = None
+    skill.draft_files = None
+    skill.draft_updated_at = None
     session.flush()
     return revision
 

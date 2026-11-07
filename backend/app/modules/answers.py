@@ -124,7 +124,11 @@ def cancel_run(session: Session, *, run_id: str, owner_user_id: str) -> dict:
     # P03-05：取消前复查执行上下文（与 accept 同一冻结语义）
     if get_actor_scope(owner_user_id) is None:
         raise AnswerRejected("账号已停用或授权已收回，不能取消运行")
-    if any(q.status == "answered" for q in questions):
+    # F2/问题 2：只把当前仍开放的问题视为可取消对象——历史已答问题不阻止
+    # 取消。开放问题已全部消失而已答问题存在 = 答案刚被受理（恢复任务排队
+    # 中），此时取消不再生效（先回答者获胜）。
+    if (not any(q.status == "open" for q in questions)
+            and any(q.status == "answered" for q in questions)):
         raise AnswerRejected("问题已回答，取消不再生效")
 
     run = session.execute(select(Run).where(Run.id == run_id).with_for_update()).scalar_one()

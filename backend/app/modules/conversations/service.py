@@ -383,9 +383,12 @@ def _stop_conversation(session: Session, *, conversation_id: str,
     ).scalar_one()
     ensure_owned(owner_user_id=run.owner_user_id, actor_user_id=owner_user_id,
                  what="运行", exc_factory=AnswerRejected)
-    # 已回答的问题持有有效结果，取消不再生效（先回答者获胜）
-    if run.status == "waiting_user" and any(
-            q.status == "answered" for q in questions):
+    # F2/问题 2：只把当前仍开放的问题视为可取消对象——历史已答问题不阻止
+    # 停止（连续提问/等待子运行都可停）。仅当运行在等答案、开放问题已不存在
+    # 而已答问题刚出现（答案已受理、恢复任务排队中）时拒绝：先回答者获胜。
+    if (run.status == "waiting_user" and run.waiting_on_run_id is None
+            and not any(q.status == "open" for q in questions)
+            and any(q.status == "answered" for q in questions)):
         raise StopRejected("答案已提交，运行正在继续，稍后可再停止")
 
     outcome = _cancel_locked_run(session, run)

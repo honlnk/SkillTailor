@@ -273,6 +273,7 @@ def make_query_executor(actor: ActorScope) -> ToolExecutor:
 def make_ask_user_executor(
     *,
     on_question: Callable[[dict], None] | None = None,
+    question_id_for: Callable[[str], str] | None = None,
 ) -> ToolExecutor:
     """ask_user 执行器：interrupt 暂停等待回答，恢复后答案作为调用结果。
 
@@ -280,6 +281,10 @@ def make_ask_user_executor(
     P05-03 的对话任务接入时传入）。恢复时 langgraph 重放本节点并再次执行到
     interrupt()，框架按 interrupt 顺序匹配、直接返回已提交的答案——因此
     on_question 在重放路径会再次被调用，钩子必须幂等（先查后写，同题不重复落库）。
+
+    question_id_for(call_id)（F2/问题 11）：把问题标识写入 interrupt 载荷。
+    标识由（运行，工具调用）派生——调用 ID 随消息历史进检查点，重放/接管
+    取同一标识，问题行与恢复匹配按标识对账，不再依赖问题文本。
     """
 
     def executor(name: str, arguments: str, call_id: str = "") -> str:
@@ -300,6 +305,8 @@ def make_ask_user_executor(
         ):
             return _out({"error": INVALID_CHOICES, "detail": "choices 必须是非空字符串列表"})
         payload = {"question": question, "choices": choices if choices else None}
+        if question_id_for is not None and call_id:
+            payload["question_id"] = question_id_for(call_id)
         if on_question is not None:
             on_question(payload)
         answer = interrupt(payload)

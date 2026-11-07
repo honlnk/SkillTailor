@@ -4,7 +4,7 @@
   （queued/running/waiting_user 期间拒绝下一轮，终态后放行）；
 - 执行：Worker 领取 conversation_run → agent 图跑完 → assistant 消息 + succeeded
   + run_finished；重放不产生重复消息/事件（幂等）；
-- ask_user：问题行幂等落库（run:agent-ask:N）、waiting_user、user_question 事件；
+- ask_user：问题行幂等落库（标识按工具调用派生，F2）、waiting_user、user_question 事件；
   答案只经 accept 生效（输入框草稿=普通消息提交，等待期被串行拒绝）；
   恢复后 user_question_resolved + 下一轮可提交；
 - 计量：chat_factory 默认路径经 MockTransport 验证 model_calls 落行。
@@ -367,7 +367,7 @@ def test_ask_persist_resume_and_serial_release(env, saver, monkeypatch):
     assert run.status == "waiting_user"
     question = session.execute(
         select(UserQuestion).where(UserQuestion.run_id == run.id)).scalar_one()
-    assert question.id == f"{run.id}:agent-ask:1"
+    assert question.id == agent_runner.question_id_for_call(run.id, "ask1")
     assert question.status == "open" and question.options == {"choices": ["明细", "摘要"]}
     assert any(e.event_type == "user_question" and
                e.payload["question_id"] == question.id
@@ -1021,7 +1021,7 @@ def test_stop_landing_during_interrupt_closes_at_waiting_transition(env, saver, 
             raise
 
     monkeypatch.setattr(agent_runner, "make_ask_user_executor",
-                        lambda: executor_with_cancel)
+                        lambda **kwargs: executor_with_cancel)
     monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
         AgentTurnResult(ok=True, content="", tool_calls=[
             ToolCallAggregated(id="ask1", name="ask_user", arguments=json.dumps({
@@ -1344,3 +1344,263 @@ def test_reconcile_backfills_missing_run_finished(env, saver, monkeypatch):
                 RunEvent.task_id == run_id,
                 RunEvent.event_type == "run_finished")).scalar_one()
         assert payload["status"] == expected
+
+
+# ---------------------------------------------------------------- F2：停止判定与问题标识（问题 2/11）
+
+
+def test_stop_allowed_while_second_question_open(env, saver, monkeypatch):
+    """连续提问：历史问题已答、当前新问题开放 → 停止必须生效（问题 2）。
+
+    旧判定 any(answered) 把历史已答问题当作取消阻断——第二问开放时也拒绝
+    停止。修复口径：只把当前仍开放的问题视为可取消对象；历史已答不阻止。
+    """
+    session, user = env["session"], env["user"]
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask1", name="ask_user", arguments=json.dumps({
+                "question": "第一问：要明细还是摘要？",
+                "choices": ["明细", "摘要"]}))]),
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask2", name="ask_user", arguments=json.dumps({
+                "question": "第二问：按哪种格式输出？",
+                "choices": ["表格", "文本"]}))]),
+        AgentTurnResult(ok=True, content="已按表格输出。"),
+    ]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="看订单")
+    _drain_jobs(saver, session)
+    run_id = result["run_id"]
+    assert _run(session, run_id).status == "waiting_user"
+    q1 = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run_id)).scalar_one()
+
+    # 回答第一问 → 恢复后提出第二问（第一问成为历史已答）
+    accept_conversation_answer(session, conversation_id=cid,
+                               question_id=q1.id, owner_user_id=user.id,
+                               answer="明细")
+    _drain_jobs(saver, session)
+    assert _run(session, run_id).status == "waiting_user"
+    questions = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run_id)
+        .order_by(UserQuestion.sequence_no)).scalars().all()
+    assert len(questions) == 2
+    q1, q2 = questions
+    assert q1.status == "answered" and q2.status == "open"
+
+    # 第二问开放时停止：必须成功（旧实现 StopRejected“答案已提交”）
+    outcome = stop_conversation(session, conversation_id=cid,
+                                owner_user_id=user.id)
+    assert outcome["status"] == "cancelled"
+    session.expire_all()
+    assert _run(session, run_id).status == "cancelled"
+    assert session.get(UserQuestion, q1.id).status == "answered"  # 历史答案保留
+    assert session.get(UserQuestion, q2.id).status == "cancelled"  # 开放问题失效
+    assert any(e.event_type == "run_finished"
+               and e.payload["status"] == "cancelled"
+               for e in _events(session, run_id))
+
+
+def test_answer_vs_stop_race_on_open_question_exactly_one_wins(
+        env, saver, monkeypatch):
+    """门禁 2：第二问开放时，回答与停止并发 → 恰一方生效，状态一致。"""
+    import threading
+
+    from app.infrastructure.db import get_session_factory
+
+    session, user = env["session"], env["user"]
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask1", name="ask_user", arguments=json.dumps({
+                "question": "第一问：要明细还是摘要？",
+                "choices": ["明细", "摘要"]}))]),
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask2", name="ask_user", arguments=json.dumps({
+                "question": "第二问：按哪种格式输出？",
+                "choices": ["表格", "文本"]}))]),
+        AgentTurnResult(ok=True, content="已按选择处理。"),
+    ]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="看订单")
+    run_id = result["run_id"]
+    _drain_jobs(saver, session)
+    q1 = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run_id)).scalar_one()
+    accept_conversation_answer(session, conversation_id=cid,
+                               question_id=q1.id, owner_user_id=user.id,
+                               answer="明细")
+    _drain_jobs(saver, session)
+    questions = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run_id)
+        .order_by(UserQuestion.sequence_no)).scalars().all()
+    q2 = questions[1]
+    assert q2.status == "open"
+
+    # 线程内只允许用标量实参：user/q2 是绑定主会话的 ORM 实例（可能已过期），
+    # 在线程里取属性会经主会话的连接发起懒加载——两个线程同时打同一条
+    # pymysql 连接会撞坏包序（Packet sequence number wrong），主会话连接被
+    # _force_close 后任何操作都报 InterfaceError(0,'')。
+    uid, q2_id = user.id, q2.id
+
+    barrier = threading.Barrier(3)
+    outcomes: dict[str, object] = {}
+
+    def answer_tx():
+        s = get_session_factory()()
+        try:
+            barrier.wait()
+            outcomes["answer"] = accept_conversation_answer(
+                s, conversation_id=cid, question_id=q2_id,
+                owner_user_id=uid, answer="表格")
+        except BaseException as exc:
+            outcomes["answer"] = repr(exc)
+        finally:
+            s.rollback()
+            s.close()
+
+    def stop_tx():
+        s = get_session_factory()()
+        try:
+            barrier.wait()
+            outcomes["stop"] = stop_conversation(
+                s, conversation_id=cid, owner_user_id=uid)
+        except BaseException as exc:
+            outcomes["stop"] = repr(exc)
+        finally:
+            s.rollback()
+            s.close()
+
+    threads = [threading.Thread(target=answer_tx),
+               threading.Thread(target=stop_tx)]
+    for thread in threads:
+        thread.start()
+    barrier.wait()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not any(t.is_alive() for t in threads), "竞态未收敛"
+
+    session.rollback()
+    session.expire_all()
+    run = _run(session, run_id)
+    q2_fresh = session.get(UserQuestion, q2.id)
+    answer_ok = isinstance(outcomes["answer"], dict)
+    stop_ok = isinstance(outcomes["stop"], dict)
+    # 恰一方生效（锁序串行化：先提交者获胜）
+    assert answer_ok != stop_ok, outcomes
+    if answer_ok:
+        _drain_jobs(saver, session)
+        assert _run(session, run_id).status == "succeeded"
+        assert session.get(UserQuestion, q2.id).status == "answered"
+    else:
+        assert _run(session, run_id).status == "cancelled"
+        assert q2_fresh.status == "cancelled"
+
+
+def test_question_id_stable_across_takeover(env, saver, monkeypatch):
+    """门禁 3（对话侧）：答案已受理、恢复未执行时的接管重放不产生幻影行。
+
+    崩溃窗口：问题已 answered、resume 任务排队中，执行入口被重放——
+    旧实现按「open 同文本复用」找不到已答行，按数据库最大序号新建第二行
+    （幻影 open 行，标识漂移）。修复口径：标识随 interrupt 载荷持久化，
+    按标识查回同一行。
+    """
+    session, user = env["session"], env["user"]
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask1", name="ask_user", arguments=json.dumps({
+                "question": "要明细还是摘要？", "choices": ["明细", "摘要"]}))]),
+        AgentTurnResult(ok=True, content="完成。"),
+    ]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="看订单")
+    run_id = result["run_id"]
+    _drain_jobs(saver, session)
+    original = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run_id)).scalar_one()
+    original_id = original.id
+
+    # 答案已受理（行 answered、resume 任务排队），恢复尚未执行
+    accept_conversation_answer(session, conversation_id=cid,
+                               question_id=original_id, owner_user_id=user.id,
+                               answer="明细")
+    # 接管重放执行入口（先于 resume 任务到达）
+    from app.infrastructure.db import get_session_factory
+
+    takeover_session = get_session_factory()()
+    try:
+        outcome = agent_runner.start_conversation_run(saver, takeover_session,
+                                                      run_id)
+        assert outcome["status"] == "waiting_user"
+    finally:
+        takeover_session.rollback()
+        takeover_session.close()
+
+    session.rollback()
+    session.expire_all()
+    questions = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run_id)).scalars().all()
+    assert len(questions) == 1, "接管重放产生了幻影问题行"
+    assert questions[0].id == original_id and questions[0].status == "answered"
+
+    _drain_jobs(saver, session)  # resume 任务照常消费答案
+    assert _run(session, run_id).status == "succeeded"
+    questions = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run_id)).scalars().all()
+    assert len(questions) == 1  # 全程唯一问题行
+    asked = [e for e in _events(session, run_id)
+             if e.event_type == "user_question"]
+    resolved = [e for e in _events(session, run_id)
+                if e.event_type == "user_question_resolved"]
+    assert len(asked) == 1 and len(resolved) == 1
+    assert asked[0].payload["question_id"] == original_id
+    assert resolved[0].payload["question_id"] == original_id
+
+
+def test_same_text_questions_keep_distinct_identities(env, saver, monkeypatch):
+    """同文本连续两问：两行标识不同、各自可答、解决事件一一对应（问题 11）。
+
+    标识按工具调用派生后，相同问题文本不再共用身份；旧文本匹配在特定
+    重放窗口下会混淆两问。
+    """
+    session, user = env["session"], env["user"]
+    same = "同一个问题要哪种？"
+    monkeypatch.setattr(agent_runner, "chat_factory", _scripted_chat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask1", name="ask_user", arguments=json.dumps({
+                "question": same, "choices": ["甲", "乙"]}))]),
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            ToolCallAggregated(id="ask2", name="ask_user", arguments=json.dumps({
+                "question": same, "choices": ["甲", "乙"]}))]),
+        AgentTurnResult(ok=True, content="两问都已处理。"),
+    ]))
+    cid = env["new_conversation"]()
+    result = submit_message(session, conversation_id=cid,
+                            owner_user_id=user.id, content="看订单")
+    run_id = result["run_id"]
+    _drain_jobs(saver, session)
+    q_first = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run_id)).scalar_one()
+
+    accept_conversation_answer(session, conversation_id=cid,
+                               question_id=q_first.id, owner_user_id=user.id,
+                               answer="甲")
+    _drain_jobs(saver, session)
+    questions = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run_id)
+        .order_by(UserQuestion.sequence_no)).scalars().all()
+    assert len(questions) == 2, "同文本第二问未形成独立问题行"
+    q_first, q_second = questions
+    assert q_first.id != q_second.id  # 标识按调用派生，天然区分
+    assert q_first.status == "answered" and q_second.status == "open"
+
+    accept_conversation_answer(session, conversation_id=cid,
+                               question_id=q_second.id, owner_user_id=user.id,
+                               answer="乙")
+    _drain_jobs(saver, session)
+    assert _run(session, run_id).status == "succeeded"
+    resolved = [e.payload["question_id"] for e in _events(session, run_id)
+                if e.event_type == "user_question_resolved"]
+    assert sorted(resolved) == sorted([q_first.id, q_second.id])

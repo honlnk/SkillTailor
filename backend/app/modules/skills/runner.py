@@ -525,16 +525,16 @@ def _question_id(run_id: str, node_id: str, sequence_no: int) -> str:
     return f"{run_id}:{digest}"
 
 
-def _next_question_seq(run_id: str, node_id: str) -> int:
-    session = _new_session()
-    try:
-        cur = session.execute(
-            select(func.max(UserQuestion.sequence_no)).where(
-                UserQuestion.run_id == run_id, UserQuestion.node_id == node_id)
-        ).scalar_one()
-        return (cur or 0) + 1
-    finally:
-        session.close()
+def _ask_sequence(state: SkillRunState, node_id: str) -> int:
+    """问题序号 = 检查点中该执行点的确定位置（path 内该节点完成次数 + 1）。
+
+    F2/问题 11：不再按数据库最大序号自增——恢复重放会重算序号产生幻影
+    问题行（原问题未解决、新问题被回答）。path 随检查点持久化：首次执行
+    与任何重放/接管都取同一序号（节点未完成不入 path）；循环保留同一节点
+    的多次提问按完成次数递增。
+    """
+    return 1 + sum(1 for visited in (state.get("path") or [])
+                   if visited == node_id)
 
 
 def _question_options(node: dict) -> dict | None:
@@ -627,7 +627,7 @@ def _ask_node_fn(ctx: RunContext, node: dict):
             action_snapshot = {
                 "name": name,
                 "params": _bind(ctx, node["action"]["params"], state, node_id=nid)}
-        sequence_no = _next_question_seq(ctx.run_id, nid)
+        sequence_no = _ask_sequence(state, nid)
         qid, created = _ensure_question(ctx, node, sequence_no,
                                         action=action_snapshot)
         options = _question_options(node)
@@ -659,8 +659,9 @@ def _ask_node_fn(ctx: RunContext, node: dict):
             summary += (f"; action status={result['status']} "
                         f"rows={len(result['data'])}")
         if kind == "confirmation" and answer is False and "on_reject" not in node:
-            raise SkillRunError("reject_unhandled", node_id=nid,
-                                detail="流程未定义 on_reject 分支")
+            # R-03/F2：契约允许省略拒绝分支——拒绝是明确的取消（不执行待
+            # 确认动作、不伪造输出），复用统一取消收敛；不是失败。
+            raise SkillRunCancelled()
         record_step(ctx.run_id, nid, "ask_user", "succeeded",
                     output_summary=summary)
         return {"steps": {**state.get("steps", {}), nid: answer},
@@ -707,14 +708,19 @@ def build_app(saver, ctx: RunContext):
                 graph.add_conditional_edges(
                     nid, selection_route,
                     {value: target for value, target in node["routes"].items()})
-            else:  # confirmation：拒绝且未定义 on_reject 已在节点内 fail-closed
-                def confirm_route(state, _node=node, _nid=nid):
-                    return (_node["on_accept"] if state["steps"][_nid]
-                            else _node["on_reject"])
-                graph.add_conditional_edges(
-                    nid, confirm_route,
-                    {node["on_accept"]: node["on_accept"],
-                     node["on_reject"]: node["on_reject"]})
+            else:  # confirmation
+                if "on_reject" in node:
+                    def confirm_route(state, _node=node, _nid=nid):
+                        return (_node["on_accept"] if state["steps"][_nid]
+                                else _node["on_reject"])
+                    graph.add_conditional_edges(
+                        nid, confirm_route,
+                        {node["on_accept"]: node["on_accept"],
+                         node["on_reject"]: node["on_reject"]})
+                else:
+                    # 契约允许省略拒绝分支（问题 10/R-03）：拒绝在节点内收敛
+                    # 取消（SkillRunCancelled），图只需同意侧的固定边。
+                    graph.add_edge(nid, node["on_accept"])
         elif kind == "output":
             graph.add_edge(nid, END)
     return graph.compile(checkpointer=saver)
@@ -776,29 +782,39 @@ def _cancel_requested(run_id: str) -> bool:
 def _finalize_cancelled(run_id: str, app=None) -> dict:
     """收敛 cancelled（节点边界发现取消请求）：不是失败，不伪造输出。
 
-    终态幂等（已终态不重复收敛）；未完成问题作废；子运行需唤醒父任务
-    （唤醒入队带幂等键，重复调用安全）。
+    F2/问题 12：执行路径更新与运行状态更新同一事务——先读图（不持锁），
+    拿到行锁后在同一会话内写 executed_path、作废开放问题、置终态并一次
+    提交；不再持锁期间另开会话更新同一行（同步自等待到锁超时）。
+    终态事件按存在性守卫发布：崩溃窗口（终态已落库、事件未发布）重试时
+    补发，其余路径不重复。子运行唤醒入队带幂等键，重复调用安全。
     """
+    path: list[str] | None = None
+    if app is not None:  # 先读图：持锁期间不再有第二会话/第二事务
+        path = list((_graph_values(app, run_id) or {}).get("path") or [])
+    event_pending = False
     session = _new_session()
     try:
         run = session.execute(
             select(Run).where(Run.id == run_id).with_for_update()).scalar_one()
         if run.status not in ("succeeded", "failed", "cancelled"):
-            if app is not None:
-                _persist_path(run_id, _graph_values(app, run_id))
+            if path is not None:
+                run.executed_path = path  # 同一行、同一事务
             for question in session.execute(
                     select(UserQuestion).where(
                         UserQuestion.run_id == run_id,
                         UserQuestion.status == "open")).scalars():
                 question.status = "cancelled"
             run.status, run.finished_at = "cancelled", func.now()
-            session.commit()
-            emit_event(run_id, "run_finished", run_id=run_id,
-                       payload={"status": "cancelled"})
-        else:
-            session.commit()
+            event_pending = True
+        elif run.status == "cancelled":
+            event_pending = True  # 崩溃窗口重试：补发缺失的终态事件
+        session.commit()
     finally:
         session.close()
+    if event_pending and not event_exists(
+            run_id, "run_finished", status="cancelled"):
+        emit_event(run_id, "run_finished", run_id=run_id,
+                   payload={"status": "cancelled"})
     _wake_parent_if_any(run_id)
     return {"run_id": run_id, "status": "cancelled"}
 

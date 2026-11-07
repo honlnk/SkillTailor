@@ -638,3 +638,301 @@ def test_information_ask_validates_response_schema(env, saver):
     run = _reload(env, run.id)
     assert run.status == "succeeded"
     assert run.output == {"note": "周报"}
+
+
+# ---------------------------------------------------------------- F2：问题/草稿/取消一致性（问题 2/10/11/12/R-03）
+
+
+def _wf_two_asks() -> dict:
+    """两问串行：第一问（继续/停止）→ 第二问（甲/乙）→ 各自输出。"""
+    def _ask(node_id: str, question: str, routes: dict) -> dict:
+        return {"id": node_id, "type": "ask_user", "kind": "selection",
+                "question": question,
+                "response_schema": {"type": "string", "enum": list(routes)},
+                "options": [{"value": v, "label": v} for v in routes],
+                "routes": routes}
+
+    return {
+        "schema_version": "1.0",
+        "id": "two-asks",
+        "inputs_schema": {"type": "object", "properties": {
+            "order_id": {"type": "integer", "minimum": 1}},
+            "required": ["order_id"], "additionalProperties": False},
+        "dependencies": [{"tool": "query_database", "contract_version": "1"}],
+        "entry": "lookup",
+        "nodes": [
+            {"id": "lookup", "type": "tool", "tool": "query_database",
+             "arguments": {"datasource": "demo-business", "resource": "orders",
+                           "filters": [{"field": "id", "op": "eq",
+                                        "value": {"ref": "inputs#/order_id"}}],
+                           "fields": ["id"], "limit": 1},
+             "next": "ask1"},
+            _ask("ask1", "第一问：继续还是停止？",
+                 {"继续": "ask2", "停止": "out-stop"}),
+            _ask("ask2", "第二问：选甲还是乙？", {"甲": "out-a", "乙": "out-b"}),
+            {"id": "out-stop", "type": "output", "value": {"mode": "stopped"}},
+            {"id": "out-a", "type": "output", "value": {"mode": "a"}},
+            {"id": "out-b", "type": "output", "value": {"mode": "b"}},
+        ],
+    }
+
+
+def _wf_confirm_without_reject() -> dict:
+    """确认节点省略拒绝分支（契约允许）：同意 → 输出；拒绝 → 取消收敛。"""
+    wf = _wf_confirm()
+    del wf["nodes"][0]["on_reject"]
+    wf["nodes"] = wf["nodes"][:2]  # 只留 ask + accepted 输出
+    wf["id"] = "confirm-noreject"
+    return wf
+
+
+def test_cancel_run_with_open_question_after_history_answered(env, saver):
+    """问题 2（answers.cancel_run 面）：历史问题已答、第二问开放 → 取消生效。
+
+    旧判定 any(answered)：第一问已答即拒绝取消，第二问永远无法停止。
+    """
+    skill, _ = _skill(env, _wf_two_asks())
+    session = env["session"]
+    run = _start(env, skill, {"order_id": ORDER_ANCHOR})
+    _drain(saver, session)
+    assert _reload(env, run.id).status == "waiting_user"
+    questions = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run.id)
+        .order_by(UserQuestion.sequence_no)).scalars().all()
+    assert len(questions) == 1 and questions[0].node_id == "ask1"
+
+    runner.accept_skill_answer(session, run_id=run.id,
+                               question_id=questions[0].id,
+                               owner_user_id=env["owner"], answer="继续")
+    _drain(saver, session)
+    assert _reload(env, run.id).status == "waiting_user"
+    both = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run.id)
+        .order_by(UserQuestion.sequence_no)).scalars().all()
+    assert len(both) == 2
+    assert both[0].status == "answered" and both[1].status == "open"
+
+    result = cancel_run(session, run_id=run.id, owner_user_id=env["owner"])
+    assert result["status"] == "cancelled"
+    session.expire_all()
+    assert _reload(env, run.id).status == "cancelled"
+    assert session.get(UserQuestion, both[0].id).status == "answered"
+    assert session.get(UserQuestion, both[1].id).status == "cancelled"
+    assert any(e.event_type == "run_finished"
+               and e.payload["status"] == "cancelled"
+               for e in session.execute(select(RunEvent).where(
+                   RunEvent.task_id == run.id)).scalars())
+
+
+def test_confirmation_without_reject_branch_compiles_and_cancels(env, saver):
+    """问题 10 + R-03：省略拒绝分支的合法流程可保存、可编译、可运行。
+
+    同意 → 执行确认动作并走 on_accept 输出；拒绝 → 不执行动作、按明确
+    取消状态收敛（复用统一取消收敛），不按 reject_unhandled 失败、
+    不伪造输出。
+    """
+    skill, revision = _skill(env, _wf_confirm_without_reject())  # 保存+编译通过
+    session = env["session"]
+
+    # 同意：动作执行 + 正常输出
+    run = _start(env, skill, {"order_id": ORDER_ANCHOR})
+    _drain(saver, session)
+    assert _reload(env, run.id).status == "waiting_user"
+    question = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run.id)).scalar_one()
+    assert question.action is not None  # 动作快照在问题行上
+    runner.accept_skill_answer(session, run_id=run.id,
+                               question_id=question.id,
+                               owner_user_id=env["owner"], answer=True)
+    _drain(saver, session)
+    run = _reload(env, run.id)
+    assert run.status == "succeeded"
+    assert run.output == {"confirmed": True}
+    ask_step = [s for s in _steps(env, run.id) if s.node_id == "ask"][0]
+    assert "action status=ok" in ask_step.output_summary  # 动作已执行
+
+    # 拒绝：不执行动作，运行收敛为已取消（不是 failed，不伪造输出）
+    run2 = _start(env, skill, {"order_id": ORDER_ANCHOR})
+    _drain(saver, session)
+    question2 = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run2.id)).scalar_one()
+    runner.accept_skill_answer(session, run_id=run2.id,
+                               question_id=question2.id,
+                               owner_user_id=env["owner"], answer=False)
+    _drain(saver, session)
+    run2 = _reload(env, run2.id)
+    assert run2.status == "cancelled", "无分支拒绝应收敛取消，而不是失败"
+    assert run2.output is None  # 不伪造正常输出
+    assert run2.error is None  # 不是失败
+    assert session.get(UserQuestion, question2.id).status == "answered"
+    # 拒绝路径不执行确认动作：无动作步骤记录
+    ask_steps = [s for s in _steps(env, run2.id) if s.node_id == "ask"]
+    assert all("action status" not in (s.output_summary or "")
+               for s in ask_steps)
+    finished = session.execute(select(RunEvent).where(
+        RunEvent.task_id == run2.id, RunEvent.event_type == "run_finished")
+    ).scalars().all()
+    assert len(finished) == 1 and finished[0].payload["status"] == "cancelled"
+
+
+def test_ask_replay_keeps_single_question_identity(env, saver):
+    """门禁 3（技能侧）：正常恢复 + 接管重放全程只有一个问题标识。
+
+    旧实现按数据库最大序号分配：恢复重放 ask 节点时序号 +1，产生第二行
+    （原问题行永远 open、解决事件落到幻影行）。修复口径：序号由检查点中
+    该执行点的确定位置（path 内该节点完成次数）推导。
+    """
+    skill, _ = _skill(env, _wf_ask())
+    session = env["session"]
+    run = _start(env, skill, {"order_id": ORDER_ANCHOR})
+    _drain(saver, session)
+    assert _reload(env, run.id).status == "waiting_user"
+    question = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run.id)).scalar_one()
+
+    # 崩溃接管重放执行入口（对账收敛，不推进图）
+    takeover = get_session_factory()()
+    try:
+        from types import SimpleNamespace
+
+        stub_job = SimpleNamespace(
+            payload=json.dumps({"run_id": run.id}))
+        outcome = runner.execute_skill_run_job(saver, takeover, stub_job)
+        assert outcome["status"] == "waiting_user" and outcome["recovered"]
+    finally:
+        takeover.rollback()
+        takeover.close()
+    session.rollback()
+    session.expire_all()
+    assert len(session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run.id)
+    ).scalars().all()) == 1
+
+    # 正常恢复：答案消费后原问题行 answered、解决事件归属原标识
+    runner.accept_skill_answer(session, run_id=run.id,
+                               question_id=question.id,
+                               owner_user_id=env["owner"], answer="details")
+    # 答案未消费重试窗口：恢复任务重放两次，幂等
+    from types import SimpleNamespace
+
+    resume_payload = json.dumps({"run_id": run.id, "question_id": question.id,
+                                 "answer": "details"})
+    retry = get_session_factory()()
+    try:
+        result = runner.execute_skill_resume_job(
+            saver, retry, SimpleNamespace(payload=resume_payload))
+        assert result == "executed"
+        retry.rollback()  # 结束读事务：REPEATABLE READ 快照不reset会看到旧状态
+        again = runner.execute_skill_resume_job(
+            saver, retry, SimpleNamespace(payload=resume_payload))
+        assert again == "already_done"
+    finally:
+        retry.rollback()
+        retry.close()
+    session.rollback()
+    session.expire_all()
+
+    questions = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run.id)
+    ).scalars().all()
+    assert len(questions) == 1, "恢复重放产生了幻影问题行"
+    assert questions[0].id == question.id
+    assert questions[0].status == "answered"
+    assert _reload(env, run.id).status == "succeeded"
+
+    events = session.execute(select(RunEvent).where(
+        RunEvent.task_id == run.id).order_by(RunEvent.sequence)).scalars().all()
+    asked = [e for e in events if e.event_type == "user_question"]
+    resolved = [e for e in events if e.event_type == "user_question_resolved"]
+    assert len(asked) == 1 and len(resolved) == 1  # 无重复提问/解决事件
+    assert asked[0].payload["question_id"] == question.id
+    assert resolved[0].payload["question_id"] == question.id
+    _drain(saver, session)  # 消化 accept 入队的 resume 任务（already_done）
+
+
+def test_worker_startup_cancel_discovery_without_self_lock(env, saver):
+    """问题 12（路径 B）：Worker 启动对账发现取消请求 → 限时内收敛。
+
+    旧实现 _finalize_cancelled 持运行行锁后另开会话更新同一行
+    （_persist_path），同步自等待直到 innodb_lock_wait_timeout。
+    """
+    import datetime as _dt
+    import time as _time
+    from types import SimpleNamespace
+
+    skill, _ = _skill(env, _wf_ask())
+    session = env["session"]
+    run = _start(env, skill, {"order_id": ORDER_ANCHOR})
+    _drain(saver, session)
+    assert _reload(env, run.id).status == "waiting_user"
+
+    # 模拟崩溃窗口：取消请求已落库、节点边界未收敛，任务重放先于恢复
+    session.execute(Run.__table__.update().where(Run.id == run.id).values(
+        cancel_requested_at=_dt.datetime.utcnow()))
+    session.commit()
+
+    started = _time.monotonic()
+    takeover = get_session_factory()()
+    try:
+        outcome = runner.execute_skill_run_job(
+            saver, takeover,
+            SimpleNamespace(payload=json.dumps({"run_id": run.id})))
+        assert outcome["status"] == "cancelled"
+    finally:
+        takeover.rollback()
+        takeover.close()
+    elapsed = _time.monotonic() - started
+    assert elapsed < 15.0, f"取消收敛自锁等待 {elapsed:.1f}s"
+
+    session.rollback()
+    session.expire_all()
+    fresh = _reload(env, run.id)
+    assert fresh.status == "cancelled"
+    assert fresh.executed_path == ["lookup"]  # 路径与终态同事务落库
+    questions = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run.id)).scalars().all()
+    assert questions and all(q.status == "cancelled" for q in questions)
+    finished = session.execute(select(RunEvent).where(
+        RunEvent.task_id == run.id,
+        RunEvent.event_type == "run_finished")).scalars().all()
+    assert len(finished) == 1 and finished[0].payload["status"] == "cancelled"
+
+
+def test_node_boundary_cancel_without_self_lock(env, saver, monkeypatch):
+    """问题 12（路径 A）：执行中停止在节点边界收敛 → 限时内完成。
+
+    取消检查按节点序触发（第一节点放行、第二节点命中），复现
+    SkillRunCancelled → _finalize_cancelled(run_id, app) 的收敛路径。
+    """
+    import time as _time
+
+    calls = {"n": 0}
+
+    def two_step_check(run_id: str) -> bool:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return False  # 首节点执行
+        return True       # 第二节点边界命中取消
+
+    monkeypatch.setattr(runner, "_cancel_requested", two_step_check)
+    skill, _ = _skill(env, _wf_lookup())
+    session = env["session"]
+    run = _start(env, skill, {"order_id": ORDER_ANCHOR})
+
+    started = _time.monotonic()
+    outcome = run_worker_once(saver, f"test-{uuid.uuid4().hex[:8]}",
+                              lease_seconds=60)
+    elapsed = _time.monotonic() - started
+    assert outcome["status"] == "done", outcome
+    assert outcome["outcome"]["status"] == "cancelled"
+    assert elapsed < 15.0, f"节点边界取消自锁等待 {elapsed:.1f}s"
+
+    session.expire_all()
+    fresh = _reload(env, run.id)
+    assert fresh.status == "cancelled"
+    assert fresh.executed_path == ["lookup"]  # 已完成节点保留，未完成不入径
+    finished = session.execute(select(RunEvent).where(
+        RunEvent.task_id == run.id,
+        RunEvent.event_type == "run_finished")).scalars().all()
+    assert len(finished) == 1 and finished[0].payload["status"] == "cancelled"
+    assert calls["n"] >= 2
