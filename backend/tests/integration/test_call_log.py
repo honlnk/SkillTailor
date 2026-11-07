@@ -346,3 +346,53 @@ def test_summarize_by_currency(env):
     # CNY：一条完整 → final 确定（uniform：100*2 + 50*8）/1M
     assert summary["CNY"]["count"] == 1 and summary["CNY"]["incomplete"] == 0
     assert summary["CNY"]["final"] == (Fraction(100) * Fraction(2) + Fraction(50) * Fraction(8)) / 1_000_000
+
+
+def test_summarize_all_unknown_returns_unknown_not_zero(env):
+    """F5/问题 5（持久化接口）：汇总里没有任何非空已知金额时 known 是未知
+    （None），不是确定的零——API 层 None 一律渲染待确定。"""
+    session, provider, revision, price, _cny, user = env
+    result = ModelCallResult(
+        pinned=make_pinned(provider, revision, price),
+        context=CallContext(purpose="chat", user_id=user.id),
+        attempts=[make_attempt(STATUS_CANCELLED, attempt_no=1, usage=None)])
+    call_log.record_call_result(session, result, price_snapshot=_snapshot(price))
+    session.commit()
+
+    rows = session.execute(
+        select(models.ModelCall).where(models.ModelCall.provider_id == provider.id)
+    ).scalars().all()
+    summary = call_log.summarize_amounts(rows)
+    assert summary["USD"]["count"] == 1 and summary["USD"]["incomplete"] == 1
+    assert summary["USD"]["known"] is None  # RED：当前返回 Fraction(0)
+    assert summary["USD"]["final"] is None
+
+
+def test_summarize_mixed_real_zero_and_unknown_keeps_observed_zero(env):
+    """F5/问题 5：真实零（完整且 0 金额）与全未知混合——已知部分保持观测到的
+    零，最终金额因存在不完整行仍待确定。"""
+    session, provider, revision, price, _cny, user = env
+    # 真实零：完整（含缓存分类）且计价结果为 0
+    zero = make_attempt(STATUS_SUCCEEDED, attempt_no=1, usage={
+        "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
+        "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 0})
+    unknown = make_attempt(STATUS_CANCELLED, attempt_no=1, usage=None)
+    call_log.record_call_result(
+        session, ModelCallResult(pinned=make_pinned(provider, revision, price),
+                                 context=CallContext(purpose="chat", user_id=user.id),
+                                 attempts=[zero]),
+        price_snapshot=_snapshot(price))
+    call_log.record_call_result(
+        session, ModelCallResult(pinned=make_pinned(provider, revision, price),
+                                 context=CallContext(purpose="chat", user_id=user.id),
+                                 attempts=[unknown]),
+        price_snapshot=_snapshot(price))
+    session.commit()
+
+    rows = session.execute(
+        select(models.ModelCall).where(models.ModelCall.provider_id == provider.id)
+    ).scalars().all()
+    summary = call_log.summarize_amounts(rows)
+    assert summary["USD"]["count"] == 2 and summary["USD"]["incomplete"] == 1
+    assert summary["USD"]["known"] == Fraction(0)  # 真实观测零保持零
+    assert summary["USD"]["final"] is None

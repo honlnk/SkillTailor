@@ -49,10 +49,15 @@ class ConflictError(AppError):
     code = "conflict"
 
 
-def error_body(code: str, message: str, detail: str | None = None, request_id: str | None = None) -> dict:
-    error: dict[str, str] = {"code": code, "message": message}
+def error_body(code: str, message: str, detail: str | None = None,
+               request_id: str | None = None, issues: list | None = None) -> dict:
+    error: dict[str, object] = {"code": code, "message": message}
     if detail:
         error["detail"] = detail
+    # F5/问题 8：程序校验失败的结构化问题数组（code/node_id/config_path/
+    # reason/fix_hint）随信封透传，页面与模型工具复用同一结构。
+    if issues:
+        error["issues"] = issues
     if request_id:
         error["request_id"] = request_id
     return {"error": error}
@@ -65,7 +70,9 @@ def register_exception_handlers(app) -> None:
     async def handle_app_error(request: Request, exc: AppError):
         return JSONResponse(
             status_code=exc.status_code,
-            content=error_body(exc.code, exc.message, exc.detail, getattr(request.state, "request_id", None)),
+            content=error_body(exc.code, exc.message, exc.detail,
+                               getattr(request.state, "request_id", None),
+                               issues=getattr(exc, "issues", None)),
         )
 
     @app.exception_handler(RequestValidationError)

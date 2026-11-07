@@ -1,5 +1,7 @@
 """P01-04 query_database 校验与翻译单元测试（不触网）。"""
 
+import json
+
 import pytest
 from pydantic import ValidationError
 
@@ -188,3 +190,36 @@ def test_build_result_truncation_math():
     assert r.status == "empty" and r.data == [] and not r.page.truncated
     r = _build_result(rows[:21], effective_limit=20, effective_offset=0, total_available=58)
     assert r.page.truncated and r.page.total_available == 58 and len(r.data) == 20
+
+
+# ---------- F5/问题 7：输出契约允许未知总数 ----------
+
+
+def test_build_result_conforms_to_official_output_contract():
+    """四种实际结果序列化后全部符合正式输出契约；未知总数是 null，
+    不得把未知补成零。"""
+    import jsonschema
+
+    from app.modules.skills.contracts import query_database_contract
+
+    validator = jsonschema.Draft202012Validator(query_database_contract().output_schema)
+    rows = [{"id": i} for i in range(25)]
+    cases = [
+        # 空结果：未截断 → 总数未知
+        _build_result([], effective_limit=20, effective_offset=0, total_available=None),
+        # 未截断：行数不超过 limit → 总数未知
+        _build_result(rows[:5], effective_limit=20, effective_offset=0, total_available=None),
+        # 截断且计数成功 → 精确整数
+        _build_result(rows, effective_limit=20, effective_offset=0, total_available=58),
+        # 截断但计数失败 → 总数未知
+        _build_result(rows, effective_limit=20, effective_offset=0, total_available=None),
+    ]
+    for index, result in enumerate(cases):
+        payload = json.loads(result.model_dump_json())
+        errors = list(validator.iter_errors(payload))
+        assert not errors, f"case {index}: {[e.message for e in errors]}"
+    # 显式语义断言：未知是 null 而非 0
+    assert cases[0].page.total_available is None
+    assert cases[1].page.total_available is None
+    assert cases[2].page.total_available == 58
+    assert cases[3].page.total_available is None

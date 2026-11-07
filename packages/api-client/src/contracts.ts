@@ -38,6 +38,8 @@ export interface ApiErrorEnvelope {
     detail?: string
     /** 服务端用于追踪的请求标识。 */
     request_id?: string
+    /** F5/问题 8：程序校验失败的结构化问题数组（与独立校验同构）。 */
+    issues?: SkillValidationIssue[]
   }
 }
 

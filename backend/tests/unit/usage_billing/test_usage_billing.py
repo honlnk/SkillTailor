@@ -51,6 +51,70 @@ class UsageBillingTests(unittest.TestCase):
             self.assertIsNone(c.final_amount)
             self.assertIsNone(c.known_amount)
 
+    def test_total_below_known_component_is_contradiction(self):
+        """F5/问题 4：总数小于任一已知分项 = 字段足以推出的确定矛盾——
+        整条用量的已知金额与最终金额都为未知，保留明确问题码。"""
+        cases = [
+            {"prompt_tokens": 200, "total_tokens": 50},           # total < 输入
+            {"completion_tokens": 100, "total_tokens": 99},       # total < 输出
+            {"prompt_tokens": 1000, "prompt_cache_hit_tokens": 600,
+             "total_tokens": 500},                                # total < 缓存命中
+            {"prompt_tokens": 1000, "prompt_cache_miss_tokens": 700,
+             "total_tokens": 600},                                # total < 缓存未命中
+        ]
+        for raw in cases:
+            with self.subTest(raw=raw):
+                u = usage(raw)
+                self.assertIn("total_mismatch", u.issues)
+                self.assertFalse(u.complete)
+                c = calculate_cost(u, price())
+                self.assertIsNone(c.final_amount)
+                self.assertIsNone(c.known_amount)
+
+    def test_total_below_reasoning_without_output_is_contradiction(self):
+        # 输出缺失但 reasoning 已知：total < reasoning 同样是确定矛盾
+        u = usage({"total_tokens": 50,
+                   "completion_tokens_details": {"reasoning_tokens": 80}})
+        self.assertIn("total_mismatch", u.issues)
+        c = calculate_cost(u, price())
+        self.assertIsNone(c.final_amount)
+        self.assertIsNone(c.known_amount)
+
+    def test_total_below_hit_plus_miss_without_input_is_contradiction(self):
+        # 输入缺失但 hit+miss 已足以推出 input=hit+miss > total 的确定矛盾
+        u = usage({"prompt_cache_hit_tokens": 600, "prompt_cache_miss_tokens": 500,
+                   "total_tokens": 1000})
+        self.assertIn("total_mismatch", u.issues)
+        c = calculate_cost(u, price())
+        self.assertIsNone(c.final_amount)
+        self.assertIsNone(c.known_amount)
+
+    def test_missing_fields_without_contradiction_keep_partial_known(self):
+        """F5/问题 4 反向保护：仅缺字段但没有矛盾时仍允许已观测部分，不一概清零。"""
+        c = calculate_cost(usage({"prompt_tokens": 200}, final=False), price())
+        self.assertIsNone(c.final_amount)
+        self.assertEqual(c.known_amount.decimal(), "0.4")
+        self.assertNotIn("total_mismatch", c.issues)
+
+    def test_summary_all_unknown_is_not_zero(self):
+        """F5/问题 5（内核不变式）：全未知汇总的 known_total 是未知（None），不是确定的零。"""
+        unknown = calculate_cost(usage(None), price())
+        self.assertIsNone(unknown.known_amount)
+        grouped = summarize([unknown, unknown])
+        self.assertIsNone(grouped[0].known_total)
+        self.assertIsNone(grouped[0].final_total)
+        self.assertEqual(grouped[0].count, 2)
+        self.assertEqual(grouped[0].incomplete_count, 2)
+
+    def test_summary_mixed_real_zero_and_unknown_keeps_observed_zero(self):
+        """F5/问题 5：真实观测零 + 未知混合——已观测可计部分是 0（保持零），最终金额待确定。"""
+        zero = calculate_cost(usage({"prompt_tokens": 0, "completion_tokens": 0}), price())
+        self.assertEqual(zero.final_amount.decimal(), "0")
+        unknown = calculate_cost(usage(None), price())
+        grouped = summarize([zero, unknown])
+        self.assertEqual(grouped[0].known_total.decimal(), "0")
+        self.assertIsNone(grouped[0].final_total)
+
     def test_missing_and_nonfinal_are_not_zero(self):
         self.assertIsNone(calculate_cost(usage(None), price()).known_amount)
         c = calculate_cost(usage({"prompt_tokens": 1000}, final=False), price())

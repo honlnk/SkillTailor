@@ -643,3 +643,103 @@ def test_skill_events_emitted_on_conversation_path(users):
         session.commit()
     finally:
         session.close()
+
+
+# ---------------------------------------------------------------- F5/问题 8+14
+
+def test_model_save_rejection_carries_issue_array(users):
+    """F5/问题 8：模型保存（save_revision/create）失败回填与独立校验相同的
+    问题数组（code/node_id/config_path/reason/fix_hint），现有错误码保持、
+    草稿不变语义保持。"""
+    owner, _ = users
+    executor = make_manage_workflows_executor(_actor(owner))
+    created = _call(executor, action="create", name="错误数组",
+                    files=_files(_wf_lookup()))
+    skill_id = created["skill_id"]
+    bad = _files(_wf_broken_entry())
+    assert _call(executor, action="save_draft", skill_id=skill_id,
+                 files=bad)["saved"] is True
+
+    independent = validate_files_structured(bad)
+    assert independent and any(i["code"] == "entry_missing" for i in independent)
+
+    rejected = _call(executor, action="save_revision", skill_id=skill_id)
+    assert rejected["error"]  # 现有错误码保持
+    assert rejected["issues"] == independent  # RED：当前回填缺 issues 数组
+    entry_issue = next(i for i in rejected["issues"]
+                       if i["code"] == "entry_missing")
+    assert entry_issue["config_path"] == "entry"
+    assert entry_issue["reason"] and entry_issue["fix_hint"]
+    assert set(entry_issue) == {"code", "node_id", "config_path", "reason", "fix_hint"}
+
+    # 失败后草稿保持完整：仍是修订 1、草稿可读回
+    summary = _call(executor, action="summary", skill_id=skill_id)
+    assert summary["revision_no"] == 1 and summary["has_draft"] is True
+
+    # create 路径同样携带问题数组，且零落库
+    bad_create = _call(executor, action="create", name="错误数组二", files=bad)
+    assert bad_create["error"]
+    assert bad_create["issues"] == independent
+    session = get_session_factory()()
+    try:
+        assert session.execute(
+            select(func.count()).select_from(models.Skill)
+            .where(models.Skill.owner_user_id == owner,
+                   models.Skill.name == "错误数组二")).scalar_one() == 0
+    finally:
+        session.close()
+
+
+def test_draft_identity_in_result_and_events(users):
+    """F5/问题 14：草稿保存结果与成果事件都带同一技能标识——覆盖仅保存
+    草稿、连续创建到保存修订；前端凭 skill_id 把仅有草稿的事件回灌定位到
+    正确技能（成果卡片与工作区）。"""
+    from app.modules.runtime_models import RunEvent
+
+    owner, _ = users
+    run_id = f"t5id-{uuid.uuid4().hex[:30]}"
+    executor = make_manage_workflows_executor(_actor(owner), emit_run_id=run_id)
+
+    created = _call(executor, action="create", name="草稿标识",
+                    files=_files(_wf_lookup()))
+    skill_id = created["skill_id"]
+
+    # 仅保存草稿：结果与事件都带同一技能标识
+    saved = _call(executor, action="save_draft", skill_id=skill_id,
+                  files=_files(_wf_broken_entry()))
+    assert saved["saved"] is True
+    assert saved["skill_id"] == skill_id  # RED：当前结果缺 skill_id
+
+    def _updates() -> list[dict]:
+        session = get_session_factory()()
+        try:
+            rows = session.execute(
+                select(RunEvent).where(RunEvent.task_id == run_id)
+                .order_by(RunEvent.sequence)).scalars().all()
+            return [json.loads(json.dumps(r.payload)) for r in rows
+                    if r.event_type == "skill_updated"]
+        finally:
+            session.close()
+
+    updates = _updates()
+    assert [u["action"] for u in updates] == ["create", "save_draft"]
+    assert updates[0]["skill_id"] == skill_id
+    assert updates[1]["skill_id"] == skill_id  # RED：当前事件缺 skill_id
+
+    # 连续 创建 → 草稿 → 存修订：全部事件同一技能标识
+    assert _call(executor, action="save_draft", skill_id=skill_id,
+                 files=_files(_wf_lookup()))["skill_id"] == skill_id
+    revision = _call(executor, action="save_revision", skill_id=skill_id)
+    assert revision["skill_id"] == skill_id
+    updates = _updates()
+    assert [u["action"] for u in updates] == [
+        "create", "save_draft", "save_draft", "save_revision"]
+    assert all(u["skill_id"] == skill_id for u in updates)
+
+    # 清理本用例事件行（task_id 无外键，按前缀删除）
+    session = get_session_factory()()
+    try:
+        session.execute(delete(RunEvent).where(RunEvent.task_id.like("t5id-%")))
+        session.commit()
+    finally:
+        session.close()

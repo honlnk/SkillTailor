@@ -52,16 +52,23 @@ function attributionText(call: AdminModelCallView): string {
   return call.is_system ? '系统管理' : (call.username ?? call.call_id.slice(0, 8))
 }
 
+/** 金额文案（F5/问题 5 统一规则）：未知费用不是零下界——有已观测可计
+ * 部分显示其合计；没有任何已知金额显示"暂无可计金额"；真实零才显示零。 */
+function pendingAmountText(known: string | null): string {
+  return known !== null
+    ? `待确定（已观测可计部分：${known}）`
+    : '待确定（暂无可计金额）'
+}
+
 function amountText(call: AdminModelCallView): string {
   const { final, known, currency } = call.amount
   if (final !== null) return `${final} ${currency ?? ''}`.trim()
-  const knownPart = known !== null ? `（已知 ≥ ${known}）` : ''
-  return `待确定${knownPart}`
+  return pendingAmountText(known)
 }
 
 function summaryText(item: AdminUsageSummaryItem): string {
   if (item.final !== null) return item.final
-  return `待确定（已知 ≥ ${item.known ?? '0'}）`
+  return pendingAmountText(item.known)
 }
 
 /** 计价单位的人类可读形式（价格快照 unit_tokens） */

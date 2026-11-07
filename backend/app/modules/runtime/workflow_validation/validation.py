@@ -257,7 +257,15 @@ def _instance_issues(value: Any, schema: dict | bool, path: str, node: str | Non
             if len(missing) == 1:
                 location = _child(location, missing[0])
         elif error.validator == "additionalProperties" and isinstance(error.instance, dict):
-            unexpected = sorted(set(error.instance) - set(error.validator_value or ()))
+            # F5/问题 16：禁止附加字段时只列真正未声明的字段（与声明的
+            # properties 求差集），不把合法字段也列进诊断；additionalProperties
+            # 为子 Schema 时失败归因子 Schema 本身，不产生字段名单。
+            if error.validator_value is False:
+                allowed = (set(error.schema.get("properties") or ())
+                           if isinstance(error.schema, dict) else set())
+                unexpected = sorted(set(error.instance) - allowed)
+            else:
+                unexpected = []
             if unexpected:
                 reason = "不允许的字段：" + ", ".join(unexpected)
         issues.append(_issue("schema_invalid", location, reason, node))

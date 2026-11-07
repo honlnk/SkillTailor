@@ -68,7 +68,9 @@ def query_database_contract() -> ToolContract:
                         "limit": {"type": "integer", "minimum": 0},
                         "offset": {"type": "integer", "minimum": 0},
                         "truncated": {"type": "boolean"},
-                        "total_available": {"type": "integer", "minimum": 0},
+                        # F5/问题 7：未截断或计数失败时总数未知（null），
+                        # 契约与适配层 _build_result 的真实输出一致。
+                        "total_available": {"type": ["integer", "null"], "minimum": 0},
                     },
                 },
             },

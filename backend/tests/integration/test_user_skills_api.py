@@ -661,3 +661,36 @@ def test_runs_listing_detail_and_open_question(env):
     assert other_rows.status_code == 200 and other_rows.json()["runs"] == []
     assert env["client"].get(
         "/api/user/runs/no-such-run", headers=headers).status_code == 404
+
+
+# ---------------------------------------------------------------- F5/问题 8
+
+
+def test_save_revision_error_carries_issue_array(env):
+    """页面保存失败返回与独立校验相同的问题数组（错误码、节点、配置路径、
+    原因、修正提示）；现有错误码与草稿不变语义保留。"""
+    from app.modules.agent.skill_tools import validate_files_structured
+
+    client, headers = env["client"], env["headers"]
+    skill, user, session = env["skill"], env["user"], env["session"]
+    bad = {"SKILL.md": "# 坏图草稿\n入口不存在。",
+           "workflow.json": json.dumps({**_wf(), "entry": "no_such_node"},
+                                       ensure_ascii=False)}
+    crud.save_draft(session, actor_user_id=user.id, skill_id=skill.id, files=bad)
+    session.commit()
+
+    independent = validate_files_structured(bad)
+    assert independent and any(i["code"] == "entry_missing" for i in independent)
+
+    resp = client.post(f"/api/user/skills/{skill.id}/revisions",
+                       json={}, headers=headers)
+    assert resp.status_code == 400
+    error = resp.json()["error"]
+    assert error["code"] == "app_error"  # 现有错误码保持
+    assert error["issues"] == independent  # RED：当前信封缺 issues 数组
+    entry_issue = next(i for i in error["issues"] if i["code"] == "entry_missing")
+    assert entry_issue["config_path"] == "entry"
+    assert entry_issue["reason"] and entry_issue["fix_hint"]
+
+    # 失败后草稿保持完整（草稿不变语义）
+    assert crud.get_draft(session, actor_user_id=user.id, skill_id=skill.id) == bad

@@ -65,7 +65,17 @@ REFERENCE_MAX_BYTES = _PACKAGE_LIMITS.reference_max_bytes
 
 
 class SkillFileRejected(AppError):
-    """文件集不满足路径/类型/数量/大小或结构限制（保存侧拒绝）。"""
+    """文件集不满足路径/类型/数量/大小或结构限制（保存侧拒绝）。
+
+    issues：程序校验失败的结构化问题数组（与统一校验器 ValidationIssue.as_dict
+    同构：code/node_id/config_path/reason/fix_hint），页面与模型工具用它回填
+    与独立校验等价的原因及修正提示（F5/问题 8）；路径/大小等文件级拒绝为空。
+    """
+
+    def __init__(self, message: str, *, detail: str | None = None,
+                 issues: list[dict] | None = None) -> None:
+        super().__init__(message, detail=detail)
+        self.issues = list(issues) if issues else []
 
 
 @dataclass(frozen=True)
@@ -179,7 +189,11 @@ def validate_file_set(files: Mapping[str, str], *, run_graph_checks: bool = True
                 f"{i.code}@{i.config_path or '$'}"
                 + (f"（节点 {i.node_id}）" if i.node_id else "")
                 for i in issues[:10])
-            raise SkillFileRejected(f"workflow.json 未通过程序校验：{detail}")
+            # F5/问题 8：结构化问题数组随异常上行（错误信封与模型工具回填），
+            # 与独立校验 validate_files_structured 等价；message 保持原样。
+            raise SkillFileRejected(
+                f"workflow.json 未通过程序校验：{detail}",
+                issues=[i.as_dict() for i in issues])
 
     digest = hashlib.sha256()
     for path in sorted(normalized):

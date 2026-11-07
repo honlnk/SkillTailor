@@ -91,6 +91,15 @@ def normalize_usage(raw: Mapping | None, *, protocol: str, final: bool) -> Usage
         issues.append("total_missing")
     elif inp is not None and out is not None and total != inp + out:
         issues.append("total_mismatch")
+    # F5/问题 4：总数小于任一已知分项，或由已知字段足以推出其他确定矛盾
+    # （输入缺失但 hit+miss 已超总数）——整条用量按矛盾处理（calculate_cost
+    # 的已知金额与最终金额都为未知），仅缺字段而无矛盾不受影响。
+    if total is not None and "total_mismatch" not in issues:
+        observed = [v for v in (inp, out, hit, miss, reasoning) if v is not None]
+        if (observed and total < max(observed)) or (
+                inp is None and hit is not None and miss is not None
+                and hit + miss > total):
+            issues.append("total_mismatch")
     if inp is not None and ((hit is not None and hit > inp) or (miss is not None and miss > inp) or (hit is not None and miss is not None and hit + miss != inp)):
         issues.append("cache_mismatch")
     if reasoning is not None and out is not None and reasoning > out:

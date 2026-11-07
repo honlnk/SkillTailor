@@ -1,5 +1,5 @@
 /** API 请求封装：两个前端共用，统一错误信封处理与凭据 Cookie。 */
-import type { ApiErrorEnvelope, ApiClientConfig } from './contracts'
+import type { ApiErrorEnvelope, ApiClientConfig, SkillValidationIssue } from './contracts'
 
 export class ApiError extends Error {
   constructor(
@@ -8,6 +8,8 @@ export class ApiError extends Error {
     message: string,
     readonly detail?: string,
     readonly requestId?: string,
+    /** F5/问题 8：程序校验失败的结构化问题数组（保存错误与独立校验同构）。 */
+    readonly issues?: SkillValidationIssue[],
   ) {
     super(message)
     this.name = 'ApiError'
@@ -31,6 +33,7 @@ async function parseError(response: Response): Promise<ApiError> {
     err?.message ?? (response.statusText || '请求失败'),
     err?.detail,
     err?.request_id,
+    err?.issues,
   )
 }
 

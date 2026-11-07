@@ -396,7 +396,9 @@ def _dispatch(session, actor_user_id: str, args: dict) -> dict:
                         skill_id=skill_id, files=files)
         skill = storage.get_owned_skill(session, actor_user_id=actor_user_id,
                                         skill_id=skill_id)
-        return {"saved": True, "file_count": len(files), "name": skill.name}
+        # F5/问题 14：结果带同一技能标识——成果事件与前端回灌定位工作区依赖它
+        return {"saved": True, "skill_id": skill.id,
+                "file_count": len(files), "name": skill.name}
     if action == "discard_draft":
         crud.discard_draft(session, actor_user_id=actor_user_id, skill_id=skill_id)
         return {"discarded": True}
@@ -466,7 +468,7 @@ def make_manage_workflows_executor(
             except ToolCallConflict as exc:
                 return _out({"error": "tool_call_conflict", "message": str(exc)})
             except AppError as exc:
-                return _out({"error": exc.code, "message": exc.message})
+                return _out(_error_result(exc))
             if not replayed and action in ("create", "save_draft", "save_revision"):
                 _emit(emit_run_id, "skill_updated", {
                     k: v for k, v in {
@@ -488,7 +490,7 @@ def make_manage_workflows_executor(
             session.commit()
         except AppError as exc:
             session.rollback()
-            return _out({"error": exc.code, "message": exc.message})
+            return _out(_error_result(exc))
         finally:
             session.close()
         if action in ("create", "save_draft", "save_revision"):
@@ -508,3 +510,11 @@ def make_manage_workflows_executor(
 
 def _out(payload: dict) -> str:
     return json.dumps(payload, ensure_ascii=False)
+
+
+def _error_result(exc: AppError) -> dict:
+    """AppError → 结构化错误回填；携带结构化问题数组时一并回传
+    （F5/问题 8：模型保存失败拿到与独立校验等价的原因及修正提示）。"""
+    issues = getattr(exc, "issues", None)
+    return {"error": exc.code, "message": exc.message,
+            **({"issues": issues} if issues else {})}

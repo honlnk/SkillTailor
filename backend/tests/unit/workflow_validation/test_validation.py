@@ -408,3 +408,79 @@ def test_dynamic_discriminator_does_not_guess_conditional_branch(workflow):
     assert validate_workflow(workflow) == []
     args = resolve_value(workflow["nodes"][0]["arguments"], inputs={"order_id": 30, "operator": "eq"}, steps={})
     assert validate_tool_arguments("query_database", args)
+
+
+# ---------- F5/问题 16：多余字段诊断只列真正未声明的字段 ----------
+
+
+def _reason_for(definition, needle):
+    for issue in validate_workflow(definition):
+        if needle in issue.config_path or issue.node_id and needle == issue.node_id:
+            if "不允许的字段" in issue.reason:
+                return issue.reason
+    return None
+
+
+def test_additional_properties_mixed_fields_name_only_illegal(workflow):
+    """节点层：合法与多余字段混合时，原因只列真正未声明的字段，
+    不把合法字段（id/type/tool/arguments/next）也列为不允许。"""
+    node = workflow["nodes"][0]
+    node["extra_field"] = 1
+    node["another_extra"] = 2
+    reason = _reason_for(workflow, "nodes[0]")
+    assert reason is not None
+    assert "extra_field" in reason and "another_extra" in reason
+    for legal in ("id", "type", "tool", "arguments", "next"):
+        assert legal not in reason, f"合法字段 {legal} 被误报：{reason}"
+
+
+def test_additional_properties_arguments_mixed_fields_name_only_illegal(workflow):
+    """工具参数层（契约 input_schema 的 additionalProperties）：混合字段只点名多余项。"""
+    workflow["nodes"][0]["arguments"] = {
+        "datasource": "demo-business", "resource": "orders",
+        "bogus": 1, "typo_arg": 2,
+    }
+    reason = _reason_for(workflow, "arguments")
+    assert reason is not None
+    assert "bogus" in reason and "typo_arg" in reason
+    for legal in ("datasource", "resource"):
+        assert legal not in reason, f"合法字段 {legal} 被误报：{reason}"
+
+
+def test_additional_properties_all_fields_legal_no_issue(workflow):
+    workflow["nodes"][0]["arguments"] = {
+        "datasource": "demo-business", "resource": "orders",
+        "fields": ["id"], "limit": 1,
+    }
+    assert validate_workflow(workflow) == []
+
+
+def test_additional_properties_empty_properties_reports_any_field():
+    """空 properties + 禁止附加：任何字段都是未声明的（诊断仍成立）。"""
+    issues = validate_inputs(
+        {"inputs_schema": {"type": "object", "properties": {},
+                           "additionalProperties": False}},
+        {"anything": 1})
+    assert any("anything" in i.reason and "不允许的字段" in i.reason for i in issues)
+
+
+def test_open_schema_additional_properties_accepts_extra_fields(workflow):
+    """additionalProperties 缺省（开放对象）不产生不允许字段诊断。"""
+    contract = ToolContract(
+        input_schema={"type": "object",
+                      "properties": {"datasource": {"type": "string"}}},
+        output_schema={})
+    workflow["nodes"][0]["arguments"] = {
+        "datasource": "demo-business", "extra_open": 1}
+    assert validate_workflow(workflow, tool_contracts={"query_database": contract}) == []
+
+
+def test_schema_valued_additional_properties_keeps_generic_reason():
+    """additionalProperties 为子 Schema 时失败归因子 Schema 约束，
+    不产生字段名单形式的误诊。"""
+    issues = validate_inputs(
+        {"inputs_schema": {"type": "object",
+                           "additionalProperties": {"type": "string"}}},
+        {"known": "ok", "extra": 123})
+    assert issues
+    assert all("不允许的字段" not in i.reason for i in issues)

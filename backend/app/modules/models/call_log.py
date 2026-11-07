@@ -170,15 +170,17 @@ def row_known_amount(row: ModelCall) -> Fraction | None:
 
 
 def summarize_amounts(rows: Iterable[ModelCall]) -> dict[str, dict]:
-    """按币种分别汇总（精确 Fraction）：final 仅当全部完整，known 恒为可计合计。"""
+    """按币种分别汇总（精确 Fraction）：final 仅当全部完整；known 是已观测
+    可计部分的合计——整组没有任何非空已知金额时 known 为 None（未知），
+    绝不落成确定的零（F5/问题 5，真实观测零保持零）。"""
     groups: dict[str, dict] = {}
     for row in rows:
         currency = row.price_currency or "UNKNOWN"
-        g = groups.setdefault(currency, {"count": 0, "incomplete": 0, "final": None, "known": Fraction(0)})
+        g = groups.setdefault(currency, {"count": 0, "incomplete": 0, "final": None, "known": None})
         g["count"] += 1
         known = row_known_amount(row)
         if known is not None:
-            g["known"] += known
+            g["known"] = known if g["known"] is None else g["known"] + known
         if row_final_amount(row) is None:
             g["incomplete"] += 1
     for g in groups.values():

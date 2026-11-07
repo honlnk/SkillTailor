@@ -24,9 +24,11 @@ import type {
   SkillRunDetail,
   SkillRunItem,
   SkillSummary,
+  SkillValidationIssue,
   WorkflowDefinition,
   WorkflowNode,
 } from '@agent-platform/api-client'
+import { ApiError } from '@agent-platform/api-client'
 import { userApi } from '../../lib/api'
 import { useChatStore } from '../../stores/chat'
 
@@ -213,15 +215,19 @@ function schedulePoll(skillId: string, runId: string): void {
 
 const saving = ref(false)
 const saveError = ref<string | null>(null)
+/** F5/问题 8：保存失败的结构化问题数组（与独立校验同构），逐条展示原因与修正提示。 */
+const saveIssues = ref<SkillValidationIssue[] | null>(null)
 const savedNote = ref<string | null>(null)
 
 /** 保存草稿为新个人修订：与对话 save_revision 工具同一服务；未过校验时
- * 错误信息内嵌问题清单（节点/配置路径），保留草稿回对话修正。 */
+ * 展示与独立校验等价的问题清单（节点/配置路径/原因/修正提示），保留草稿
+ * 回对话修正。 */
 async function saveRevision(): Promise<void> {
   const skillId = chat.activeSkillId
   if (!skillId || !hasDraft.value || saving.value) return
   saving.value = true
   saveError.value = null
+  saveIssues.value = null
   savedNote.value = null
   try {
     const result = await userApi.saveSkillRevision(skillId)
@@ -229,7 +235,12 @@ async function saveRevision(): Promise<void> {
     await load(skillId)
     savedNote.value = `已保存为个人修订 ${result.revision_no}，本人即可使用`
   } catch (err) {
-    saveError.value = err instanceof Error ? err.message : '保存失败'
+    if (err instanceof ApiError) {
+      saveError.value = err.message
+      saveIssues.value = err.issues?.length ? err.issues : null
+    } else {
+      saveError.value = err instanceof Error ? err.message : '保存失败'
+    }
   } finally {
     saving.value = false
   }
@@ -246,6 +257,7 @@ async function load(skillId: string): Promise<void> {
   rawConfig.value = ''
   resetTrial()
   saveError.value = null
+  saveIssues.value = null
   savedNote.value = null
   diff.value = null
   diffError.value = null
@@ -1003,6 +1015,17 @@ onBeforeUnmount(onPointerUp)
       </button>
       <span v-if="savedNote" class="workspace__footer-note workspace__footer-note--ok">{{ savedNote }}</span>
       <span v-else-if="saveError" class="workspace__footer-note workspace__footer-note--error">{{ saveError }}——请在对话中继续修正后重试</span>
+      <ul v-if="saveIssues?.length" class="pane__issues workspace__save-issues" aria-label="校验问题清单">
+        <li v-for="(issue, index) in saveIssues" :key="index" class="issue">
+          <div class="issue__head">
+            <span class="issue__code">{{ issue.code }}</span>
+            <code v-if="issue.node_id" class="pane__code">{{ issue.node_id }}</code>
+            <code class="pane__code">{{ issue.config_path }}</code>
+          </div>
+          <p class="issue__reason">{{ issue.reason }}</p>
+          <p v-if="issue.fix_hint" class="issue__hint">修正提示：{{ issue.fix_hint }}</p>
+        </li>
+      </ul>
     </footer>
   </aside>
 </template>
@@ -1144,6 +1167,13 @@ onBeforeUnmount(onPointerUp)
 }
 .workspace__footer-note--error {
   color: var(--danger);
+}
+/* F5/问题 8：保存失败的问题清单与校验标签同构，整行铺开可滚动 */
+.workspace__save-issues {
+  flex: 1 1 100%;
+  max-height: 200px;
+  overflow: auto;
+  margin: 0;
 }
 .workspace__action--ghost {
   border-color: var(--accent);
