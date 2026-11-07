@@ -2,9 +2,27 @@
 
 from __future__ import annotations
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from app.modules.repository import models
+
+
+def settle_password(session, user_ids: list[str]) -> None:
+    """把指定用户建模为「已完成首登改密」的普通登录态。
+
+    identity_service.create_user 生成的一律 must_reset_password=True（产品
+    要求首登改密）；P26/F1 起待改密会话在 _authenticate_request 统一 403。
+    需要以正常登录态调业务接口的 HTTP 用例必须在建号后调用本助手（显式
+    列 UPDATE，不依赖身份映射脏标记）。待改密行为本身由
+    test_must_reset_gate.py 专测。
+    """
+    from app.modules.identity import models as identity_models
+
+    session.rollback()
+    session.execute(update(identity_models.User).where(
+        identity_models.User.id.in_(user_ids)
+    ).values(must_reset_password=False))
+    session.commit()
 
 
 def _delete_owned_skills(session, user_ids: list[str]) -> None:

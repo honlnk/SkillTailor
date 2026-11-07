@@ -26,9 +26,16 @@ router = APIRouter()
 async def list_skills(
     user: models.User = Depends(require_user_session),
 ) -> dict:
-    """本人技能清单（名称/状态/草稿标记/当前修订摘要）。"""
+    """本人技能清单（名称/状态/草稿标记/当前修订摘要）。
+
+    共享副本带 repository_credential_risk：来源版本命中凭据筛查时提示
+    风险（P18/F1，已安装副本保留不删除）。
+    """
     with session_scope() as session:
-        return {"skills": crud.list_skills(session, actor_user_id=user.id)}
+        entries = crud.list_skills(session, actor_user_id=user.id)
+        from app.modules.repository import service as repo_service
+
+        return {"skills": repo_service.annotate_credential_risk(session, entries)}
 
 
 @router.get("/skills/{skill_id}")

@@ -16,6 +16,7 @@ from app.infrastructure.config import get_settings
 from app.infrastructure.db import get_session_factory
 from app.main import create_app
 from app.modules.identity import models, service
+from tests.fixtures import settle_password
 
 ALLOWED = "http://localhost:5173"
 
@@ -48,6 +49,7 @@ def _mk_admin(session, prefix):
         session, actor_role=models.ROLE_ADMIN, username=f"{prefix}-admin",
         password="admin-pass-123456", role=models.ROLE_ADMIN,
     )
+    settle_password(session, [user.id])  # 建模已改密
     return user
 
 
@@ -56,6 +58,7 @@ def _mk_user(session, prefix):
         session, actor_role=models.ROLE_ADMIN, username=f"{prefix}-user",
         password="user-pass-123456",
     )
+    settle_password(session, [user.id])  # 建模已改密
     return user
 
 

@@ -33,6 +33,7 @@ from app.modules.repository import models, service, storage
 from app.modules.runtime_models import Run
 from app.modules.skills import models as skill_models
 from app.modules.skills import storage as skill_storage
+from tests.fixtures import settle_password
 
 PASSWORD = "t-P8ACC-pw-abcdef-123456"
 
@@ -81,6 +82,8 @@ def env():
             else identity_models.ROLE_USER,
             customer_ids=[1] if role == "installer" else [])
         users[role] = user
+
+    settle_password(session, [u.id for u in users.values()])  # 建模已改密
 
     personal, rev1 = skill_storage.create_skill(
         session, owner_user_id=users["author"].id, name="验收源技能",

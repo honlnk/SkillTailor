@@ -25,6 +25,7 @@ from app.modules.answers import AnswerRejected, accept_answer, cancel_run, execu
 from app.modules.identity import models, service, sessions
 from app.modules.jobs_models import Job
 from app.modules.runtime_models import Run, RunEvent, RunStep, UserQuestion
+from tests.fixtures import settle_password
 
 PASSWORD = "actor-pass-123456"
 
@@ -64,6 +65,7 @@ def env():
         session, actor_role=models.ROLE_ADMIN, username=f"{prefix}-root",
         password="root-pass-123456", role=models.ROLE_ADMIN,
     )
+    settle_password(session, [admin.id])  # 建模已改密的管理员登录态
     token = sessions.login(
         session, username=admin.username, password="root-pass-123456",
         purpose=models.SESSION_PURPOSE_ADMIN,
@@ -83,6 +85,13 @@ def env():
             pass
 
 
+def _make_user(session, prefix, name, customer_ids=(1, 3, 4, 27)):
+    user, _ = service.create_user(
+        session, actor_role=models.ROLE_ADMIN, username=f"{prefix}-{name}",
+        password=PASSWORD, customer_ids=customer_ids,
+    )
+    settle_password(session, [user.id])  # 建模已改密
+    return user
 def _make_user(session, prefix, name, customer_ids=(1, 3, 4, 27)):
     user, _ = service.create_user(
         session, actor_role=models.ROLE_ADMIN, username=f"{prefix}-{name}",

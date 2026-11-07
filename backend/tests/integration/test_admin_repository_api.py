@@ -27,6 +27,7 @@ from app.modules.repository import models, storage
 from app.modules.repository import service as repo_service
 from app.modules.skills import storage as skill_storage
 from app.modules.skills import models as skill_models
+from tests.fixtures import settle_password
 
 PASSWORD = "t-P806-pw-abcdef-123456"
 
@@ -95,6 +96,7 @@ def env():
     skill = session.get(models.RepositorySkill, v1.repository_skill_id)
     session.commit()
 
+    settle_password(session, [admin.id, uploader.id, user.id])  # 建模已改密
     admin_token = sessions.login(
         session, username=f"{prefix}-admin", password=PASSWORD,
         purpose=identity_models.SESSION_PURPOSE_ADMIN).token

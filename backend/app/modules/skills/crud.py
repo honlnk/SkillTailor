@@ -102,7 +102,12 @@ def save_revision_from_draft(
 
 
 def list_skills(session: Session, *, actor_user_id: str) -> list[dict]:
-    """本人技能清单（含当前修订摘要与草稿标记），更新时间倒序。"""
+    """本人技能清单（含当前修订摘要与草稿标记），更新时间倒序。
+
+    不依赖 repository 模块（结构性保证：保存/执行路径与仓库解耦）；
+    共享副本的凭据风险标注（P18/F1 repository_credential_risk）由
+    repository 服务在 API 层组合补上（annotate_credential_risk）。
+    """
     skills = session.execute(
         select(models.Skill)
         .where(models.Skill.owner_user_id == actor_user_id)
@@ -122,6 +127,7 @@ def list_skills(session: Session, *, actor_user_id: str) -> list[dict]:
             "protocol_version": revision.protocol_version if revision else None,
             "workflow_id": revision.workflow_id if revision else None,
             "content_hash": revision.content_hash if revision else None,
+            "source_repository_version_id": skill.source_repository_version_id,
             "updated_at": skill.updated_at.isoformat() if skill.updated_at else None,
         })
     return result

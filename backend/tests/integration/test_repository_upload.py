@@ -27,6 +27,7 @@ from app.modules.repository import models, service, storage
 from app.modules.runtime_models import Run
 from app.modules.skills import crud, runner, storage as skill_storage
 from app.modules.skills import models as skill_models
+from tests.fixtures import settle_password
 
 PASSWORD = "t-P802-pw-abcdef-123456"
 
@@ -87,6 +88,7 @@ def env():
         files=_files("other"))
     session.commit()
 
+    settle_password(session, [uploader.id, other.id])  # 建模已改密
     uploader_token = sessions.login(
         session, username=f"{prefix}-up", password=PASSWORD,
         purpose=identity_models.SESSION_PURPOSE_USER).token

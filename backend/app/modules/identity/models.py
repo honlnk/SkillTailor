@@ -15,6 +15,7 @@ from __future__ import annotations
 import datetime as dt
 
 from sqlalchemy import (
+    text as sa_text,
     Boolean,
     DateTime,
     ForeignKey,
@@ -53,6 +54,13 @@ class User(Base):
     password_updated_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
     """bootstrap 生成口令/管理员代设初始口令为 True：首次登录后必须改密。"""
     must_reset_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    """持久化授权版本（P21/F1）：客户范围/账号状态变化在同一事务内递增。
+
+    执行上下文与订单白名单缓存按此版本隔离，跨进程改权即时收敛；
+    既有数据从初始版本 1 开始。
+    """
+    authorization_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=sa_text("1"))
     last_login_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, server_default=func.now(), onupdate=func.now())

@@ -25,6 +25,7 @@ from app.modules.models import provider_models as pmodels
 from app.modules.repository import models as repo_models
 from app.modules.repository import storage as repo_storage
 from app.modules.skills import storage as skill_storage
+from tests.fixtures import settle_password
 
 PASSWORD = "t-P907-pw-abcdef-123456"
 
@@ -87,6 +88,7 @@ def env():
         display_version="1.0.0-audit")
     session.commit()
 
+    settle_password(session, [admin.id, user.id])  # 建模已改密
     admin_token = sessions.login(
         session, username=f"{prefix}-root", password=PASSWORD,
         purpose=identity_models.SESSION_PURPOSE_ADMIN).token

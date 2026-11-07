@@ -13,6 +13,7 @@ import json
 import pytest
 
 from app.modules.agent.loop import (
+    STOP_ACTOR_UNAVAILABLE,
     STOP_CANCELLED,
     STOP_COMPLETED,
     STOP_MODEL_ERROR,
@@ -45,9 +46,11 @@ def tool_call(call_id: str, name: str, arguments: dict | str = "{}") -> ToolCall
     return ToolCallAggregated(id=call_id, name=name, arguments=args)
 
 
-def run_loop(chat, *, executors=None, limits=None, cancel=None, user_text="查询 30 号订单"):
+def run_loop(chat, *, executors=None, limits=None, cancel=None, guard=None,
+             user_text="查询 30 号订单"):
     app = build_agent_graph(
-        chat=chat, tool_executors=executors, limits=limits, cancel_check=cancel)
+        chat=chat, tool_executors=executors, limits=limits, cancel_check=cancel,
+        identity_guard=guard)
     final_state = app.invoke(initial_state(user_text))
     return final_state
 
@@ -264,3 +267,109 @@ def test_state_not_mutated_between_nodes():
 
     assert original_user == {"role": "user", "content": "hi"}  # 输入消息未被原地修改
     assert state["messages"][0] is not original_user or state["messages"][0] == original_user
+
+
+# ---------------------------------------------------------------- 身份复查（P27/F1）
+# 问题：执行上下文在图构建时冻结进闭包，执行中停用/收回授权不会中断在途
+# 对话——模型继续被调用、工具继续被执行。修复口径：每轮模型请求前、模型
+# 返回进入工具前、每个工具调用前都重解析身份；不可解析即关闭式失败
+# （stop_reason=actor_unavailable，不执行工具、不再请求模型）。
+
+
+def test_identity_guard_blocks_tools_after_model_returns():
+    """模型请求在途时身份失效：返回后不得执行工具或下一轮模型请求。
+
+    在途那轮模型调用本身允许发生（其用量由计量 chat 如实记录），但结果
+    只保留为 checkpoint 里的 assistant 消息，不得驱动任何工具。
+    """
+    chat = ScriptedChat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            tool_call("c1", "query_database", {"resource": "orders"})]),
+        AgentTurnResult(ok=True, content="不应到达"),
+    ])
+    guard_calls = {"n": 0}
+
+    def guard() -> bool:
+        guard_calls["n"] += 1
+        return guard_calls["n"] <= 1  # 首轮模型前放行；tools 入口复查拒绝
+
+    executed: list[str] = []
+
+    def executor(name: str, arguments: str, call_id: str = "") -> str:
+        executed.append(call_id)
+        return "{}"
+
+    state = run_loop(chat, executors={"query_database": executor}, guard=guard)
+
+    assert state["stop_reason"] == STOP_ACTOR_UNAVAILABLE
+    assert len(chat.seen_batches) == 1  # 在途轮真实发生；没有第二轮模型请求
+    assert executed == []               # 工具一律未执行
+    assert state["tool_calls_made"] == 0
+    # 在途轮的 assistant 消息保留（已发生的事实不抹除），但无 ToolMessage
+    assert roles(state["messages"]) == ["user", "assistant"]
+
+
+def test_identity_guard_mid_batch_keeps_committed_and_skips_rest():
+    """同批多个工具调用：已提交动作保留记录，未执行的一律跳过。"""
+    chat = ScriptedChat([
+        AgentTurnResult(ok=True, content="", tool_calls=[
+            tool_call("c1", "query_database"), tool_call("c2", "query_database")]),
+        AgentTurnResult(ok=True, content="不应到达"),
+    ])
+    flip = {"off": False}
+
+    def guard() -> bool:
+        return not flip["off"]
+
+    executed: list[str] = []
+
+    def executor(name: str, arguments: str, call_id: str = "") -> str:
+        executed.append(call_id)
+        if call_id == "c1":
+            flip["off"] = True  # 首个工具提交后身份失效
+        return "{}"
+
+    state = run_loop(chat, executors={"query_database": executor}, guard=guard)
+
+    assert state["stop_reason"] == STOP_ACTOR_UNAVAILABLE
+    assert executed == ["c1"]  # c1 已提交保留；c2 未执行
+    assert len(chat.seen_batches) == 1
+    # c1 的结果回填保留；c2 没有 ToolMessage（运行随即终态，不再续跑）
+    tool_messages = [m for m in state["messages"] if m["role"] == "tool"]
+    assert [m["tool_call_id"] for m in tool_messages] == ["c1"]
+
+
+def test_identity_guard_blocks_next_model_round_before_request():
+    """工具全部执行完毕后身份失效：下一轮模型请求前关闭。"""
+    chat = ScriptedChat([
+        AgentTurnResult(ok=True, content="", tool_calls=[tool_call("c1", "query_database")]),
+        AgentTurnResult(ok=True, content="不应到达"),
+    ])
+    flip = {"off": False}
+
+    def guard() -> bool:
+        return not flip["off"]
+
+    executed: list[str] = []
+
+    def executor(name: str, arguments: str, call_id: str = "") -> str:
+        executed.append(call_id)
+        flip["off"] = True  # 工具执行后、下一轮模型请求前身份失效
+        return "{}"
+
+    state = run_loop(chat, executors={"query_database": executor}, guard=guard)
+
+    assert state["stop_reason"] == STOP_ACTOR_UNAVAILABLE
+    assert executed == ["c1"]      # 工具正常执行（身份当时有效）
+    assert len(chat.seen_batches) == 1  # 第二轮模型请求被关闭
+
+
+def test_no_identity_guard_keeps_legacy_behavior():
+    """不传 guard 的调用方（既有测试/直连构建）行为不变。"""
+    chat = ScriptedChat([
+        AgentTurnResult(ok=True, content="", tool_calls=[tool_call("c1", "query_database")]),
+        AgentTurnResult(ok=True, content="完成。"),
+    ])
+    state = run_loop(chat, executors={"query_database": lambda n, a, c="": "{}"})
+    assert state["stop_reason"] == STOP_COMPLETED
+    assert state["final_answer"] == "完成。"

@@ -141,13 +141,24 @@ def list_versions(session: Session, skill_id: str) -> list[models.RepositoryVers
 
 def set_recommended_version(session: Session, *, skill_id: str,
                             version_id: str) -> models.RepositorySkill:
-    """推荐版本指针：版本必须属于该技能且已发布。"""
+    """推荐版本指针：版本必须属于该技能且已发布。
+
+    P18/F1：复扫命中凭据类发现的版本不可设为推荐——推荐是拉新安装的
+    入口，命中版本必须先处理（换版本上传或废弃）。
+    """
+    from app.modules.repository import screening
+
     skill = get_skill(session, skill_id)
     version = get_version(session, version_id)
     if version.repository_skill_id != skill.id:
         raise RepositoryVersionRejected("推荐版本不属于该共享技能")
     if version.status != "published":
         raise RepositoryVersionRejected("只能推荐已发布的版本")
+    blocked = screening.credential_findings(
+        json.loads(version.scan_flags) if version.scan_flags else [])
+    if blocked:
+        raise RepositoryVersionRejected(
+            f"版本命中疑似凭据检查（{len(blocked)} 处），不可设为推荐")
     skill.recommended_version_id = version.id
     session.flush()
     return skill
@@ -177,6 +188,17 @@ def set_version_status(
             + ("（已发布内容不原地覆盖，修改请上传新版本）"
                if version.status == "published" else
                "（已废弃版本为终态）" if version.status == "deprecated" else ""))
+    if to_status == "published":
+        # P18/F1：复扫命中的凭据类发现阻断发布——待验证版本先处理命中
+        # （换文件上传新版本）再谈发布；业务数据类标记仍走人工复核。
+        from app.modules.repository import screening
+
+        blocked = screening.credential_findings(
+            json.loads(version.scan_flags) if version.scan_flags else [])
+        if blocked:
+            paths = "、".join(sorted({f.get("path", "?") for f in blocked})[:3])
+            raise RepositoryVersionRejected(
+                f"版本命中疑似凭据检查（{len(blocked)} 处，如 {paths}），不得发布")
     if to_status == "draft" and not (note and note.strip()):
         raise RepositoryVersionRejected("验证不通过退回草稿必须记录原因")
     if to_status == "deprecated":

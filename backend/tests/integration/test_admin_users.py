@@ -11,6 +11,7 @@ from sqlalchemy import delete, select
 from app.infrastructure.db import get_session_factory
 from app.main import create_app
 from app.modules.identity import models, service, sessions
+from tests.fixtures import settle_password
 
 
 def _cleanup(session, prefix: str) -> None:
@@ -38,6 +39,7 @@ def env():
         session, actor_role=models.ROLE_ADMIN, username=f"{prefix}-root",
         password="root-pass-123456", role=models.ROLE_ADMIN,
     )
+    settle_password(session, [admin.id])  # 建模已改密的管理员登录态
     token = sessions.login(
         session, username=admin.username, password="root-pass-123456",
         purpose=models.SESSION_PURPOSE_ADMIN,
@@ -117,7 +119,13 @@ def test_reset_password_revokes_sessions(env):
         "username": f"{prefix}-carol", "password": initial, "purpose": "user",
     }).json()
     client.cookies.clear()  # 纯 Bearer 形态：避免用户端 Cookie 触发 CSRF 来源检查
-    me = client.get("/api/user/me", headers={"Authorization": f"Bearer {login['token']}"})
+    carol_headers = {"Authorization": f"Bearer {login['token']}"}
+    # P26/F1：首登会话待改密，业务接口被拒；先完成改密建模「使用中」账号
+    changed = client.post("/api/auth/password", headers=carol_headers, json={
+        "old_password": initial, "new_password": "carol-own-pw-12345678",
+    })
+    assert changed.status_code == 200, changed.text
+    me = client.get("/api/user/me", headers=carol_headers)
     assert me.status_code == 200
 
     reset = client.post(f"/api/admin/users/{uid}/reset-password", headers=headers, json={})
@@ -125,7 +133,7 @@ def test_reset_password_revokes_sessions(env):
     new_pw = reset.json()["initial_password"]
     assert new_pw and new_pw != initial
 
-    old = client.get("/api/user/me", headers={"Authorization": f"Bearer {login['token']}"})
+    old = client.get("/api/user/me", headers=carol_headers)
     assert old.status_code == 401 and old.json()["error"]["detail"] == "session_revoked"
     relogin = client.post("/api/auth/login", json={
         "username": f"{prefix}-carol", "password": new_pw, "purpose": "user",

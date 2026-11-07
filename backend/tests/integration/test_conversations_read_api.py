@@ -36,6 +36,7 @@ from app.modules.models import provider_service as svc
 from app.modules.models.model_entry import ToolCallAggregated
 from app.modules.runtime_models import Run, RunEvent, UserQuestion
 from app.modules.worker import run_worker_once
+from tests.fixtures import settle_password
 
 PASSWORD = "t-P504-pw-abcdef-123456"
 TEMPLATE_IDS = (
@@ -72,6 +73,7 @@ def env(monkeypatch):
     svc.set_selection(session, provider_revision_id=revision.id, price_revision_id=price.id)
     session.commit()
 
+    settle_password(session, [user.id, other.id])  # 建模已改密的正常登录态
     user_token = sessions.login(
         session, username=f"{prefix}-user", password=PASSWORD,
         purpose=identity_models.SESSION_PURPOSE_USER).token

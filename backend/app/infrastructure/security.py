@@ -121,7 +121,13 @@ def _referer_origin(request: Request) -> str | None:
 
 
 def _authenticate_request(request: Request, purpose: str) -> models.User:
-    """按指定用途认证：优先该用途 Cookie，其次 Bearer（用途由 authenticate 强制）。"""
+    """按指定用途认证：优先该用途 Cookie，其次 Bearer（用途由 authenticate 强制）。
+
+    待改密会话（must_reset_password，问题 26/F1）在此统一拒绝：用户端与管理台
+    的全部业务读写只凭有效会话不得放行，否则首登改密只剩前端路由限制。
+    /auth/*（me/password/logout）直接用 sessions.authenticate，不经本守卫，
+    保留必要身份信息、改密与退出三条通道；改密后本检查自然恢复放行。
+    """
     token = read_session_token(request, purpose)
     if not token:
         auth = request.headers.get("Authorization")
@@ -133,6 +139,10 @@ def _authenticate_request(request: Request, purpose: str) -> models.User:
         raise UnauthorizedError("缺少会话凭据", detail="session_invalid")
     with session_scope() as db:
         user = sessions.authenticate(db, token=token, purpose=purpose)
+        if user.must_reset_password:
+            raise PermissionDeniedError(
+                "待改密会话仅允许改密与退出", detail="password_reset_required"
+            )
         db.expunge(user)  # 脱离会话，路由层访问属性时不再触达已关闭的会话
         return user
 

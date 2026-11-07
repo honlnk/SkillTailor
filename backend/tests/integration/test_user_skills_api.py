@@ -22,6 +22,7 @@ from sqlalchemy import delete, func, select
 from app.infrastructure.db import get_session_factory
 from app.main import create_app
 from app.modules.identity import models as identity_models
+from tests.fixtures import settle_password
 from app.modules.identity import service as identity_service, sessions
 from app.modules.jobs_models import Job, TaskNotification
 from app.modules.runtime_models import Run, RunEvent, RunStep, UserQuestion
@@ -79,6 +80,7 @@ def env():
         session, owner_user_id=user.id, name="订单存在性查询", files=_files())
     session.commit()
 
+    settle_password(session, [user.id, other.id])  # 建模已改密的正常登录态
     user_token = sessions.login(
         session, username=f"{prefix}-user", password=PASSWORD,
         purpose=identity_models.SESSION_PURPOSE_USER).token

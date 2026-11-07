@@ -137,6 +137,8 @@ def _browse_version_payload(version: models.RepositoryVersion,
         "file_count": version.file_count,
         "total_bytes": version.total_bytes,
         "uploaded_by_name": names.get(version.uploaded_by),
+        # P18/F1：凭据类命中标记（前端据此提示风险；命中版本停止新安装）
+        "credential_blocked": _credential_blocked(version),
         "created_at": version.created_at.isoformat(),
     }
 
@@ -336,6 +338,35 @@ def _active_installations(session: Session, *, user_id: str,
     return active
 
 
+def _credential_blocked(version) -> bool:
+    """版本是否命中凭据类筛查（P18/F1：停止新安装/升级）。"""
+    flags = json.loads(version.scan_flags) if version.scan_flags else []
+    return bool(screening.credential_findings(flags))
+
+
+def annotate_credential_risk(session: Session, entries: list[dict]) -> list[dict]:
+    """给技能清单条目补 repository_credential_risk（P18/F1）。
+
+    已安装副本不删除、不静默改写，只向用户暴露来源版本命中筛查的风险。
+    放在 repository 侧供 API 层组合调用——skills 模块保持与仓库解耦
+    （结构性保证：保存/执行路径没有 repository 依赖）。
+    """
+    source_ids = {e["source_repository_version_id"] for e in entries
+                  if e.get("source_repository_version_id")}
+    blocked_sources: set[str] = set()
+    if source_ids:
+        for version in session.execute(
+            select(models.RepositoryVersion)
+            .where(models.RepositoryVersion.id.in_(source_ids))
+        ).scalars():
+            if _credential_blocked(version):
+                blocked_sources.add(version.id)
+    for entry in entries:
+        entry["repository_credential_risk"] = (
+            entry.get("source_repository_version_id") in blocked_sources)
+    return entries
+
+
 def install_version(session: Session, *, actor_user_id: str,
                     version_id: str) -> dict:
     """安装已发布版本为个人副本（P08-08）：
@@ -346,12 +377,17 @@ def install_version(session: Session, *, actor_user_id: str,
     - 安装事实行固定版本与哈希；升级语义在 P08-09（存在其它版本安装时
       指引走升级，不静默替换）；
     - 安装不增加业务权限：只创建个人技能，不动用户授权（数据访问仍按
-      运行时授权复查）。
+      运行时授权复查）；
+    - P18/F1：复扫命中凭据类发现的版本停止新安装（既有副本保留并提示
+      风险，见 skills 清单的 repository_credential_risk）。
     """
     version = storage.get_version(session, version_id)
     skill = storage.get_skill(session, version.repository_skill_id)
     if version.status != "published":
         raise InstallRejected("只能安装已发布版本")
+    if _credential_blocked(version):
+        raise InstallRejected(
+            "该版本命中疑似凭据检查，已停止新安装（详见版本筛查标记）")
     active = _active_installations(
         session, user_id=actor_user_id, repository_skill_id=skill.id)
     if any(i.repository_version_id == version.id for i in active):
@@ -418,6 +454,9 @@ def upgrade_version(session: Session, *, actor_user_id: str,
     skill = storage.get_skill(session, version.repository_skill_id)
     if version.status != "published":
         raise UpgradeRejected("只能升级到已发布版本（废弃版本不可安装）")
+    if _credential_blocked(version):  # P18/F1：与安装同口径停止升级
+        raise UpgradeRejected(
+            "目标版本命中疑似凭据检查，已停止升级（详见版本筛查标记）")
     active = _active_installations(
         session, user_id=actor_user_id, repository_skill_id=skill.id)
     if not active:
@@ -509,6 +548,8 @@ def _version_payload(version: models.RepositoryVersion,
         "uploaded_by_name": names.get(version.uploaded_by),
         "scan_flags": (json.loads(version.scan_flags)
                        if version.scan_flags else []),
+        # P18/F1：凭据类命中标记（前端据此提示风险/阻断入口）
+        "credential_blocked": _credential_blocked(version),
         "created_at": version.created_at.isoformat(),
     }
 

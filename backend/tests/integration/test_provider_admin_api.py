@@ -17,6 +17,7 @@ from app.infrastructure.db import get_session_factory
 from app.main import create_app
 from app.modules.identity import models as identity_models
 from app.modules.identity import models, service, sessions
+from tests.fixtures import settle_password
 from app.modules.models import provider_models as pmodels
 
 TEMPLATE_IDS = (
@@ -61,6 +62,7 @@ def env():
         session, actor_role=identity_models.ROLE_ADMIN, username=f"{prefix}-root",
         password="root-pass-123456", role=identity_models.ROLE_ADMIN,
     )
+    settle_password(session, [admin.id])  # 建模已改密的管理员登录态
     token = sessions.login(
         session, username=admin.username, password="root-pass-123456",
         purpose=identity_models.SESSION_PURPOSE_ADMIN,

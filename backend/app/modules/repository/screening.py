@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 
@@ -33,9 +34,11 @@ CREDENTIAL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("模型服务 Key", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")),
     ("代码托管令牌", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b")),
     ("团队令牌", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
+    # 键与冒号间的可选引号覆盖标准 JSON/带引号 YAML 键（"password": …）；
+    # 结构化扫描负责完整 JSON，这里保证残缺文本同样兜得住
     ("密码类赋值", re.compile(
         r"(?i)\b(?:password|passwd|secret|api_key|apikey|access_token|"
-        r"client_secret)\b\s*[:=]\s*[\"']?[^\s\"']{12,}")),
+        r"client_secret)\b[\"']?\s*[:=]\s*[\"']?[^\s\"']{12,}")),
     ("Bearer 凭据", re.compile(
         r"(?i)\bAuthorization\b\s*[:=]?\s*Bearer\s+[A-Za-z0-9._~+/-]{16,}")),
     ("JWT", re.compile(
@@ -67,7 +70,12 @@ def mask(text: str) -> str:
 
 
 def scan_credentials(files: dict[str, str]) -> list[Finding]:
-    """全文件扫描凭据形态；命中即返回（调用方阻断上传）。"""
+    """全文件扫描凭据形态；命中即返回（调用方阻断上传）。
+
+    两层互补：赋值型正则覆盖非 JSON 文本；结构化 JSON 键值扫描覆盖
+    标准 JSON——键名带引号时（`"password":`）键与冒号间多一个引号，
+    赋值型正则整体失配，必须经 json.loads 解析后按键名识别（P18/F1）。
+    """
     findings: list[Finding] = []
     for path in sorted(files):
         content = files[path]
@@ -75,6 +83,46 @@ def scan_credentials(files: dict[str, str]) -> list[Finding]:
             for match in pattern.finditer(content):
                 findings.append(Finding(
                     path=path, kind=kind, excerpt=mask(match.group(0))))
+    findings.extend(scan_json_key_credentials(files))
+    return findings
+
+
+# 标准 JSON 敏感键（与赋值型正则同集）；键名经 json.loads 归一，
+# \u 转义、大小写变体都落在同一集合上
+JSON_SENSITIVE_KEYS = frozenset({
+    "password", "passwd", "secret", "api_key", "apikey",
+    "access_token", "client_secret",
+})
+_JSON_MIN_VALUE_LEN = 12  # 与赋值型扫描同阈值：短示例值不视为凭据
+
+
+def scan_json_key_credentials(files: dict[str, str]) -> list[Finding]:
+    """解析每份可解析为 JSON 的文件，递归识别嵌套对象/数组中的敏感键及值。
+
+    解析失败（非 JSON/残缺）不视为错误——该文件继续由全文本正则兜底。
+    命中只记录路径、类型（含键名）与掩码值，不复制完整敏感文本。
+    """
+    findings: list[Finding] = []
+    for path in sorted(files):
+        try:
+            data = json.loads(files[path])
+        except (ValueError, TypeError):
+            continue
+        stack = [data]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if isinstance(key, str) and key.lower() in JSON_SENSITIVE_KEYS:
+                        text = value if isinstance(value, str) else json.dumps(
+                            value, ensure_ascii=False)
+                        if len(text.strip()) >= _JSON_MIN_VALUE_LEN:
+                            findings.append(Finding(
+                                path=path, kind=f"JSON 敏感键（{key}）",
+                                excerpt=mask(text)))
+                    stack.append(value)
+            elif isinstance(node, list):
+                stack.extend(node)
     return findings
 
 
@@ -114,6 +162,26 @@ def scan_business_data(files: dict[str, str]) -> list[Finding]:
 def findings_payload(findings: list[Finding]) -> list[dict]:
     return [{"path": f.path, "kind": f.kind, "excerpt": f.excerpt}
             for f in findings]
+
+
+# 凭据类发现的 kind 全集（赋值型正则名 + JSON 敏感键前缀）。业务数据类发现
+# （手机号/邮箱/疑似客户名单等）保持 P08-03 人工复核语义，不参与阻断。
+_BLOCKING_KINDS = frozenset(kind for kind, _ in CREDENTIAL_PATTERNS)
+_JSON_KEY_KIND_PREFIX = "JSON 敏感键"
+
+
+def is_credential_finding(finding: dict) -> bool:
+    """scan_flags 里的一条发现是否凭据类（阻断发布/安装/推荐，P18/F1）。
+
+    JSON 键值发现的 kind 是 f"JSON 敏感键（{key}）"，按键前缀识别。
+    """
+    kind = str(finding.get("kind") or "")
+    return kind in _BLOCKING_KINDS or kind.startswith(_JSON_KEY_KIND_PREFIX)
+
+
+def credential_findings(scan_flags: list[dict] | None) -> list[dict]:
+    """版本 scan_flags 中的凭据类发现（复扫命中 → 门禁生效）。"""
+    return [f for f in (scan_flags or []) if is_credential_finding(f)]
 
 
 def screen_upload_files(files: dict[str, str]) -> list[Finding]:

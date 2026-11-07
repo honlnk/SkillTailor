@@ -38,6 +38,9 @@ class ActorScope:
     unrestricted: bool = False
     description: str = ""
     registered: bool = False  # 仅 get_actor_scope/unrestricted 工厂产出 True
+    # 授权版本（users.authorization_version）：客户范围/状态变化即递增；
+    # 执行上下文与订单白名单缓存都按它隔离（P21/F1）
+    authorization_version: int = 1
     # order_id 白名单缓存（None = 尚未推导；推导失败不缓存）
     order_ids: frozenset[int] | None = field(default=None, repr=False)
 
@@ -66,7 +69,8 @@ def get_actor_scope(user_id: str) -> ActorScope | None:
 
     with session_scope() as db:
         row = db.execute(
-            select(identity.User.username, identity.User.role, identity.User.status)
+            select(identity.User.username, identity.User.role,
+                   identity.User.status, identity.User.authorization_version)
             .where(identity.User.id == user_id)
         ).first()
         if row is None or row.status != identity.STATUS_ACTIVE:
@@ -78,6 +82,7 @@ def get_actor_scope(user_id: str) -> ActorScope | None:
                 unrestricted=True,
                 description=f"管理员 {row.username}",
                 registered=True,
+                authorization_version=row.authorization_version,
             )
         customers = frozenset(
             db.execute(
@@ -92,6 +97,7 @@ def get_actor_scope(user_id: str) -> ActorScope | None:
             customer_ids=customers,
             description=f"{row.username}: {len(customers)} 个授权客户",
             registered=True,
+            authorization_version=row.authorization_version,
         )
 
 
@@ -142,13 +148,13 @@ async def actor_conditions(
         return []
     if resource.name == "order_details":
         if actor.order_ids is None:
-            cached = _ORDER_IDS_CACHE.get(actor.user)
+            cached = _ORDER_IDS_CACHE.get(_order_cache_key(actor))
             if cached is not None:
                 actor.order_ids = cached
             elif fetch_order_ids is not None:
                 ids = await fetch_order_ids(actor)
                 actor.order_ids = ids
-                _ORDER_IDS_CACHE[actor.user] = ids
+                _store_order_ids(actor, ids)
             else:
                 await ensure_order_ids(actor)
         return [_in_condition("order_id", actor.order_ids)]
@@ -171,21 +177,38 @@ async def _derive_order_ids(actor: ActorScope) -> frozenset[int]:
     return frozenset(int(row["id"]) for row in result.data)
 
 
-# 进程内缓存：按用户 id 缓存推导出的订单白名单；客户范围被替换/账号停用时必须失效
-_ORDER_IDS_CACHE: dict[str, frozenset[int]] = {}
+# 进程内缓存：键 =（用户, 授权版本, 当前客户范围），值 = 推导出的订单白名单。
+# 不能仅按用户标识命中——改权只清当前进程，独立 Worker 会沿用旧范围（P21）。
+# 版本随身份表同事务递增：任何进程改权后重新解析即拿到新键、重新推导；
+# 同一用户仅保留最新版本的缓存项，字典不随历史版本增长。
+# 本进程失效调用（invalidate_actor_cache）只是内存优化，不承担跨进程正确性。
+_ORDER_IDS_CACHE: dict[tuple[str, int, frozenset[int]], frozenset[int]] = {}
+
+
+def _order_cache_key(actor: ActorScope) -> tuple[str, int, frozenset[int]]:
+    return (actor.user, actor.authorization_version, actor.customer_ids)
+
+
+def _store_order_ids(actor: ActorScope, ids: frozenset[int]) -> None:
+    key = _order_cache_key(actor)
+    for stale in [k for k in _ORDER_IDS_CACHE
+                  if k[0] == actor.user and k != key]:
+        _ORDER_IDS_CACHE.pop(stale, None)
+    _ORDER_IDS_CACHE[key] = ids
 
 
 async def ensure_order_ids(actor: ActorScope) -> frozenset[int]:
-    cached = _ORDER_IDS_CACHE.get(actor.user)
+    cached = _ORDER_IDS_CACHE.get(_order_cache_key(actor))
     if cached is not None:
         actor.order_ids = cached
         return cached
     if actor.order_ids is None:
         actor.order_ids = await _derive_order_ids(actor)
-    _ORDER_IDS_CACHE[actor.user] = actor.order_ids
+    _store_order_ids(actor, actor.order_ids)
     return actor.order_ids
 
 
 def invalidate_actor_cache(user_id: str) -> None:
-    """客户范围替换/账号状态变化后清除该用户的订单白名单缓存。"""
-    _ORDER_IDS_CACHE.pop(user_id, None)
+    """客户范围替换/账号状态变化后清除该用户本进程的订单白名单缓存。"""
+    for key in [k for k in _ORDER_IDS_CACHE if k[0] == user_id]:
+        _ORDER_IDS_CACHE.pop(key, None)

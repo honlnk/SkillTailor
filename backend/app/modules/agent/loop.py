@@ -38,6 +38,7 @@ STOP_TOOL_LIMIT = "tool_limit"
 STOP_TIME_LIMIT = "time_limit"
 STOP_CANCELLED = "cancelled"
 STOP_MODEL_ERROR = "model_error"
+STOP_ACTOR_UNAVAILABLE = "actor_unavailable"  # P27/F1：身份不可解析的关闭式失败
 
 TOOL_LIMIT_CONTENT = json.dumps({"error": "tool_limit_exceeded"}, ensure_ascii=False)
 UNKNOWN_TOOL_CODE = "unknown_tool"
@@ -78,6 +79,10 @@ class AgentTurnResult:
 AgentChat = Callable[[list[dict]], AgentTurnResult]
 ToolExecutor = Callable[[str, str, str], str]
 CancelCheck = Callable[[], bool]
+# 身份复查（P27/F1）：True=身份仍可解析；False=关闭式失败。复查点：每轮模型
+# 请求前、模型返回进入工具前、每个工具调用前——图构建时冻结的 ActorScope
+# 不再是执行期事实源，停用/收回授权的延迟最长为一个节点边界。
+IdentityGuard = Callable[[], bool]
 
 
 class AgentState(TypedDict, total=False):
@@ -94,6 +99,7 @@ def _agent_node(
     chat: AgentChat,
     limits: AgentLimits,
     cancel_check: CancelCheck | None,
+    identity_guard: IdentityGuard | None = None,
 ) -> Callable[[AgentState], AgentState]:
     def node(state: AgentState) -> AgentState:
         updates: AgentState = {}
@@ -110,6 +116,9 @@ def _agent_node(
             return updates
         if rounds >= limits.max_model_rounds:
             updates["stop_reason"] = STOP_ROUND_LIMIT
+            return updates
+        if identity_guard is not None and not identity_guard():  # P27/F1
+            updates["stop_reason"] = STOP_ACTOR_UNAVAILABLE
             return updates
 
         result = chat(list(state.get("messages") or []))
@@ -146,11 +155,17 @@ def _tools_node(
     executors: dict[str, ToolExecutor],
     limits: AgentLimits,
     cancel_check: CancelCheck | None,
+    identity_guard: IdentityGuard | None = None,
 ) -> Callable[[AgentState], AgentState]:
     def node(state: AgentState) -> AgentState:
         updates: AgentState = {}
         if cancel_check is not None and cancel_check():
             updates["stop_reason"] = STOP_CANCELLED
+            return updates
+        # P27/F1：模型返回后、进入任何工具前重解析——在途请求期间的停用/收回
+        # 在此收敛：在途轮的用量已由计量 chat 如实记录，工具一律不再执行。
+        if identity_guard is not None and not identity_guard():
+            updates["stop_reason"] = STOP_ACTOR_UNAVAILABLE
             return updates
         messages = list(state.get("messages") or [])
         last = messages[-1] if messages else {}
@@ -166,7 +181,14 @@ def _tools_node(
             ]
             return updates
 
+        executed_here = 0
         for call in calls:
+            if identity_guard is not None and not identity_guard():  # 每个工具调用前（P27/F1）
+                # 已提交动作保留记录；未执行的调用一律跳过（不伪造回滚/结果）
+                updates["messages"] = messages
+                updates["tool_calls_made"] = made + executed_here
+                updates["stop_reason"] = STOP_ACTOR_UNAVAILABLE
+                return updates
             fn = call.get("function") or {}
             name = fn.get("name") or ""
             arguments = fn.get("arguments") or ""
@@ -184,6 +206,7 @@ def _tools_node(
                         {"error": TOOL_FAILED_CODE, "detail": str(exc)}, ensure_ascii=False)
             messages.append({"role": "tool", "tool_call_id": call["id"],
                              "content": content})
+            executed_here += 1
         updates["messages"] = messages
         updates["tool_calls_made"] = made + len(calls)
         return updates
@@ -209,14 +232,21 @@ def build_agent_graph(
     tool_executors: dict[str, ToolExecutor] | None = None,
     limits: AgentLimits | None = None,
     cancel_check: CancelCheck | None = None,
+    identity_guard: IdentityGuard | None = None,
     saver=None,
 ):
-    """构建并编译 agent 循环图。saver 传入 checkpoint 时支持中断/恢复（P05-03）。"""
+    """构建并编译 agent 循环图。saver 传入 checkpoint 时支持中断/恢复（P05-03）。
+
+    identity_guard（P27/F1）不传时无身份复查（兼容直连构建与既有测试）；
+    生产路径由 agent_runner 注入 get_actor_scope 复查。
+    """
     effective_limits = limits or AgentLimits()
     graph = StateGraph(AgentState)
-    graph.add_node(AGENT_NODE, _agent_node(chat, effective_limits, cancel_check))
+    graph.add_node(AGENT_NODE, _agent_node(
+        chat, effective_limits, cancel_check, identity_guard))
     graph.add_node(
-        TOOLS_NODE, _tools_node(tool_executors or {}, effective_limits, cancel_check))
+        TOOLS_NODE, _tools_node(
+            tool_executors or {}, effective_limits, cancel_check, identity_guard))
     graph.add_edge(START, AGENT_NODE)
     graph.add_conditional_edges(
         AGENT_NODE, _route_after_agent, {"tools": TOOLS_NODE, "end": END})

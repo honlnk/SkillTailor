@@ -28,6 +28,7 @@ from app.modules.repository import models, service, storage
 from app.modules.runtime_models import Run, RunEvent, RunStep, UserQuestion
 from app.modules.skills import storage as skill_storage
 from app.modules.skills import models as skill_models
+from tests.fixtures import settle_password
 
 PASSWORD = "t-P809-pw-abcdef-123456"
 
@@ -78,6 +79,8 @@ def env():
     stranger, _ = identity_service.create_user(
         session, actor_role="admin", username=f"{prefix}-stranger",
         password=PASSWORD, display_name="P08-09 陌生人")
+
+    settle_password(session, [author.id, installer.id, stranger.id])  # 建模已改密
 
     # v1/v2 已发布（升级与来回切换），v3 待验证（守卫）
     personal, rev1 = skill_storage.create_skill(

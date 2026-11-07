@@ -119,6 +119,22 @@ def create_user(
     return user, generated
 
 
+def _bump_authorization_version(session: Session, user_id: str) -> None:
+    """同一事务内递增授权版本（P21/F1）。
+
+    客户范围与账号状态变化必须调用；角色当前仅创建时设定，若未来引入
+    角色变更路径同样必须调用——订单白名单缓存按版本隔离，漏调即跨进程
+    沿用旧范围。
+    """
+    from sqlalchemy import update
+
+    session.execute(
+        update(models.User)
+        .where(models.User.id == user_id)
+        .values(authorization_version=models.User.authorization_version + 1)
+    )
+
+
 def replace_customer_scope(
     session: Session, *, user_id: str, customer_ids: tuple[int, ...] | list[int]
 ) -> list[int]:
@@ -129,6 +145,10 @@ def replace_customer_scope(
     from app.modules.tools.authorization import invalidate_actor_cache
 
     ids = sorted({int(c) for c in customer_ids})
+    previous = set(session.execute(
+        select(models.UserCustomerScope.customer_id)
+        .where(models.UserCustomerScope.user_id == user_id)
+    ).scalars())
     session.execute(
         delete(models.UserCustomerScope).where(models.UserCustomerScope.user_id == user_id)
     )
@@ -137,7 +157,11 @@ def replace_customer_scope(
             models.UserCustomerScope(id=uuid.uuid4().hex, user_id=user_id, customer_id=cid)
         )
     session.flush()
-    invalidate_actor_cache(user_id)
+    if previous and previous != set(ids):
+        # 同一事务递增，跨进程由版本号收敛。首次授予（∅→非空）与同集幂等
+        # 重放不递增：授权状态未变化，且空范围从未产生可缓存的执行上下文。
+        _bump_authorization_version(session, user_id)
+    invalidate_actor_cache(user_id)  # 本进程内存优化；跨进程由版本号收敛
     return ids
 
 
@@ -196,6 +220,7 @@ def set_user_status(
             .where(models.User.id == target_user_id)
             .values(status=status)
         )
+        _bump_authorization_version(session, target_user_id)
         if status == models.STATUS_DISABLED:
             # revoke_user_sessions 内部提交：状态翻转与会话撤销同一原子事务
             revoked = identity_sessions.revoke_user_sessions(

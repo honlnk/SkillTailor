@@ -311,6 +311,16 @@ def _build_app(saver, *, run: Run, actor: ActorScope):
     chat = chat_factory(actor=actor, run=run, tools=tools)
     # P07-02 制作循环上限：同一段执行内 validate 与 create/save_draft 共用守卫
     guard = SkillAuthoringGuard()
+
+    def identity_guard() -> bool:
+        """P27/F1 执行期身份复查：闭包里的 actor 不是事实源，按用户 id 重解析。
+
+        每轮模型请求前、模型返回进入工具前、每个工具调用前调用；停用/收回
+        授权的失效延迟最长为一个节点边界。不可解析 → False → 图关闭式失败
+        （stop_reason=actor_unavailable，在途轮用量已由计量 chat 如实记录）。
+        """
+        return get_actor_scope(run.owner_user_id) is not None
+
     return build_agent_graph(
         chat=chat,
         tool_executors={
@@ -334,6 +344,7 @@ def _build_app(saver, *, run: Run, actor: ActorScope):
         },
         saver=saver,
         cancel_check=lambda: _cancel_requested(run.id),  # P05-07 节点边界
+        identity_guard=identity_guard,  # P27/F1 节点边界身份复查
     )
 
 

@@ -29,6 +29,7 @@ from app.modules.identity import service as identity_service, sessions
 from app.modules.repository import models, service, storage
 from app.modules.skills import storage as skill_storage
 from app.modules.skills import models as skill_models
+from tests.fixtures import settle_password
 
 PASSWORD = "t-P808-pw-abcdef-123456"
 
@@ -74,6 +75,8 @@ def env():
     installer, _ = identity_service.create_user(
         session, actor_role="admin", username=f"{prefix}-installer",
         password=PASSWORD, display_name="P08-08 安装者")
+
+    settle_password(session, [author.id, installer.id])  # 建模已改密
 
     # 作者：v1 发布、v2 待验证
     repo_name = f"安装目标技能-{uuid.uuid4().hex[:6]}"  # 共享名全局唯一

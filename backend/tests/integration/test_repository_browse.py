@@ -25,6 +25,7 @@ from app.modules.identity import service as identity_service, sessions
 from app.modules.repository import models, service, storage
 from app.modules.skills import storage as skill_storage
 from app.modules.skills import models as skill_models
+from tests.fixtures import settle_password
 
 PASSWORD = "t-P807-pw-abcdef-123456"
 
@@ -107,6 +108,7 @@ def env():
         name=f"南海运费估算-{uuid.uuid4().hex[:6]}")
     session.commit()
 
+    settle_password(session, [author.id, stranger.id])  # 建模已改密
     author_token = sessions.login(
         session, username=f"{prefix}-author", password=PASSWORD,
         purpose=identity_models.SESSION_PURPOSE_USER).token
