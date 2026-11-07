@@ -1,0 +1,167 @@
+# 当前代码审查与历史问题复核
+
+审查日期：2026-11-06（America/Los_Angeles）。交付时代码基线：`main@648ff01`；审查起点为 `648ff01`。期间提交历史变化，但两者文件树均为 `0fa76417a4d7650b345a593355deb8c5363ceaeb`，`git diff 648ff01 HEAD` 为空，以下代码结论及验证结果适用于交付时基线。完整提交见 [验证摘要](review-evidence/2026-11-06/validation-summary.json)。
+
+本轮对照当前代码逐项复核原自动任务的 20 项问题，并扩展审查认证与授权、对话和技能运行、仓库、计费、前端及 CI 链路。**历史问题 17 项仍存在，3 项已修复；另外确认 8 项问题，续编号为 21—28。** 本轮仅更新审查文档和复现材料，未修复业务代码，自动任务保持暂停。
+
+“仍存在”表示当前代码保留对应缺陷，且有下列代码或定向复现支持。“已修复”针对原问题，不表示整个模块全部通过验收。P1 表示应优先处理的数据、权限或关键流程问题；P2 表示功能、契约或门禁问题。
+
+## 本轮验证及范围
+
+| 检查 | 结果与范围 |
+| --- | --- |
+| 后端既有离线测试 | 7 个明确选取的模块，共 188 passed；包括 Agent 循环、连接协议、数据目录、模型入口、查询转换、计费内核和流程校验 |
+| Python 定向核验 | 24 项断言成立，涉及实际函数、真实 LangGraph 内存 checkpoint、事务边界模型、HTTP 请求模型及真实 FastAPI 路由；包含已修项和缺陷复现 |
+| 前端定向核验 | 3 组：实际 QuestionForm 编译并进行 Vue 服务端渲染、实际费用格式化函数、实际断点函数的七档输入 |
+| 前端类型检查 | `npm run typecheck`，4 个 workspace 通过 |
+| 前端构建 | `npm run build`，user-web 和 admin-web 通过 |
+| 业务代码变更 | 无；仅新增或更新文档与审查证据文件 |
+
+复现进程拦截真实配置加载、环境凭据文件读取和业务网络连接，并替换数据库会话边界；最终记录的被拦截外部访问尝试为零。Windows asyncio 自身唤醒所需的标准库 socketpair 不属于业务网络访问。
+
+本轮未运行现有 MySQL 集成套件、真实模型或 DB2Rest 请求、真实浏览器交互及部署验收。第 17 项全表清理机制仍在，因此未连接现有开发库运行全量 pytest。涉及并发锁和权限数据库的定向复现，其结论限于实际函数配合模拟事务边界，不冒充真实 MySQL 并发或实际越权数据读取。
+
+## 历史 20 项复核结论
+
+表内代码链接指向本轮基线附近位置，证据键对应 [Python 核验结果](review-evidence/2026-11-06/probe-results.json) 或 [前端核验结果](review-evidence/2026-11-06/ui-probe-results.json)。
+
+| 编号 | 当前结论 | 级别 | 当前代码及验证依据 |
+| --- | --- | --- | --- |
+| 1 动作确认缺操作 | 仍存在 | P2 | [QuestionForm.vue](../apps/user-web/src/components/workspace/QuestionForm.vue#L31) 仅识别 choice/selection。实际编译渲染 confirmation 得到 textarea，没有确认或拒绝按钮。证据 `01_confirmation_render` |
+| 2 链式提问无法停止 | 仍存在 | P1 | [service.py](../backend/app/modules/conversations/service.py#L387) 仍以任意历史 answered 问题阻止 waiting_user 取消。实际函数复现 `[open] → cancelled`，`[answered, open] → StopRejected`。证据 `02_chain_stop` |
+| 3 模型和价格快照漂移 | 已修复 | — | [agent_runner.py](../backend/app/modules/conversations/agent_runner.py#L140) 持久保存 model_pinned，默认工厂从快照重建；JSON 往返后旧运行仍 A/price-A，新运行 B。证据 `03_model_pinned_fixed` |
+| 4 矛盾 Token 仍生成金额 | 仍存在 | P2 | [usage_billing](../backend/app/modules/models/usage_billing/__init__.py#L92) 只在输入和输出都存在时校验总和。总数 50、单项 200、另一项缺失时，仍得到 known 0.2，而非整条金额无效。final 仍为空，不能描述成已生成最终账单。证据 `04_token_contradiction` |
+| 5 未知费用显示下界或零 | 仍存在 | P2 | [UsageView.vue](../apps/admin-web/src/views/UsageView.vue#L55) 实际格式化输出“待确定（已知 ≥ 0.2）”；汇总 known=null 输出“待确定（已知 ≥ 0）”。证据 `05_unknown_cost_display` |
+| 6 完成事件并发补写重复 | 仍存在 | P2 | [worker.py](../backend/app/modules/worker.py#L100) 查询缺失后释放会话，再发事件；[records.py](../backend/app/modules/runtime/records.py#L25) 仅保障序号。实际两 Worker 函数在内存事务边界下产生同运行 sequence 1、2 两条 run_finished。证据 `06_concurrent_terminal_reconcile` |
+| 7 查询输出契约不一致 | 仍存在 | P2 | [contracts.py](../backend/app/modules/skills/contracts.py#L71) 仅接受整数，实际 `_build_result` 输出 total_available=null，对正式输出 Schema 校验失败。执行器当前未统一执行输出 Schema 校验，不能把此项扩称所有普通查询立即失败。证据 `07_output_contract` |
+| 8 保存丢失校验原因和提示 | 仍存在 | P2 | [storage.py](../backend/app/modules/skills/storage.py#L173) 只拼接 code/path/node，异常 detail 为空。实际缺失边目标的原因和 fix_hint 未传给保存调用方。证据 `08_save_validation_detail` |
+| 9 发布草稿清掉并发新草稿 | 仍存在 | P1 | [crud.py](../backend/app/modules/skills/crud.py#L86) 无锁读 A 后才获取写锁，并无条件清空草稿；实际 CRUD 函数和存储函数的确定性交错得到“B 已保存、发布 A、最终草稿为空”。证据 `09_concurrent_draft` |
+| 10 可选拒绝分支导致编译失败 | 仍存在 | P1 | [runner.py](../backend/app/modules/skills/runner.py#L714) 无条件索引 on_reject；实际合法省略分支配置校验 issues=0，`build_app` 抛 KeyError。证据 `10_optional_reject_compile` |
+| 11 问答恢复重复创建问题 | 仍存在 | P1 | [runner.py](../backend/app/modules/skills/runner.py#L630) 重放先计算 max+1；真实内存图暂停和恢复后问题数为 2，question(Q1)、question(Q2)、resolved(Q2)，Q1 无对应解决事件。证据 `11_ask_replay` |
+| 12 取消路径跨事务自等待 | 仍存在 | P1 | [runner.py](../backend/app/modules/skills/runner.py#L785) 外层锁 Run 后，调用另建会话更新同一 Run 的 `_persist_path`。实际 SQL 语句和锁边界模型检测到外层未提交时内层写同一行；不是本轮真实 MySQL 超时实测。证据 `12_cancel_self_lock` |
+| 13 写工具重放缺幂等保护 | 仍存在 | P1 | [skill_tools.py](../backend/app/modules/agent/skill_tools.py#L433) 忽略 call_id，[loop.py](../backend/app/modules/agent/loop.py#L169) 重放整批工具。真实内存图 delete→ask→resume 后把原成功删除报成 not_found。新增 `_with_tool_events` 只对事件查重，不复用原业务结果。证据 `13_tool_replay` |
+| 14 草稿事件缺技能 ID | 仍存在 | P2 | [skill_tools.py](../backend/app/modules/agent/skill_tools.py#L390) 的 save_draft 结果仍缺 skill_id，事件生成过滤空值；[chat.ts](../apps/user-web/src/stores/chat.ts#L132) 跳过无 ID 事件。实际执行器保存提交一次，事件仍只有 action/name。证据 `14_draft_event_id` |
+| 15 技能答案进入错误执行器 | 已修复 | — | [service.py](../backend/app/modules/conversations/service.py#L214) 按 kind 分流到技能入口；本轮执行真实分流和 accept_skill_answer，确认 true 文本转布尔，accepted、skill_resume、一次提交。证据 `15_skill_answer_dispatch_fixed` |
+| 16 多余字段提示误报合法字段 | 仍存在 | P2 | [validation.py](../backend/app/modules/runtime/workflow_validation/validation.py#L260) 仍错误使用 validator_value=False 计算字段差集；实际 reason 为“不允许的字段：name, typo”。证据 `16_extra_fields` |
+| 17 测试全表清理 | 仍存在 | P1 | [test_repository_storage.py](../backend/tests/test_repository_storage.py#L82) 和 [test_skills_storage.py](../backend/tests/test_skills_storage.py#L79) 实际夹具在内存 Session 下生成无 WHERE UPDATE/DELETE；数据库入口仍是应用 get_session_factory，没有独立测试库强校验。本轮未执行真实删除。证据 `17_unscoped_fixture_cleanup` |
+| 18 JSON 凭据筛查漏检 | 仍存在 | P1 | [screening.py](../backend/app/modules/repository/screening.py#L36) 正则仍漏带引号键名。合成 password/api_key/aws_secret_access_key JSON 均被接受，无引号赋值对照均命中。未使用真实密钥或上传。证据 `18_json_credentials` |
+| 19 模型布尔冒充共享确认 | 仍存在 | P1 | [repository_tools.py](../backend/app/modules/agent/repository_tools.py#L305) 和 [repository/service.py](../backend/app/modules/repository/service.py#L70) 只校验布尔，没有绑定运行及修订的用户确认凭据。实际执行器和服务在无用户确认记录输入下创建 pending 版本，一次提交。证据 `19_share_confirmation` |
+| 20 窄屏裁切和溢出 | 已修复原实现缺口 | — | [viewport.ts](../packages/ui/src/viewport.ts#L39)、[ChatView.vue](../apps/user-web/src/views/ChatView.vue#L159) 和 [AdminShell.vue](../apps/admin-web/src/components/AdminShell.vue#L214) 已落地断点、抽屉、覆盖视图及表格局部滚动。本轮七档断点函数与双应用构建通过；真实页面尺寸和交互沿用 P10-06 开发验收记录，未本轮独立复跑。证据 `20_breakpoint_function` |
+
+## 本轮新增问题
+
+### 问题 21 改权后独立进程仍使用旧订单白名单
+
+**P1，仍存在。** [authorization.py](../backend/app/modules/tools/authorization.py#L145) 按用户 ID 从进程内 `_ORDER_IDS_CACHE` 读取订单集合，不包含当前客户范围或授权版本。[identity/service.py](../backend/app/modules/identity/service.py#L140) 改权时只清当前 API 进程的字典；独立 Worker 或其他 API 进程没有失效通知，也没有 TTL。
+
+触发场景：Worker 已为用户缓存旧客户的订单；管理员在 API 进程修改客户范围；Worker 恢复运行拿到新 ActorScope，但查询 order_details 时仍使用旧订单集合。新范围非空即可，不需要继续持有旧登录令牌。
+
+定向复现向缓存写入旧订单 30，再传客户范围为 999 的新 ActorScope，实际 `actor_conditions` 仍返回 `order_id IN (30)`，且不重新推导白名单。`run_query_database` 会把这个结果当成强制授权条件。该机制可使撤销旧客户权限后仍查询其明细，也可能让新增权限迟迟不生效；本轮没有读取真实越权数据。
+
+后续修复验收应覆盖 API 改权与独立 Worker 查询的跨进程场景，并保证缓存按当前范围或持久授权版本隔离，或在执行时重新推导。
+
+证据：`NEW_stale_authorization_cache`。
+
+### 问题 22 合法数值和对象答案无法经过 HTTP 提交
+
+**P1，仍存在。** [SubmitAnswerBody](../backend/app/api/user/conversations.py#L38) 把 answer 限定为字符串，前端 [QuestionForm.vue](../apps/user-web/src/components/workspace/QuestionForm.vue#L45) 也只发送字符串。服务对 confirmation 特判 true/false，但 information 的 response_schema 可以是数值、对象或数组，未做对应解析。
+
+定向复现：`_check_answer_value` 对 integer 问题接受数值 42；HTTP 请求模型拒绝 `answer=42`；改传字符串“42”时，技能答案校验又拒绝。用户无法通过公开答案通道完成这类合法流程。
+
+后续修复验收应覆盖 integer、boolean information、object、array，以及 choice/confirmation 的端到端答案类型。仅修改输入框提示不能解决请求和服务类型不一致。
+
+证据：`NEW_answer_json_boundary`。
+
+### 问题 23 快速门禁漏判真实 MySQL 测试
+
+**P2，仍存在。** [conftest.py](../backend/tests/conftest.py#L15) 只靠三个源码子串识别集成测试。[test_checkpointer_roundtrip.py](../backend/tests/test_checkpointer_roundtrip.py#L31) 不含这些子串，却直接读取项目 .env 并在第 47 行调用 `pymysql.connect`，之后写 checkpoint。
+
+[Ci.ps1](../scripts/Ci.ps1#L79) 的 `-Quick` 仅使用 `not integration`，因此这个测试仍会被选中。“189 项不连库单元测试”的记录包含这一个真实 MySQL 用例。无库环境可能失败；有配置的环境可能连接并写现有应用库，违反快速模式边界。
+
+本轮只确认选择逻辑，没有读取该测试的真实 .env 或执行其数据库路径。后续验收应证明 Quick 收集列表排除所有真实数据库连接入口，不能只依赖几个函数名子串。
+
+证据：`NEW_ci_quick_classification`。
+
+### 问题 24 默认及快速门禁会运行显式网络任务
+
+**P1，仍存在。** [Ci.ps1](../scripts/Ci.ps1#L85) 默认使用无 marker 排除的 `pytest -q`，Quick 只排除 integration。`browser` 和 `real_model` marker 本身不阻止默认执行，也没有收集钩子按显式开关排除。
+
+[真实模型测试](../backend/tests/test_real_model_task.py#L19) 只根据凭据是否存在决定 skip；`REAL_MODEL_ENABLED` 仅被最后一条断言读取，不是执行开关。因此，只要环境已有 REAL_MODEL_BASE_URL 和 REAL_MODEL_API_KEY，未传 `-RealModel` 也会发真实模型请求。`-RealModel` 路径又会额外跑一次该组。浏览器 HTTP 探测也会进入默认和快速执行。
+
+后续验收应在配置合成凭据和 MockTransport 的条件下，证明默认及 Quick 不调度显式任务，带开关时各调度一次。本轮未读取实际模型凭据、未发真实请求。
+
+证据：`NEW_ci_quick_classification` 对门禁选择器的检查，加 test_real_model_task.py 的 skipif 与 marker 源码。
+
+### 问题 25 浏览器门禁把服务故障或跳过记为通过
+
+**P2，仍存在。** [test_browser_gate.py](../backend/tests/test_browser_gate.py#L26) 在服务返回 500 时调用 pytest.skip，而 [Ci.ps1](../scripts/Ci.ps1#L111) 仅按退出码零把整组记为 PASS。全部测试被跳过时 pytest 仍返回零；浏览器分支没有像真实模型分支一样解析 skipped。
+
+实际 `_require` 接收合成 HTTP 500 后产生 skip。服务未运行或返回故障时，`-WithBrowser` 可显示“browser gate (explicit)”通过，从而掩盖未执行与服务错误。
+
+后续验收应区分可选环境缺失、已启动服务 5xx 和实际执行通过；整组跳过不得显示为成功验收。
+
+证据：`NEW_browser_false_green`。现有 browser 任务本身是 HTTP 烟测，不能据名称当作真实浏览器点击测试。
+
+### 问题 26 首登改密约束仅在前端执行
+
+**P2，仍存在。** [identity/service.py](../backend/app/modules/identity/service.py#L89) 为新用户设置 must_reset_password，前端路由会跳改密页，但 [sessions.authenticate](../backend/app/modules/identity/sessions.py#L91) 和 [require_user_session](../backend/app/infrastructure/security.py#L140) 不限制未改密会话访问业务端点；管理台守卫同样只额外检查角色。
+
+定向复现使用合成有效会话和 `must_reset_password=True` 用户执行真实 authenticate 与用户守卫，仍获接受。绕过前端直接调用 API 即可跳过首登改密约束。
+
+后续验收应让待改密会话只能访问改密、退出和必要身份信息接口，改密后再放行业务访问，并覆盖管理员和普通用户。
+
+证据：`NEW_password_reset_not_enforced`。
+
+### 问题 27 停用账号后当前执行段仍可写技能和发下一轮模型请求
+
+**P1，仍存在。** [agent_runner._build_app](../backend/app/modules/conversations/agent_runner.py#L309) 把开始时的 ActorScope 绑定到整个图；节点守卫只查询取消请求，没有复查账号状态。[make_query_executor](../backend/app/modules/agent/tools.py#L245) 和技能写工具沿用这个上下文。账号停用仅改用户状态、撤会话并清本进程缓存，不给在途 Run 写取消标记。
+
+触发场景：用户已进入一个多轮 Agent 执行段，管理员在某轮模型请求期间停用该账号。模型返回后仍进入工具节点，技能 CRUD 只校验对象归属；下一次 Agent 节点仍可调用模型。该行为违反 [PRD](PRD.md#L509) 中停用后不得继续发起新模型请求、修改技能或上传共享包的要求。
+
+本轮实际图加合成数据库边界复现：停用后的身份读取边界返回不可用，但执行段没有调用它，仍完成一次真实 CRUD 删除逻辑和一轮新的模型调用边界，最终 completed。这里的模型调用和删除落库均为模拟边界；未请求真实模型或删除业务技能。
+
+后续验收应分别验证在模型返回前后、工具间及下一轮模型前的停用和改权，以执行时当前授权裁决，而不只覆盖等待后恢复。
+
+证据：`NEW_disabled_account_continues_segment`。
+
+### 问题 28 用户端写接口未接入 Cookie 来源校验
+
+**P1，仍存在。** [security.enforce_mutation_origin](../backend/app/infrastructure/security.py#L93) 实现了 Cookie 写请求 Origin 白名单，但 [require_user_session](../backend/app/infrastructure/security.py#L140) 不调用它，用户端路由也未统一挂载该检查。管理台和认证变更接口有调用，用户业务写接口缺失。
+
+本轮把真实 conversations 路由挂到隔离 FastAPI 应用，执行真实会话认证，使用合成有效用户 Cookie 和不在白名单内的 `https://untrusted.example.test` Origin；POST 新建会话返回 200，并进入业务处理边界。未连接实际应用服务或数据库。
+
+这是用户端 Cookie 写请求的 CSRF 防护缺口；SameSite=Lax 不能替代同一站点不同来源之间的 Origin 检查。该复现不是无凭据绕过，成立前提是请求携带有效用户 Cookie。
+
+后续验收应证明用户端所有 Cookie 写请求拒绝不可信或缺失来源，同时按既定契约保留不携 Cookie 的 Bearer API 兼容路径。
+
+证据：`NEW_user_mutation_origin_guard`。
+
+## 后续处理顺序
+
+当前只记录，未启动修复。若后续安排处理，建议按影响分组：
+
+1. 权限与数据保护：21、27、28、17、18、19；其中 17 在运行任何现有数据库测试前必须先解决环境隔离。
+2. 运行与数据一致性：9、10、11、12、13、2、22。
+3. 认证约束与 CI 可信度：26、23、24、25。
+4. 计费表达、契约及界面反馈：1、4、5、6、7、8、14、16。
+
+第 3、15 项保留已修结论；第 20 项保留原实现缺口已修结论，发布前仍可补一次当前环境浏览器尺寸及交互验收。
+
+## 可复现材料
+
+- [后端安全离线测试入口](review-evidence/2026-11-06/safe_unit_run.py)：明确选择七组测试，不调用项目全量 CI。
+- [Python 定向核验脚本](review-evidence/2026-11-06/probes.py) 及 [结果](review-evidence/2026-11-06/probe-results.json)。
+- [前端定向核验脚本](review-evidence/2026-11-06/ui_probes.cjs) 及 [结果](review-evidence/2026-11-06/ui-probe-results.json)。
+- [验证摘要](review-evidence/2026-11-06/validation-summary.json)：基线、计数及未执行范围。
+
+在项目根目录可使用以下命令重现离线检查：
+
+```powershell
+backend\.venv\Scripts\python.exe -X utf8 docs\review-evidence\2026-11-06\safe_unit_run.py
+backend\.venv\Scripts\python.exe -X utf8 docs\review-evidence\2026-11-06\probes.py
+.tools\nodejs\node.exe docs\review-evidence\2026-11-06\ui_probes.cjs
+```
+
+定向脚本是本轮审查证据：对已存在缺陷，它断言的是“缺陷行为能够复现”，因此脚本通过不表示代码无缺陷。修复后应把对应断言转换为预期正确行为的回归检查，不能将这些缺陷断言直接当作产品门禁。
+
+此前发现背景和事故范围保留在 [开发监看历史记录](automation-review-history.md)。本报告为当前基线的最新复核结论，后续代码变化需按新提交更新。
