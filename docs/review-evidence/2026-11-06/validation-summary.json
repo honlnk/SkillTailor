@@ -1,0 +1,40 @@
+{
+  "review_date": "2026-11-06",
+  "timezone": "America/Los_Angeles",
+  "baseline": "648ff015f2e3bdbfd870b849228c8f6c7d37df38",
+  "backend_unit_tests": {
+    "passed": 188,
+    "mode": "7 explicit offline modules, real settings/database/network guarded"
+  },
+  "python_probes": {
+    "passed": 24,
+    "total": 24,
+    "blocked_external_attempts": 0
+  },
+  "frontend_probes": {
+    "groups": 3,
+    "result": "passed expected behavior assertions"
+  },
+  "frontend_typecheck": {
+    "workspaces": 4,
+    "exit_code": 0
+  },
+  "frontend_build": {
+    "apps": 2,
+    "exit_code": 0
+  },
+  "not_executed": [
+    "existing MySQL integration suite",
+    "real model or DB2Rest requests",
+    "live browser interactions",
+    "deployment tests"
+  ],
+  "historical_issues": {
+    "still_present": 17,
+    "fixed": 3
+  },
+  "new_findings": 8,
+  "review_started_at_commit": "648ff015f2e3bdbfd870b849228c8f6c7d37df38",
+  "reviewed_tree": "0fa76417a4d7650b345a593355deb8c5363ceaeb",
+  "delivery_commit_tree_equal_to_review_start": true
+}

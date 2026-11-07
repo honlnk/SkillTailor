@@ -1,0 +1,41 @@
+{
+  "01_confirmation_render": {
+    "textarea": true,
+    "radio": false,
+    "confirm_reject_buttons": false
+  },
+  "05_unknown_cost_display": {
+    "row": "待确定（已知 ≥ 0.2）",
+    "summary": "待确定（已知 ≥ 0）"
+  },
+  "20_breakpoint_function": [
+    {
+      "width": 1280,
+      "name": "wide"
+    },
+    {
+      "width": 1024,
+      "name": "desktop"
+    },
+    {
+      "width": 900,
+      "name": "tablet"
+    },
+    {
+      "width": 768,
+      "name": "tablet"
+    },
+    {
+      "width": 700,
+      "name": "mobile"
+    },
+    {
+      "width": 390,
+      "name": "mobile"
+    },
+    {
+      "width": 1280,
+      "name": "wide"
+    }
+  ]
+}

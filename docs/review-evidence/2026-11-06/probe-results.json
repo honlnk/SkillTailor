@@ -1,0 +1,330 @@
+{
+  "02_chain_stop": {
+    "ok": true,
+    "evidence": {
+      "open": "cancelled",
+      "answered,open": "StopRejected"
+    }
+  },
+  "03_model_pinned_fixed": {
+    "ok": true,
+    "evidence": {
+      "restored_revision": "A",
+      "restored_price": "price-A",
+      "new_revision": "B"
+    }
+  },
+  "04_token_contradiction": {
+    "ok": true,
+    "evidence": [
+      {
+        "field": "prompt_tokens",
+        "issues": [
+          "output_missing"
+        ],
+        "known": "0.2"
+      },
+      {
+        "field": "completion_tokens",
+        "issues": [
+          "input_missing"
+        ],
+        "known": "0.2"
+      }
+    ]
+  },
+  "07_output_contract": {
+    "ok": true,
+    "evidence": {
+      "page": {
+        "limit": 10,
+        "offset": 0,
+        "truncated": false,
+        "total_available": null
+      },
+      "error_paths": [
+        [
+          "page",
+          "total_available"
+        ]
+      ]
+    }
+  },
+  "06_concurrent_terminal_reconcile": {
+    "ok": true,
+    "evidence": {
+      "same_run_completion_events": 2,
+      "sequences": [
+        1,
+        2
+      ]
+    }
+  },
+  "08_save_validation_detail": {
+    "ok": true,
+    "evidence": {
+      "original_reason": "边的目标节点不存在",
+      "message": "workflow.json 未通过程序校验：target_missing@nodes[0]（节点 lookup）",
+      "detail": null
+    }
+  },
+  "09_concurrent_draft": {
+    "ok": true,
+    "evidence": {
+      "published": "# draft A",
+      "new_B_saved": true,
+      "remaining_draft": null
+    }
+  },
+  "10_optional_reject_compile": {
+    "ok": true,
+    "evidence": {
+      "validation_issues": 0,
+      "compile_error": "'on_reject'"
+    }
+  },
+  "11_ask_replay": {
+    "ok": true,
+    "evidence": {
+      "question_count": 2,
+      "sequences": [
+        1,
+        2
+      ],
+      "events": [
+        [
+          "user_question",
+          "r11:a761f889b9883be6"
+        ],
+        [
+          "user_question",
+          "r11:34963022231de5a6"
+        ],
+        [
+          "user_question_resolved",
+          "r11:34963022231de5a6"
+        ]
+      ]
+    }
+  },
+  "12_cancel_self_lock": {
+    "ok": true,
+    "evidence": [
+      "outer locks Run",
+      "inner UPDATE same Run before outer commit"
+    ]
+  },
+  "13_tool_replay": {
+    "ok": true,
+    "evidence": {
+      "original_delete_committed": 1,
+      "replayed_result": {
+        "error": "not_found",
+        "message": "synthetic missing"
+      }
+    }
+  },
+  "14_draft_event_id": {
+    "ok": true,
+    "evidence": {
+      "result": {
+        "saved": true,
+        "file_count": 1,
+        "name": "Synthetic"
+      },
+      "event": {
+        "action": "save_draft",
+        "name": "Synthetic"
+      }
+    }
+  },
+  "15_skill_answer_dispatch_fixed": {
+    "ok": true,
+    "evidence": {
+      "status": "accepted",
+      "job_kind": "skill_resume",
+      "commits": 1
+    }
+  },
+  "16_extra_fields": {
+    "ok": true,
+    "evidence": {
+      "code": "schema_invalid",
+      "node_id": null,
+      "config_path": "config",
+      "reason": "不允许的字段：name, typo",
+      "fix_hint": "按 workflow 1.0 契约修正该位置，重新校验；实际绑定后仍须检查类型与权限"
+    }
+  },
+  "18_json_credentials": {
+    "ok": true,
+    "evidence": [
+      {
+        "key": "password",
+        "json_accepted": true,
+        "assignment_detected": 1
+      },
+      {
+        "key": "api_key",
+        "json_accepted": true,
+        "assignment_detected": 1
+      },
+      {
+        "key": "aws_secret_access_key",
+        "json_accepted": true,
+        "assignment_detected": 1
+      }
+    ]
+  },
+  "17_unscoped_fixture_cleanup": {
+    "ok": true,
+    "evidence": [
+      {
+        "fixture": "tests.test_repository_storage",
+        "operations": [
+          {
+            "kind": "Update",
+            "table": "repository_skills",
+            "has_where": false
+          },
+          {
+            "kind": "Delete",
+            "table": "installations",
+            "has_where": false
+          },
+          {
+            "kind": "Delete",
+            "table": "skills",
+            "has_where": true
+          },
+          {
+            "kind": "Delete",
+            "table": "repository_files",
+            "has_where": false
+          },
+          {
+            "kind": "Delete",
+            "table": "repository_versions",
+            "has_where": false
+          },
+          {
+            "kind": "Delete",
+            "table": "repository_skills",
+            "has_where": false
+          },
+          {
+            "kind": "Delete",
+            "table": "users",
+            "has_where": true
+          },
+          {
+            "kind": "Delete",
+            "table": "users",
+            "has_where": true
+          }
+        ]
+      },
+      {
+        "fixture": "tests.test_skills_storage",
+        "operations": [
+          {
+            "kind": "Delete",
+            "table": "skill_files",
+            "has_where": false
+          },
+          {
+            "kind": "Delete",
+            "table": "skill_revisions",
+            "has_where": false
+          },
+          {
+            "kind": "Delete",
+            "table": "skills",
+            "has_where": false
+          },
+          {
+            "kind": "Delete",
+            "table": "users",
+            "has_where": true
+          },
+          {
+            "kind": "Delete",
+            "table": "users",
+            "has_where": true
+          }
+        ]
+      }
+    ]
+  },
+  "19_share_confirmation": {
+    "ok": true,
+    "evidence": {
+      "status": "pending",
+      "commits": 1,
+      "selects": 1,
+      "user_confirmation_record": false
+    }
+  },
+  "NEW_answer_json_boundary": {
+    "ok": true,
+    "evidence": {
+      "typed_answer_valid_in_runner": true,
+      "http_rejects_integer": "ValidationError",
+      "runner_rejects_string": "AnswerRejected"
+    }
+  },
+  "NEW_stale_authorization_cache": {
+    "ok": true,
+    "evidence": {
+      "fresh_customer_scope": [
+        999
+      ],
+      "enforced_order_ids": [
+        30
+      ],
+      "cache_key": "user ID only, process-local"
+    }
+  },
+  "NEW_ci_quick_classification": {
+    "ok": true,
+    "evidence": {
+      "real_mysql_test_marked_integration": false,
+      "quick_selector": "not integration",
+      "default_excludes_explicit_markers": false
+    }
+  },
+  "NEW_browser_false_green": {
+    "ok": true,
+    "evidence": {
+      "http_500_result": "synthetic service 返回 500，浏览器任务跳过",
+      "pytest_skip_exit_code": 0,
+      "CI_maps_exit_0_to": "PASS"
+    }
+  },
+  "NEW_password_reset_not_enforced": {
+    "ok": true,
+    "evidence": {
+      "protected_user_guard": "accepted",
+      "must_reset_password": true,
+      "actual_authenticate_executed": true
+    }
+  },
+  "NEW_disabled_account_continues_segment": {
+    "ok": true,
+    "evidence": {
+      "new_model_rounds_after_disable": 1,
+      "post_disable_write_calls": 1,
+      "account_rechecks_between_nodes": 0,
+      "stop_reason": "completed"
+    }
+  },
+  "NEW_user_mutation_origin_guard": {
+    "ok": true,
+    "evidence": {
+      "cookie_authenticated": true,
+      "untrusted_same_site_origin": "https://untrusted.example.test",
+      "mutation_status": 200,
+      "business_calls": 1
+    }
+  }
+}
