@@ -119,8 +119,10 @@ def reconcile_run_finished_events(*, limit: int = 10) -> list[str]:
     finally:
         session.close()
     for run_id, status in rows:
+        # F3/问题 6：与正常完成路径共用终态去重键——查后写窗口被并发补发
+        # 穿过时，唯一约束兜底、冲突方复用已提交事件（不换序号重插）
         emit_event(run_id, "run_finished", run_id=run_id,
-                   payload={"status": status})
+                   payload={"status": status}, dedup_key=status)
     return [run_id for run_id, _ in rows]
 
 

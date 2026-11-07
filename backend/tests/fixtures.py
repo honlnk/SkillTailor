@@ -75,13 +75,22 @@ def cleanup_runs(session, user_ids: list[str]) -> None:
     """
     from app.modules.conversations.models import ConversationMessage
     from app.modules.jobs_models import Job, TaskNotification
-    from app.modules.runtime_models import Run, RunEvent, RunStep, UserQuestion
+    from app.modules.runtime_models import (
+        Run,
+        RunEvent,
+        RunStep,
+        ToolCallResult,
+        UserQuestion,
+    )
 
     session.rollback()
     run_ids = [row[0] for row in session.execute(
         select(Run.id).where(Run.owner_user_id.in_(user_ids)))]
     if not run_ids:
         return
+    # F3：写工具调用结果记录随运行清理（无外键，显式删避免孤儿行累积）
+    session.execute(delete(ToolCallResult).where(
+        ToolCallResult.run_id.in_(run_ids)))
     session.execute(Run.__table__.update().where(
         Run.id.in_(run_ids)).values(waiting_on_run_id=None))
     session.execute(ConversationMessage.__table__.update().where(

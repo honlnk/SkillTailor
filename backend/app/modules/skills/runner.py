@@ -763,8 +763,9 @@ def _finalize(run_id: str, values: dict) -> dict:
     set_run(run_id, status="succeeded", output=final, finished=True)
     _persist_path(run_id, values)
     if not event_exists(run_id, "run_finished", status="succeeded"):
+        # F3/问题 6：终态完成事件按（运行, 终态）去重，唯一约束兜底并发补写
         emit_event(run_id, "run_finished", run_id=run_id,
-                   payload={"status": "succeeded"})
+                   payload={"status": "succeeded"}, dedup_key="succeeded")
     _wake_parent_if_any(run_id)
     return {"run_id": run_id, "status": "succeeded", "output": final}
 
@@ -814,7 +815,7 @@ def _finalize_cancelled(run_id: str, app=None) -> dict:
     if event_pending and not event_exists(
             run_id, "run_finished", status="cancelled"):
         emit_event(run_id, "run_finished", run_id=run_id,
-                   payload={"status": "cancelled"})
+                   payload={"status": "cancelled"}, dedup_key="cancelled")
     _wake_parent_if_any(run_id)
     return {"run_id": run_id, "status": "cancelled"}
 

@@ -368,13 +368,14 @@ def _build_app(saver, *, run: Run, actor: ActorScope):
                 make_validate_workflow_executor(actor, guard, emit_run_id=run.id)),
             MANAGE_TOOL: _with_tool_events(  # P07-01/02/03
                 run.id,
-                make_manage_workflows_executor(actor, guard, emit_run_id=run.id)),
+                make_manage_workflows_executor(
+                    actor, guard, emit_run_id=run.id, record_run_id=run.id)),
             BROWSE_TOOL: _with_tool_events(  # P08-10
                 run.id, make_browse_repository_executor(actor)),
             INSTALL_TOOL: _with_tool_events(  # P08-10
-                run.id, make_install_skill_executor(actor)),
+                run.id, make_install_skill_executor(actor, record_run_id=run.id)),
             UPLOAD_TOOL: _with_tool_events(  # P08-10
-                run.id, make_upload_skill_executor(actor)),
+                run.id, make_upload_skill_executor(actor, record_run_id=run.id)),
         },
         saver=saver,
         cancel_check=lambda: _cancel_requested(run.id),  # P05-07 节点边界
@@ -447,8 +448,9 @@ def _finalize_success(run_id: str, answer: str) -> None:
     finally:
         session.close()
     if not event_exists(run_id, "run_finished", status="succeeded"):
+        # F3/问题 6：终态完成事件按（运行, 终态）去重，唯一约束兜底并发补写
         emit_event(run_id, "run_finished", run_id=run_id,
-                   payload={"status": "succeeded"})
+                   payload={"status": "succeeded"}, dedup_key="succeeded")
 
 
 def _finalize_cancelled(run_id: str) -> None:
@@ -457,7 +459,7 @@ def _finalize_cancelled(run_id: str) -> None:
     _cancel_open_questions(run_id)  # 竞态窗口内遗留的开放问题一并失效
     if not event_exists(run_id, "run_finished", status="cancelled"):
         emit_event(run_id, "run_finished", run_id=run_id,
-                   payload={"status": "cancelled"})
+                   payload={"status": "cancelled"}, dedup_key="cancelled")
 
 
 def _consume_finished(run_id: str, values: dict) -> dict:

@@ -166,6 +166,7 @@ def cancel_run(session: Session, *, run_id: str, owner_user_id: str) -> dict:
     session.add(RunEvent(
         id=uuid.uuid4().hex, task_id=run_id, run_id=run_id, sequence=seq,
         event_type="run_finished", payload={"status": "cancelled"},
+        dedup_key="cancelled",  # F3/问题 6：完成事件去重键（约束兜底）
     ))
     session.commit()
     if run.parent_task_id:

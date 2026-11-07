@@ -99,10 +99,17 @@ class RunEvent(Base):
     sequence: Mapped[int] = mapped_column(Integer, nullable=False)
     event_type: Mapped[str] = mapped_column(String(48), nullable=False)
     payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    """应用级去重键（F3/问题 6）：仅需要领域幂等的事件赋值——完成事件按
+    （运行, 终态类型）唯一（run_finished=终态 status，error=错误 code）。
+    空键不参与唯一约束（MySQL 唯一索引允许多个 NULL）：普通过程事件
+    不去重，序号约束照旧兜底并发。"""
+    dedup_key: Mapped[str | None] = mapped_column(String(96), nullable=True)
     occurred_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
 
     __table_args__ = (
         UniqueConstraint("task_id", "sequence", name="uq_run_event_sequence"),
+        UniqueConstraint("task_id", "event_type", "dedup_key",
+                         name="uq_run_event_dedup"),
     )
 
 
@@ -137,4 +144,37 @@ class UserQuestion(Base):
 
     __table_args__ = (
         UniqueConstraint("run_id", "node_id", "sequence_no", name="uq_question_idempotent"),
+    )
+
+
+class ToolCallResult(Base):
+    """写工具调用结果记录（F3/问题 13）：（父运行, 工具调用标识）唯一。
+
+    同批 interrupt（ask_user/子运行等待）会整节点重放 tools 批次，批内位于
+    interrupt 之前的写工具若无调用幂等会再次执行业务写。本表收敛重放：
+
+    - 业务副作用与结果记录同一事务提交（一起成功一起失败）；
+    - 重放按（run_id, call_id）查回：参数哈希一致返回首次结果（不把第二次
+      业务错误冒充首次结果）；不一致关闭式冲突并留审计事件；
+    - 只记录成功完成的写调用（失败不落记录，重放可再执行）；只读工具
+      不入本表，允许重复执行；
+    - 参数只存规范化哈希不存原文（草稿文件等内容不落第二份）；
+      结果是业务返回值，不含模型密钥或原始凭据；
+    - 与运行事件同策略：无独立对外接口，仅随本人运行详情与运行清理处理。
+    """
+
+    __tablename__ = "tool_call_results"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    call_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    tool_name: Mapped[str] = mapped_column(String(48), nullable=False)
+    """规范化参数（sort_keys JSON）的 sha256——比对重放一致性，不存原文。"""
+    arguments_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    completed_at: Mapped[dt.datetime] = mapped_column(
+        DateTime, nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("run_id", "call_id", name="uq_tool_call_result"),
     )

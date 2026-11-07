@@ -315,6 +315,7 @@ def _cancel_locked_run(session: Session, run: Run) -> str:
         id=uuid.uuid4().hex, task_id=run.id, run_id=run.id,
         sequence=_next_sequence(session, run.id),
         event_type="run_finished", payload={"status": "cancelled"},
+        dedup_key="cancelled",  # F3/问题 6：完成事件去重键（约束兜底）
     ))
     session.commit()
     return "cancelled"

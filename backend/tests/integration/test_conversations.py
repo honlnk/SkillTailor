@@ -107,6 +107,11 @@ def env(monkeypatch):
     for table, column in ((RunEvent, "task_id"), (UserQuestion, "run_id")):
         if run_ids:
             session.execute(delete(table).where(getattr(table, column).in_(run_ids)))
+    if run_ids:  # F3：写工具调用结果随运行清理
+        from app.modules.runtime_models import ToolCallResult
+
+        session.execute(delete(ToolCallResult).where(
+            ToolCallResult.run_id.in_(run_ids)))
     if run_ids:
         session.execute(delete(Job).where(Job.run_id.in_(run_ids)))
     if conversation_ids:

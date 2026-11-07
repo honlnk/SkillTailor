@@ -17,9 +17,11 @@
 校验器对其余工具名一律拒绝；因此 run_workflow 也不可能在子技能流程里
 递归调用安装/上传。
 
-执行器每调用独立短事务（成功 commit / AppError rollback）；无 interrupt，
-不需要幂等键。AppError（归属/不存在/冲突/校验拒绝）统一转结构化错误
-结果回填，循环继续。
+执行器每调用独立短事务（成功 commit / AppError rollback）。无 interrupt，
+但同批 ask_user/子运行 interrupt 会整节点重放批内工具：record_run_id 传入
+时安装/升级/上传经调用结果记录按（运行, 调用 ID）收敛重放（F3/问题 13），
+不传时与页面共用路径等价。AppError（归属/不存在/冲突/校验拒绝）统一转
+结构化错误结果回填，循环继续。
 """
 
 from __future__ import annotations
@@ -219,6 +221,26 @@ def _run_service(actor: ActorScope, dispatch) -> str:
     return _out(result)
 
 
+def _run_recorded(actor: ActorScope, record_run_id: str | None,
+                  name: str, arguments: str, call_id: str, dispatch) -> str:
+    """带调用结果记录的写服务执行（F3/问题 13）；未接运行时退化为短事务直执行。"""
+    if record_run_id is None or not call_id:
+        return _run_service(actor, dispatch)
+    from app.modules.agent.tool_idempotency import (
+        ToolCallConflict,
+        execute_recorded_write,
+    )
+
+    try:
+        result = execute_recorded_write(record_run_id, name, arguments, call_id,
+                                        dispatch)
+    except ToolCallConflict as exc:
+        return _out({"error": "tool_call_conflict", "message": str(exc)})
+    except AppError as exc:
+        return _out({"error": exc.code, "message": exc.message})
+    return _out(result)
+
+
 def make_browse_repository_executor(actor: ActorScope) -> ToolExecutor:
     """browse_skill_repository 执行器：只读，与页面共用 repository 服务。"""
 
@@ -260,11 +282,16 @@ def make_browse_repository_executor(actor: ActorScope) -> ToolExecutor:
     return executor
 
 
-def make_install_skill_executor(actor: ActorScope) -> ToolExecutor:
+def make_install_skill_executor(
+    actor: ActorScope, *, record_run_id: str | None = None,
+) -> ToolExecutor:
     """install_skill 执行器：安装/升级与页面共用同一实现。
 
     冲突（同版本/其它版本/未安装/pending/废弃）与归属错误都作为该调用的
     结构化结果回填——模型据 message 指引用户，不臆造成功。
+    record_run_id 传入时经调用结果记录收敛重放（F3/问题 13）：同批
+    interrupt 后的节点重放复用首次安装/升级结果，不把「已安装该版本」
+    之类的第二次错误冒充首次结果。
     """
 
     def executor(name: str, arguments: str, call_id: str = "") -> str:
@@ -272,7 +299,7 @@ def make_install_skill_executor(actor: ActorScope) -> ToolExecutor:
 
         args, error = _parse_args(arguments)
         if error is not None:
-            return _out({"error": error, "detail": "参数必须是对象"})
+            return _out({"error": INVALID_ARGUMENTS, "detail": "参数必须是对象"})
         action = args.get("action")
         if action not in INSTALL_ACTIONS:
             return _out({"error": "invalid_action",
@@ -281,19 +308,25 @@ def make_install_skill_executor(actor: ActorScope) -> ToolExecutor:
         if not version_id:
             return _out({"error": MISSING_VERSION_ID, "detail": "缺少 version_id"})
         if action == "install":
-            return _run_service(actor, lambda s: service.install_version(
-                s, actor_user_id=actor.user, version_id=version_id))
-        return _run_service(actor, lambda s: service.upgrade_version(
-            s, actor_user_id=actor.user, version_id=version_id))
+            dispatch = lambda s: service.install_version(  # noqa: E731
+                s, actor_user_id=actor.user, version_id=version_id)
+        else:
+            dispatch = lambda s: service.upgrade_version(  # noqa: E731
+                s, actor_user_id=actor.user, version_id=version_id)
+        return _run_recorded(actor, record_run_id, name, arguments, call_id, dispatch)
 
     return executor
 
 
-def make_upload_skill_executor(actor: ActorScope) -> ToolExecutor:
+def make_upload_skill_executor(
+    actor: ActorScope, *, record_run_id: str | None = None,
+) -> ToolExecutor:
     """upload_skill 执行器：明确共享意图闸门在服务之前先行拒绝。
 
     confirm_share 非 true 直接 missing_share_intent（不进服务层）——
     模型不能在用户没有明确共享意图时凭技能说明文本发起上传（P08-02）。
+    record_run_id 传入时经调用结果记录收敛重放（F3/问题 13）：续传重放
+    绝不产生第二个共享版本，参数不一致关闭式冲突。
     """
 
     def executor(name: str, arguments: str, call_id: str = "") -> str:
@@ -301,7 +334,7 @@ def make_upload_skill_executor(actor: ActorScope) -> ToolExecutor:
 
         args, error = _parse_args(arguments)
         if error is not None:
-            return _out({"error": error, "detail": "参数必须是对象"})
+            return _out({"error": INVALID_ARGUMENTS, "detail": "参数必须是对象"})
         if args.get("confirm_share") is not True:
             return _out({
                 "error": MISSING_SHARE_INTENT,
@@ -337,6 +370,6 @@ def make_upload_skill_executor(actor: ActorScope) -> ToolExecutor:
                 "scan_flags": flags,
             }
 
-        return _run_service(actor, dispatch)
+        return _run_recorded(actor, record_run_id, name, arguments, call_id, dispatch)
 
     return executor

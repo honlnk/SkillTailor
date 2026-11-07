@@ -359,8 +359,9 @@ def finalize_run(run_id: str, final: dict) -> None:
     """收敛为 succeeded（幂等：run_finished 只发一次）。"""
     set_run(run_id, status="succeeded", output=final, finished=True)
     if not event_exists(run_id, "run_finished", status="succeeded"):
+        # F3/问题 6：终态完成事件按（运行, 终态）去重，唯一约束兜底并发补写
         emit_event(run_id, "run_finished", run_id=run_id,
-                   payload={"status": "succeeded"})
+                   payload={"status": "succeeded"}, dedup_key="succeeded")
 
 
 def continue_run(saver, *, run_id: str) -> dict:

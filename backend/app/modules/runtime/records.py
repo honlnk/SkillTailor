@@ -23,8 +23,15 @@ def _new_session() -> Session:
 
 
 def emit_event(task_id: str, event_type: str, *, run_id: str | None = None,
-               payload: dict | None = None) -> None:
-    """追加事件；task 内 sequence 严格递增（唯一约束兜底并发）。"""
+               payload: dict | None = None,
+               dedup_key: str | None = None) -> None:
+    """追加事件；task 内 sequence 严格递增（唯一约束兜底并发）。
+
+    F3/问题 6：dedup_key 是应用级去重键（完成事件=终态类型），数据库唯一
+    约束 (task_id, event_type, dedup_key) 是最终防线。唯一冲突时读取并
+    复用已提交的同键事件（直接返回，不换序号重插）；无键事件仍按序号
+    冲突重试各占其位——先查后写从来不是并发保护，约束才是。
+    """
     from app.modules.runtime_models import RunEvent
 
     session = _new_session()
@@ -37,11 +44,19 @@ def emit_event(task_id: str, event_type: str, *, run_id: str | None = None,
                 session.add(RunEvent(
                     id=uuid.uuid4().hex, task_id=task_id, run_id=run_id,
                     sequence=seq, event_type=event_type, payload=payload,
+                    dedup_key=dedup_key,
                 ))
                 session.commit()
                 return
             except IntegrityError:
-                session.rollback()  # 并发序号冲突：重算
+                session.rollback()  # 回滚开启新快照：能看到并发方已提交的行
+                if (dedup_key is not None and session.execute(
+                        select(RunEvent.id).where(
+                            RunEvent.task_id == task_id,
+                            RunEvent.event_type == event_type,
+                            RunEvent.dedup_key == dedup_key)
+                        ).scalar() is not None):
+                    return  # 同键事件已提交：读取并复用，不再插入
         raise RuntimeError("emit_event 序号冲突重试耗尽")
     finally:
         session.close()
@@ -106,4 +121,5 @@ def fail_run_with_error(session: Session, run_id: str, *, code: str,
         session.add(RunEvent(
             id=uuid.uuid4().hex, task_id=run_id, run_id=run_id,
             sequence=seq, event_type="error", payload=body,
+            dedup_key=code,  # F3/问题 6：失败终态事件按错误码幂等（约束兜底）
         ))

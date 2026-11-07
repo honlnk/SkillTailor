@@ -18,8 +18,11 @@ P07-03 成果事件：对话路径（emit_run_id 传入）下 create/save_draft/
 records.emit_event 独立短事务，在执行器事务提交之后）——前端据此展示技能
 成果入口与右侧工作区的修改/校验标签。页面/测试路径不传 emit_run_id，零事件。
 
-执行器每调用独立短事务（成功 commit / AppError rollback）；无 interrupt，
-不需要幂等键。技能循环的次数上限由 AgentLimits.max_tool_calls 兜底。
+执行器每调用独立短事务（成功 commit / AppError rollback）。无 interrupt，
+但同批 ask_user/子运行 interrupt 会整节点重放批内工具：record_run_id 传入
+时写操作经调用结果记录按（运行, 调用 ID）收敛重放（F3/问题 13），不传时
+与页面共用路径等价（无重放保护）。技能循环的次数上限由
+AgentLimits.max_tool_calls 兜底。
 """
 
 from __future__ import annotations
@@ -63,6 +66,12 @@ MANAGE_ACTIONS = (
     "set_status",      # 启停（enabled/disabled），只影响新运行
     "delete",          # 删除本人技能（级联修订/文件/草稿；历史运行用自身快照）
 )
+
+# 写操作集合（F3/问题 13）：经调用结果记录收敛重放；只读操作可重复执行
+WRITE_ACTIONS = frozenset({
+    "create", "save_draft", "discard_draft", "save_revision",
+    "rename", "set_status", "delete",
+})
 
 
 class SkillAuthoringGuard:
@@ -419,7 +428,7 @@ def _dispatch(session, actor_user_id: str, args: dict) -> dict:
 
 def make_manage_workflows_executor(
     actor: ActorScope, guard: SkillAuthoringGuard | None = None,
-    *, emit_run_id: str | None = None,
+    *, emit_run_id: str | None = None, record_run_id: str | None = None,
 ) -> ToolExecutor:
     """manage_workflows 执行器：与页面共用 skills 服务，本人技能范围。
 
@@ -428,13 +437,48 @@ def make_manage_workflows_executor(
     guard 传入时 create/save_draft 占用修正额度（P07-02 上限）。
     emit_run_id 传入时 create/save_draft/save_revision 成功发 skill_updated
     事件（P07-03 成果入口；提交之后独立短事务发，失败不影响已提交结果）。
+    record_run_id 传入时写操作经调用结果记录收敛（F3/问题 13）：同批
+    interrupt 触发的节点重放按（运行, 调用 ID）复用首次结果，参数不一致
+    关闭式冲突；额度守卫与 skill_updated 事件只在首次执行时消耗/发布。
     """
 
     def executor(name: str, arguments: str, call_id: str = "") -> str:
         args, error = _parse_args(arguments)
         if error is not None:
             return _out({"error": error, "detail": "action 必须是 manage_workflows 支持的操作"})
-        if guard is not None and args["action"] in ("create", "save_draft"):
+        action = args["action"]
+        if record_run_id is not None and call_id and action in WRITE_ACTIONS:
+            from app.modules.agent.tool_idempotency import (
+                ToolCallConflict,
+                execute_recorded_write,
+                has_recorded_result,
+            )
+
+            replayed = has_recorded_result(record_run_id, call_id)
+            if not replayed and guard is not None and action in ("create", "save_draft"):
+                limited = guard.try_submit()
+                if limited is not None:
+                    return _out(limited)
+            try:
+                result = execute_recorded_write(
+                    record_run_id, name, arguments, call_id,
+                    lambda session: _dispatch(session, actor.user, args))
+            except ToolCallConflict as exc:
+                return _out({"error": "tool_call_conflict", "message": str(exc)})
+            except AppError as exc:
+                return _out({"error": exc.code, "message": exc.message})
+            if not replayed and action in ("create", "save_draft", "save_revision"):
+                _emit(emit_run_id, "skill_updated", {
+                    k: v for k, v in {
+                        "action": action,
+                        "skill_id": result.get("skill_id"),
+                        "name": result.get("name"),
+                        "revision_id": result.get("revision_id"),
+                        "revision_no": result.get("revision_no"),
+                    }.items() if v is not None
+                })
+            return _out(result)
+        if guard is not None and action in ("create", "save_draft"):
             limited = guard.try_submit()
             if limited is not None:
                 return _out(limited)
@@ -447,10 +491,10 @@ def make_manage_workflows_executor(
             return _out({"error": exc.code, "message": exc.message})
         finally:
             session.close()
-        if args["action"] in ("create", "save_draft", "save_revision"):
+        if action in ("create", "save_draft", "save_revision"):
             _emit(emit_run_id, "skill_updated", {
                 k: v for k, v in {
-                    "action": args["action"],
+                    "action": action,
                     "skill_id": result.get("skill_id"),
                     "name": result.get("name"),
                     "revision_id": result.get("revision_id"),
