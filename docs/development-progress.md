@@ -20,7 +20,7 @@ P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与�
 - [x] P08 共享仓库与版本安装（2026-11-05 通过，P08-01 ~ P08-10 全部任务 + 阶段验收；E2E 跨项衔接 + 真实模型在线对话走仓库三工具核验通过）
 - [x] P09 管理台完整交付（2026-11-05 通过，P09-01 ~ P09-07 全部任务 + 阶段验收；管理台五步闭环 + 真实连接测试 + 普通用户调管理接口全量被拒核验通过）
 
-提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 6007c1b（P01-02 网关接入与账号基线）、5ae948f（P01-03..06 数据目录/受限查询/A-B 授权作用域）、ad0f667（P01-07..09 演示数据、O1001 映射、授权边界重置）、7f34ceb（P01 阶段验收记录与进度清单）。P02 阶段完成提交 d978925（P02-01 checkpoint 验证）、c4dbc9f（P02-02 任务队列）、e3a8c23（P02-03/04 最小流程与问题幂等）、d7da7b1（P02-05/06 答案与取消竞态）、18a7a53（P02-07/08 Worker 与强杀窗口）、1598ee9（P02 阶段验收记录与技术验证实测）。P03 进行中提交 a5e281f（P03-01 身份表迁移与 identity 模块）、00949e3（P03-02 会话生命周期与凭据重置）、4a50fee（P03-03 会话用途分离、安全 Cookie 与 CSRF 来源检查）、f347df2（P03-04 正式执行上下文与统一对象归属）、4ae1025（P03-05 账号启停与执行上下文复查点）、21a2905（P03-06 两端登录页面与路由状态恢复）、1901ada（P03 阶段验收记录）。P04 进行中提交 86cce50（--no-ff 合并 codex/usage-billing：P04-06/P04-07 纯用量计费内核，合入前审查代码与 11 项内核测试、合入后全套 pytest 86 passed）、cbc1dab（P04-01 Provider 配置修订/价格修订/单行指针与 DeepSeek 模板）、e006204（P04-01 进度记录）、a145eaa（P04-02 Key 服务端加密保存）、855cf4e（P04-02 进度记录）、294a4ad（P04-03 保存/连接测试/明确切换 + 真实 DeepSeek 兼容验证）、49cc883（P04-03 进度记录）、1971855（P04-04 统一模型调用入口 + 真实端点流式/工具/取消验证）、322536a（P04-04 进度记录）、9771ca0（P04-05 model_calls 落库 + 真实调用计量在线验证）、bb0e304（P04-05 进度记录）、aa9e326（P04-07 流式调用落库与归属接线 + 真实网关在线验证）、9c2f344（P04-08 Provider 管理页面/用量接口/页面验证记录与计划勾选）、b06c0ba（P04 阶段验收记录与进度更新）、53af6e1（P06 校验器预集成基线登记）。P05 进行中提交 38fd77e（P05-01 agent 循环）、b24fa31（P05-02 工具接入与 GraphInterrupt 穿透修复）、419237c（P05-03 会话/消息/对话任务持久化与串行）、9496cec（P05-03 进度记录）、b0c1582（P05-04 读取/SSE/游标/快照）、8ff7efa（P05-04 进度记录与 P05-05 执行入口）、ab6a249（P05-05 用户端四区工作区与真实事件流恢复）、5af7be5（Worker 任务耗尽收敛孤儿运行 + chat 工厂传会话工厂，含 2 项回归）、ef317f1（P05-05 进度记录与计划勾选）、efb6c88（P05-06 问题正文历史与输入区上方唯一操作表单）、2ec5032（P05-07 用户停止端点与取消传播子运行、空结果失败及停止竞态收敛）、030e440（P05-07 等待收线重发问题事件，重连不误报断连）、a5321f9（P05-07 恢复执行预算按执行时段重置，不含用户等待时间）、2fda8c4（P05-07 输入区停止/停止中/等待/断连/错误状态与流自建重连）、55afc00（P05-07 进度记录与计划勾选）、2dba8c7（P05-08 阅读暂停跟随与回到最新入口，切换会话从底部开始）、cdd7b71（P05-08 进度记录与计划勾选）、ca08e51（P05 Worker 空闲对账补写强杀窗口丢失的 run_finished，含回归）、0319601（P05 阶段验收记录与进度更新）。P06 进行中提交 4d499dc（P06-05/06 技能不可变修订与受限文本文件存储，正式工具契约接入校验器）、12bd516（P06-07 技能 CRUD、草稿、启停与删除）、bab3b12（P06-08/09 合法配置编译 LangGraph 执行，run_workflow 正式与试运行）、e2890d1（P06-10/11 父子任务关联、幂等唤醒与终态信封回填）、f7d749d（P06 阶段验收记录与进度更新）。P07 进行中提交 6ca1873（Worker 执行异常路径固化任务标识字段，任务行被外部删除时处置 lost 不再逃逸 ObjectDeletedError，含 2 项回归）、498a831（P07-01 manage_workflows/validate_workflow 接入 Agent 与进度记录）、f87d979（P07-02 制作循环落地，校验与修正各设 5 次上限，超限如实收敛）、a033df5（P07-03 技能成果入口与右侧流程/修改/校验三标签，skill_updated/skill_validated 事件随运行流推送）、bc719cf（P07-04 流程预览执行路径对照、修改标签业务摘要与文件差异、校验问题定位节点）、c9d611b（P07-05 页面试运行入口，收集输入经同一 create_skill_run 服务执行，轮询展示步骤结果与命中路径）、9cc9f66（P07-06 页面保存修订入口，草稿必过统一校验，通过即新个人修订本人可用）、730e2d5（P07-07 我的技能页面，搜索/来源筛选/详情/使用/对话修改/复制修改/启停/删除/历史修订，写路径与工具同服务）、32ebae3（P07-08 运行记录页，跨技能运行列表与详情、等待中返回原问题就地作答、重新执行创建新运行）、07d4993（P07-09 输入区技能选择与版本片、可移除引用标签随消息携带，技能页使用/修改预选回当前会话不自动运行）、b18fa13（P07 阶段验收修复——制作提示内嵌合法样例、校验反馈点名多余字段、会话内子技能问答可经答案端点恢复，含 3 项回归）、aae2c6f（P07 阶段验收记录——在线 E2E 26 项全过、修复登记与基线补记）。P08 进行中提交 80f6776（P08-01 共享仓库数据模型——共享技能/不可变版本/安装记录/推荐指针与个人修订分开保存）、d46d96f（P08-02 上传绑定明确选定的个人修订/共享版本号/共享意图——保存与试运行不触发上传，说明文本不授予意图）、c54a075（P08-03 上传包内容筛查——疑似凭据阻断不落行（掩码反馈），疑似业务数据标记随版本落库待人工复核）、f54ab13（P08-04 包入口限定——仅从个人修订上传，无归档导入端点，最终包同闸门校验与纵深防御锁定）、d3867f7（P08-05 版本状态机——四态流转表与退回原因必填，推荐指针保护，内容列任何流转不可变）、5362d1e（P08-06 管理员仓库 API 与基础界面——版本校验/发布/废弃/推荐指针，多版本并存发布）、7c0de15（P08-07 仓库搜索/详情/版本视图——作者与输入示例依赖已发布版本，他人未发布 403 不可读）、2f53555（P08-08 指定版本下载/兼容检查/安装与仓库页——副本来源哈希可追踪，安装不增权限）、fec8b96（P08-09 主动升级同一副本追加修订——旧运行原快照，废弃阻止新装保留历史）、73cabd7（P08-10 仓库三工具接入对话 Agent——八工具注册完整，固定流程禁用，上传需明确共享意图）、ecbb914（P08 阶段验收 E2E——全生命周期跨项衔接与下载面卫生/哈希实测）。P09 进行中提交 5fddb57（P09-01 管理台布局完善——AdminShell 四模块导航骨架、AdminApi/契约对齐后端、用量费用与用户管理独立页、浏览器 GUI 验证全过）、db5a412（P09-01 进度记录与计划勾选）、308d988（P09-02 Provider 配置与价格维护完善——连接测试结果带被测上下文与时间，Key 替换语义说明，修订表创建时间列，空态属性修复）、c86ed40（P09-03 用量费用页筛选完善——model-calls 六参数服务端筛选与同范围汇总、币种卡片下钻、filter_options 去重模型、UsageView 筛选工具栏与 GUI 验证）、81e2d04（P09-04 明细展示当时价格/缓存分类/请求状态及完整性——价格快照随行返回与九列明细、JS 点击 GUI 验证）、eff5fb7（P09-05 共享技能列表/版本列表/版本详情完善——结构化处理记录、校验复核四区视图、推荐版本解析定位、流转时间戳数据库时钟统一）、c141601（P09-06 用户维护操作——新建/范围/启停/重置/关联用量全操作落地与两处实现期缺陷修复）、33fad2e（P09-07 审计信息记录——admin_audit_log 只追加表与独立事务落行、11 个管理写端点成败全接入、审计查询端点与管理台只读页、六夹具清理补齐）。P10 进行中提交 7f1c586（P10-01 连接测试 tested_at 顶层契约修复）、2caf188（P10-01 验收报告与矩阵执行记录）、6bb307f（P10-02 A16 强杀接管续跑预算时段重置修复）、654f753（P10-02 A18 SSE 具名心跳帧+客户端帧超时看门狗+停泊轮询去 20s 上限）、a1d64f3（P10-03 跨用户响应/并发冲突答案/回答停止竞态/停用改权恢复四项 HTTP 层回归）、80edb73（P10-03 进度记录，哈希按 1.4 节规则于本轮补记）、0fa887d（P10-04 对话运行 pinned 模型配置随运行持久化修复）、5771a34（P10-04 进度记录，哈希按 1.4 节规则于 P10-05 轮补记）、8d5e3a1（P10-05 主题令牌双套/切换/711 处颜色清零/问题卡片与工作区头部重排/Markdown 渲染/全局 CSS 重置）、ca8d095（P10-05 对话运行工具过程事件与三项回归）、e07caf6（P10-05 效果图对照与主题交付记录——A22 视觉部分转通过，响应式断点转 P10-06，哈希按 1.4 节规则于 P10-06 轮补记）、3ca697b（P10-06 共享 useViewport 四档断点/列表与导航抽屉/详情覆盖视图/表格局部滚动，含三处真实缺陷修复）、cc93493（P10-06 响应式实测记录与 A22 转通过，哈希按 1.4 节规则于 P10-07 轮补记）、0bdb349（P10-07 长内容与异常态五处真实缺陷修复——详情页长名折行、失败原因可读、连点去重、工作区标题兜底）、d8b0ff9（P10-07 长内容与异常态八项实测记录与 A22 证据，哈希按 1.4 节规则于 P10-08 轮补记）、802e853（P10-08 六类上限集中声明并实读/`GET /api/limits` 生效值与来源/修掉查询上限与超时两处死配置/保留清理策略与引用保护）、eb67d15（P10-08 上限配置与清理策略记录，哈希按 1.4 节规则于 P10-09 轮补记）、b25b880（P10-09 CI 三档门禁、自动集成分组、真实模型与浏览器显式任务、跳过不计通过）、bef9423（P10-09 CI 门禁记录与 P10 阶段任务完成，哈希按 1.4 节规则于下一轮补记）。P00 基线 2e5ea37。另：codex/integrate-workflow 会话已于 2026-11-02 将 P06 流程校验器预集成上主线——f9a2244（合并 codex/workflow-validation@5854f56）、7dc3d83（根依赖 jsonschema==4.25.1）、a92cfec（在该结果上合入 P04-07 主线链 f79aebd）、ab8a24e（集成记录），P04-08 与阶段验收即在含该模块的合并树上通过（全套 260 passed = P04 基线 144 + 校验器 115 + P04-08 新增 1）。
+提交基线（按第 1.4 节规则补记上一阶段提交）：P01 阶段完成提交 cbaee9b（P01-02 网关接入与账号基线）、54c3cc2（P01-03..06 数据目录/受限查询/A-B 授权作用域）、5d3be5e（P01-07..09 演示数据、O1001 映射、授权边界重置）、9b85ea3（P01 阶段验收记录与进度清单）。P02 阶段完成提交 54fe3a8（P02-01 checkpoint 验证）、f6cc390（P02-02 任务队列）、d5c37cc（P02-03/04 最小流程与问题幂等）、2b0a105（P02-05/06 答案与取消竞态）、fc7f3b8（P02-07/08 Worker 与强杀窗口）、02028da（P02 阶段验收记录与技术验证实测）。P03 进行中提交 19388a2（P03-01 身份表迁移与 identity 模块）、45e4329（P03-02 会话生命周期与凭据重置）、24a5776（P03-03 会话用途分离、安全 Cookie 与 CSRF 来源检查）、39c3415（P03-04 正式执行上下文与统一对象归属）、2f2b650（P03-05 账号启停与执行上下文复查点）、1506cfc（P03-06 两端登录页面与路由状态恢复）、1ffe7d8（P03 阶段验收记录）。P04 进行中提交 da17671（--no-ff 合并 codex/usage-billing：P04-06/P04-07 纯用量计费内核，合入前审查代码与 11 项内核测试、合入后全套 pytest 86 passed）、939d388（P04-01 Provider 配置修订/价格修订/单行指针与 DeepSeek 模板）、95a1f63（P04-01 进度记录）、cbf8d29（P04-02 Key 服务端加密保存）、9510fae（P04-02 进度记录）、5145fff（P04-03 保存/连接测试/明确切换 + 真实 DeepSeek 兼容验证）、cb3eaf4（P04-03 进度记录）、a26af88（P04-04 统一模型调用入口 + 真实端点流式/工具/取消验证）、4172706（P04-04 进度记录）、fcb6191（P04-05 model_calls 落库 + 真实调用计量在线验证）、5655361（P04-05 进度记录）、1c4cdf8（P04-07 流式调用落库与归属接线 + 真实网关在线验证）、5cdf034（P04-08 Provider 管理页面/用量接口/页面验证记录与计划勾选）、b67c698（P04 阶段验收记录与进度更新）、4ebc490（P06 校验器预集成基线登记）。P05 进行中提交 3aafe38（P05-01 agent 循环）、17710ae（P05-02 工具接入与 GraphInterrupt 穿透修复）、7ac3b82（P05-03 会话/消息/对话任务持久化与串行）、cc021bb（P05-03 进度记录）、2661ac0（P05-04 读取/SSE/游标/快照）、55a3f10（P05-04 进度记录与 P05-05 执行入口）、e8b23c0（P05-05 用户端四区工作区与真实事件流恢复）、769080a（Worker 任务耗尽收敛孤儿运行 + chat 工厂传会话工厂，含 2 项回归）、eba3e3f（P05-05 进度记录与计划勾选）、b4f101f（P05-06 问题正文历史与输入区上方唯一操作表单）、f00f171（P05-07 用户停止端点与取消传播子运行、空结果失败及停止竞态收敛）、4c155b7（P05-07 等待收线重发问题事件，重连不误报断连）、e7345e9（P05-07 恢复执行预算按执行时段重置，不含用户等待时间）、01b1a61（P05-07 输入区停止/停止中/等待/断连/错误状态与流自建重连）、22bae94（P05-07 进度记录与计划勾选）、86e0b9f（P05-08 阅读暂停跟随与回到最新入口，切换会话从底部开始）、45a948b（P05-08 进度记录与计划勾选）、cee4897（P05 Worker 空闲对账补写强杀窗口丢失的 run_finished，含回归）、f9aa7ab（P05 阶段验收记录与进度更新）。P06 进行中提交 15ebfe2（P06-05/06 技能不可变修订与受限文本文件存储，正式工具契约接入校验器）、1d46a54（P06-07 技能 CRUD、草稿、启停与删除）、02e7f2d（P06-08/09 合法配置编译 LangGraph 执行，run_workflow 正式与试运行）、6d25a9d（P06-10/11 父子任务关联、幂等唤醒与终态信封回填）、ade5dfc（P06 阶段验收记录与进度更新）。P07 进行中提交 4274b96（Worker 执行异常路径固化任务标识字段，任务行被外部删除时处置 lost 不再逃逸 ObjectDeletedError，含 2 项回归）、c826faf（P07-01 manage_workflows/validate_workflow 接入 Agent 与进度记录）、926198c（P07-02 制作循环落地，校验与修正各设 5 次上限，超限如实收敛）、548503f（P07-03 技能成果入口与右侧流程/修改/校验三标签，skill_updated/skill_validated 事件随运行流推送）、2806962（P07-04 流程预览执行路径对照、修改标签业务摘要与文件差异、校验问题定位节点）、77f335d（P07-05 页面试运行入口，收集输入经同一 create_skill_run 服务执行，轮询展示步骤结果与命中路径）、87f60b2（P07-06 页面保存修订入口，草稿必过统一校验，通过即新个人修订本人可用）、c6595ad（P07-07 我的技能页面，搜索/来源筛选/详情/使用/对话修改/复制修改/启停/删除/历史修订，写路径与工具同服务）、491f107（P07-08 运行记录页，跨技能运行列表与详情、等待中返回原问题就地作答、重新执行创建新运行）、8ac3282（P07-09 输入区技能选择与版本片、可移除引用标签随消息携带，技能页使用/修改预选回当前会话不自动运行）、12d8923（P07 阶段验收修复——制作提示内嵌合法样例、校验反馈点名多余字段、会话内子技能问答可经答案端点恢复，含 3 项回归）、52388c9（P07 阶段验收记录——在线 E2E 26 项全过、修复登记与基线补记）。P08 进行中提交 491a5ae（P08-01 共享仓库数据模型——共享技能/不可变版本/安装记录/推荐指针与个人修订分开保存）、ab875ce（P08-02 上传绑定明确选定的个人修订/共享版本号/共享意图——保存与试运行不触发上传，说明文本不授予意图）、be68855（P08-03 上传包内容筛查——疑似凭据阻断不落行（掩码反馈），疑似业务数据标记随版本落库待人工复核）、aa54b6f（P08-04 包入口限定——仅从个人修订上传，无归档导入端点，最终包同闸门校验与纵深防御锁定）、bbead57（P08-05 版本状态机——四态流转表与退回原因必填，推荐指针保护，内容列任何流转不可变）、897c971（P08-06 管理员仓库 API 与基础界面——版本校验/发布/废弃/推荐指针，多版本并存发布）、3974297（P08-07 仓库搜索/详情/版本视图——作者与输入示例依赖已发布版本，他人未发布 403 不可读）、11193bb（P08-08 指定版本下载/兼容检查/安装与仓库页——副本来源哈希可追踪，安装不增权限）、ef9de1b（P08-09 主动升级同一副本追加修订——旧运行原快照，废弃阻止新装保留历史）、b73e276（P08-10 仓库三工具接入对话 Agent——八工具注册完整，固定流程禁用，上传需明确共享意图）、ea26104（P08 阶段验收 E2E——全生命周期跨项衔接与下载面卫生/哈希实测）。P09 进行中提交 f0e0a4d（P09-01 管理台布局完善——AdminShell 四模块导航骨架、AdminApi/契约对齐后端、用量费用与用户管理独立页、浏览器 GUI 验证全过）、3aef0d9（P09-01 进度记录与计划勾选）、a1d57f5（P09-02 Provider 配置与价格维护完善——连接测试结果带被测上下文与时间，Key 替换语义说明，修订表创建时间列，空态属性修复）、3f03c47（P09-03 用量费用页筛选完善——model-calls 六参数服务端筛选与同范围汇总、币种卡片下钻、filter_options 去重模型、UsageView 筛选工具栏与 GUI 验证）、90bfa4d（P09-04 明细展示当时价格/缓存分类/请求状态及完整性——价格快照随行返回与九列明细、JS 点击 GUI 验证）、eab735f（P09-05 共享技能列表/版本列表/版本详情完善——结构化处理记录、校验复核四区视图、推荐版本解析定位、流转时间戳数据库时钟统一）、9c27625（P09-06 用户维护操作——新建/范围/启停/重置/关联用量全操作落地与两处实现期缺陷修复）、dfa794f（P09-07 审计信息记录——admin_audit_log 只追加表与独立事务落行、11 个管理写端点成败全接入、审计查询端点与管理台只读页、六夹具清理补齐）。P10 进行中提交 0d494a6（P10-01 连接测试 tested_at 顶层契约修复）、bc75509（P10-01 验收报告与矩阵执行记录）、c7d3251（P10-02 A16 强杀接管续跑预算时段重置修复）、e3c8ca1（P10-02 A18 SSE 具名心跳帧+客户端帧超时看门狗+停泊轮询去 20s 上限）、f79bee5（P10-03 跨用户响应/并发冲突答案/回答停止竞态/停用改权恢复四项 HTTP 层回归）、a60d0b5（P10-03 进度记录，哈希按 1.4 节规则于本轮补记）、02e32c5（P10-04 对话运行 pinned 模型配置随运行持久化修复）、33f1c68（P10-04 进度记录，哈希按 1.4 节规则于 P10-05 轮补记）、6523e80（P10-05 主题令牌双套/切换/711 处颜色清零/问题卡片与工作区头部重排/Markdown 渲染/全局 CSS 重置）、3edb327（P10-05 对话运行工具过程事件与三项回归）、e6266eb（P10-05 效果图对照与主题交付记录——A22 视觉部分转通过，响应式断点转 P10-06，哈希按 1.4 节规则于 P10-06 轮补记）、7daa4c3（P10-06 共享 useViewport 四档断点/列表与导航抽屉/详情覆盖视图/表格局部滚动，含三处真实缺陷修复）、352fe75（P10-06 响应式实测记录与 A22 转通过，哈希按 1.4 节规则于 P10-07 轮补记）、b6b0575（P10-07 长内容与异常态五处真实缺陷修复——详情页长名折行、失败原因可读、连点去重、工作区标题兜底）、fbfbf13（P10-07 长内容与异常态八项实测记录与 A22 证据，哈希按 1.4 节规则于 P10-08 轮补记）、3de690b（P10-08 六类上限集中声明并实读/`GET /api/limits` 生效值与来源/修掉查询上限与超时两处死配置/保留清理策略与引用保护）、8280d2f（P10-08 上限配置与清理策略记录，哈希按 1.4 节规则于 P10-09 轮补记）、adf2471（P10-09 CI 三档门禁、自动集成分组、真实模型与浏览器显式任务、跳过不计通过）、4d99737（P10-09 CI 门禁记录与 P10 阶段任务完成，哈希按 1.4 节规则于下一轮补记）。P00 基线 a06d900。另：codex/integrate-workflow 会话已于 2026-11-02 将 P06 流程校验器预集成上主线——8a9a21a（合并 codex/workflow-validation@540c6ae）、24870aa（根依赖 jsonschema==4.25.1）、b45e8c5（在该结果上合入 P04-07 主线链 e9f1414）、09c0b42（集成记录），P04-08 与阶段验收即在含该模块的合并树上通过（全套 260 passed = P04 基线 144 + 校验器 115 + P04-08 新增 1）。
 
 ## 本次完成内容
 
@@ -76,7 +76,7 @@ P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与�
 - **管理台导航抽屉 + 表格局部滚动**：<1024 顶部出现 44×44 汉堡、导航转 260px 抽屉（`aria-expanded` 同步、跳页自动收起、遮罩点击关闭）；≥1024 导航常驻、无汉堡。五页在 390 下文档级横向溢出均为 0，宽表交 `.ui-table-scroll` 局部横滚（users 1021px/容器 370 → 滚 651；usage 980 → 651；audit 720/355 → 365；repository 860 → 516；providers 最小宽 780）。
 - **用户端主从三页（skills/repository/runs）**：<1024 转「列表 / 详情」单栏——无选中时列表占满、选中后详情占满并带「列表」返回条，抽屉模式配遮罩与 Esc；<768 图标导航也转抽屉（列表头 44×44 汉堡入口，Esc 后焦点归位），不再静态占掉 56px（此前 390 下列表宽 390 从 x=56 起、右缘 446 被裁切，详情只剩 334px）。
 - **窄屏表格修复**：版本表/用户表/审计表等只给 `th` 或不给 `nowrap`，390 下「文件大小」「上传用户」「2026/…」被压成逐字符竖排。给数据表 `th/td` 补 `white-space: nowrap`，审计的动作/对象/原因与运行步骤的摘要列保留折行；修复后版本表 504px 在 340 容器内局部滚 164、用户表 1021 在 370 容器内滚 651，表头与日期均单行。
-- 检查：`npm run typecheck`（4 个 workspace）、`npm run build`（两应用）通过；两端验收对象清理残留 0，Provider 指针保持模板三联（`…ds0000000001` / `…ds00000000c1` / `…ds00000000p1`）；源码提交 3ca697b。
+- 检查：`npm run typecheck`（4 个 workspace）、`npm run build`（两应用）通过；两端验收对象清理残留 0，Provider 指针保持模板三联（`…ds0000000001` / `…ds00000000c1` / `…ds00000000p1`）；源码提交 7daa4c3。
 
 ### P10-05 效果图对照与浅色/深色主题（2026-11-05 完成）
 
@@ -92,17 +92,17 @@ P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与�
 - 检查：`npm run typecheck`、`npm run build`（两应用）通过；浅/深主题切换在真实浏览器双向验证（导航/列表/主区/气泡/表格边框/代码底色逐项取计算值，浅色与效果图实测值一致、深色无未跟随元素）；后端新增 3 项过程事件回归 + 相关模块 64 passed。
 - 诚实记录：①首轮回归出现 3 项失败，定位为本机后台 Worker 抢走了测试任务（任务 `claimed_by` 为常驻 worker 而非测试 worker）——停 Worker 后重跑 64 passed，非代码缺陷；这也再次确认「跑 pytest 前必须停 Worker」的既有约束。②`test_repository_upgrade` 等含仓库夹具的模块本轮未运行，技能域表备份文件保留（`.tmp/p1005_skill_backup.pkl`）。③截图接口在本轮后段多次 `surface preparation timed out`，故浅/深核对以 DOM 计算值 + 一次成功截图（1440×820 浅色）为证据，未强补截图。
 
-### P10-04 版本与价格变更影响面复核（2026-11-05 完成，pinned 持久化缺陷修复 0fa887d）
+### P10-04 版本与价格变更影响面复核（2026-11-05 完成，pinned 持久化缺陷修复 02e32c5）
 
 - 影响面盘点（先查现状）：①个人技能修订——既有覆盖完整（执行中改修订/删技能不波及已启动运行，test_skills_runner 快照锁定组）；②仓库升级——test_upgrade_semantics 只断言运行创建即固化的快照字段，**旧运行从未在升级后真正执行**（缺口）；③Provider 切换——计量层 pinned 继承有覆盖（test_chat_runner），但对话运行「等待中切指针→恢复续跑」无在途用例（缺口）；④价格变更——「切换后旧运行续跑轮次不回落新价格、新任务取新价」无直接回归（缺口）。
-- **发现并修复真实缺陷（提交 0fa887d）**：`make_metered_chat` 的 pinned 只存闭包内存（docstring 本就要求「调用方应把返回的 pinned 随任务持久化」，对话执行器从未落实）——回答恢复（execute_conversation_resume_job）与崩溃接管（子运行唤醒同理）重建工厂时 pinned=None，下一轮调用 `pin_current_config` 重新解析**当前指针**：等待期间管理员切换指针会中途更换在途任务的模型与价格，违反 A12「旧任务用快照」。红测实锤：运行首轮 ask_user 停泊 → 切新配置修订+新价格 → 恢复作答，第二轮 model_calls 实落**新修订 ID**（期望旧修订）。
+- **发现并修复真实缺陷（提交 02e32c5）**：`make_metered_chat` 的 pinned 只存闭包内存（docstring 本就要求「调用方应把返回的 pinned 随任务持久化」，对话执行器从未落实）——回答恢复（execute_conversation_resume_job）与崩溃接管（子运行唤醒同理）重建工厂时 pinned=None，下一轮调用 `pin_current_config` 重新解析**当前指针**：等待期间管理员切换指针会中途更换在途任务的模型与价格，违反 A12「旧任务用快照」。红测实锤：运行首轮 ask_user 停泊 → 切新配置修订+新价格 → 恢复作答，第二轮 model_calls 实落**新修订 ID**（期望旧修订）。
 - 修复设计：`runs.model_pinned` JSON 列（迁移 c5e8b1f7a3d2，存量行 NULL 首段补固定）；`_ensure_run_pinned`（首段固定随 status=running 同事务提交，提交前崩溃一并回滚无半固定态；恢复/接管/唤醒三处构建前幂等调用）；`_default_chat_factory` 读 run.model_pinned 重建 PinnedModelConfig 注入 make_metered_chat（注入式测试工厂签名不变）。修订已删除时沿用 build_entry 既有 fail-closed（明确失败不自动切换）。
 - 新回归：`test_resume_keeps_pinned_model_across_pointer_switch`（真实默认工厂 + MockTransport：旧运行两轮全留启动时修订与价格、新任务取新指针值——红转绿）；`test_upgrade_mid_run_old_run_completes_on_old_version`（v1 受理运行在升级 v1→v2 后才被 Worker 领取，输出 v1 标记/哈希/修订指向不漂移，新运行 v2 语义；工作流输出内嵌版本标记使语义可区分）。
 - 夹具修复：test_repository_upgrade 首次真实执行技能运行暴露 teardown 漏清 run_steps（FK 1451 连锁致后续 4 项 setup 失败）——补 run_events/run_steps/user_questions 先清；安装者补客户 27 授权（订单锚点查询需要）。
 - 检查：受影响模块回归 **86 passed**（test_conversations 29 / test_conversations_read_api+test_chat_runner+test_model_entry_pinning 24 / test_repository_upgrade 4 / test_skills_parent_child+test_skills_runner 20 / test_agent_repository_tools+test_worker 9）；`alembic upgrade head` 应用 c5e8b1f7a3d2 幂等通过。
 - 诚实记录：跑 test_repository_upgrade 前未再备份技能域表，模块夹具无过滤清空 repository_*（即 P10-01 已登记的已知夹具行为，非新缺陷）致 P09 演示仓库行再被清空——已从 p1001_repo_backup.pkl 当场完整恢复（1 技能/2 版本/4 文件 + 推荐 v2 指针），并手工清掉连锁失败产生的 18 个 t-p809 残留用户与其运行。教训重申并扩大口径：**凡运行含仓库/技能夹具的模块（非仅全量 pytest）都要先备份技能域表**。Provider 指针本轮终态恢复模板三联。
 
-### P10-03 答案与权限并发复核（2026-11-05 完成，四项 HTTP 层回归补齐 a1d64f3）
+### P10-03 答案与权限并发复核（2026-11-05 完成，四项 HTTP 层回归补齐 f79bee5）
 
 - 覆盖盘点（先查现状再补缺口）：重复答案幂等（幂等键 resume:{qid}、任务不重复）、冲突答案（先后提交 AnswerConflict）、回答与取消竞态（双线程 + Barrier + 真实行锁，accept/cancel 恰一生效三分支）、停用撤销会话与恢复需重登——服务层自 P02/P03 起已有直接覆盖；缺口为 HTTP 层跨用户响应、真并发冲突答案、回答/停止 HTTP 竞态、停用期间改权恢复后的权限复核四项，本轮补齐（`tests/test_conversations_read_api.py` P10-03 节）。
 - 跨用户响应（A08）：B 对 A 的问题提交答案 → 400 answer_rejected（与停止端点一致的写路径归属拒绝，不泄露细节）；问题保持 open、零恢复任务（拒绝即无副作用）；本人作答不受影响。
@@ -111,13 +111,13 @@ P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与�
 - 停用改权恢复（A13）：停用即撤会话（进行中问题作答 401 session_revoked）；停用期间管理员整体替换客户白名单（1/3 → 2）；恢复不复活旧会话（旧令牌仍 401，需重登）；重登后同一开放问题可作答并推进 succeeded（冻结而非销毁）；授权范围解析即时反映新白名单。
 - 检查：`pytest tests/test_conversations_read_api.py` **14 passed**（含新增 4）；关联回归 `tests/test_conversations.py` + `tests/test_account_status.py` **33 passed**（无 Worker 在跑）。
 
-### P10-02 故障与恢复端到端（2026-11-05 完成，A16/A18 两处真实缺陷修复 6bb307f、654f753）
+### P10-02 故障与恢复端到端（2026-11-05 完成，A16/A18 两处真实缺陷修复 c7d3251、e3c8ca1）
 
 - 执行口径（计划 §4 P10-02）：Worker 强杀、租约接管、checkpoint 与应用事务之间退出、父子运行完成通知重放、SSE 重连的进程级端到端；矩阵 A07/A16/A17/A18 全部本轮实跑。环境：uvicorn 8000 + Worker + user-web 5173；真实模型经临时 Provider（Key 运行时注入、验收后全套删除、指针恢复模板）；`.tmp` 编排脚本驱动（kill 用 `taskkill //F //T` 全树强杀）。
-- **A16 Worker 强杀接管——发现并修复真实缺陷（提交 6bb307f）**：租约 = max(worker_lease_seconds, 预算+60) = 360s > 预算 300s；崩溃接管续跑从 checkpoint 恢复但不重置执行时段时钟（`started_monotonic` 随 checkpoint 持久化），原进程死亡到租约失效的等待被计入预算 → 接管必然 `time_limit_exceeded`（实测踩中：接管任务成功、运行失败超时）。修复：接管续跑分支调用 `_reset_segment_clock`（与 P05-07 用户等待不计时同语义，死等窗口不计预算）；回归测试 `test_takeover_resume_budget_excludes_dead_window`（先红后绿，模块 28 passed）。真实模型 E2E：首轮模型调用落库后强杀 Worker → 新 Worker 租约接管 → 12:19:45 接管 12:19:56 succeeded，1+1 消息、事件按序无重复、订单 30 答案正确。
+- **A16 Worker 强杀接管——发现并修复真实缺陷（提交 c7d3251）**：租约 = max(worker_lease_seconds, 预算+60) = 360s > 预算 300s；崩溃接管续跑从 checkpoint 恢复但不重置执行时段时钟（`started_monotonic` 随 checkpoint 持久化），原进程死亡到租约失效的等待被计入预算 → 接管必然 `time_limit_exceeded`（实测踩中：接管任务成功、运行失败超时）。修复：接管续跑分支调用 `_reset_segment_clock`（与 P05-07 用户等待不计时同语义，死等窗口不计预算）；回归测试 `test_takeover_resume_budget_excludes_dead_window`（先红后绿，模块 28 passed）。真实模型 E2E：首轮模型调用落库后强杀 Worker → 新 Worker 租约接管 → 12:19:45 接管 12:19:56 succeeded，1+1 消息、事件按序无重复、订单 30 答案正确。
 - **A07 用户问题恢复（进程级，本轮实跑通过）**：问题开放（waiting_user）时 API 与 Worker **双双强杀** → 重启两者 → 会话快照找回同一 question_id（user_questions 行存续）→ 按精确枚举选项作答 → 运行恢复 succeeded，订单 30 明细表逐行正确（100×14.0 / 30×3.5）、4 条事件按序无重复。诚实记录：脚本首版误用 status=='resolved' 判定（实际为 'answered'）产生过一次假「人工复核」，核心结果本就通过。
 - **A17 父子任务恢复（本轮实跑通过）**：技能经 `storage.create_skill` 服务层注入（A03 已 GUI 真实模型验证制作链路，本项聚焦恢复路径）；父任务停泊 waiting_user + waiting_on_run_id 指向子运行、子运行 running 中强杀 Worker → 新 Worker 租约接管子运行 → 子 succeeded（mode=found，customer 27）→ 队列重放唤醒父 → 父 succeeded。核对：子运行恰 1 个、父事件无重复、tool_started×1、助手消息恰 1 条。
-- **A18 SSE 断线重连——发现并修复真实缺陷（提交 654f753，三处）**：
+- **A18 SSE 断线重连——发现并修复真实缺陷（提交 e3c8ca1，三处）**：
   - 缺陷 1（半开断连不可检测）：心跳原为注释帧 `: ping`，对 EventSource 不可见；代理吞掉断连（dev 下 Vite 代理不透传、生产下半开连接）时 `onerror` 永不触发——实测页面停在「执行中」直到手动刷新。修复：具名 `event: heartbeat` 帧（无 id，不进 Last-Event-ID 游标）+ 客户端帧超时看门狗（25s 阈值 = 15s 心跳 + 10s 余量，3s tick，超时主动关闭死连接走既有重连/横幅路径）。
   - 缺陷 2（第二问实时呈现，P10-01 观察）：`startWaitingPoll` 有 20s 硬上限，而停泊可跨子运行执行（>20s）——第二问浮出时既无事件流也无轮询。修复：持续轮询 + 退避（1s×10 → 5s），仅切换会话/状态离开/运行变更时停止。
   - 回归锁定：`test_sse_heartbeat_is_named_frame`（具名帧、无 id、首帧 retry 契约）+ `_parse_sse` 心跳过滤，模块 10 passed。
@@ -129,7 +129,7 @@ P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与�
 ### P10-01 验收矩阵执行（2026-11-05 完成，验收报告 docs/acceptance-report.md 建立）
 
 - 矩阵执行方式（计划 §6）：A01~A24 逐格对照既有测试与各阶段验收记录，证据分「本轮实跑 / 引用 / 待执行」三类逐行标注进 `docs/acceptance-report.md`（P10 交付物，本项建立）。待执行项按计划归属：A07/A16/A17/A18 进程级 E2E → P10-02，A08/A09/A13 并发与权限复核 → P10-03，影响面复核 → P10-04，部署与备份 → P11。
-- 当前提交全量检查（基线 7f1c586）：`pytest` 全量 **448 passed**（无 Worker 在跑）；`alembic upgrade head` 幂等 exit 0；`npm run typecheck` 与 `npm run build`（user-web + admin-web）exit 0。
+- 当前提交全量检查（基线 0d494a6）：`pytest` 全量 **448 passed**（无 Worker 在跑）；`alembic upgrade head` 幂等 exit 0；`npm run typecheck` 与 `npm run build`（user-web + admin-web）exit 0。
 - 真实模型浏览器端到端复跑（临时用户 p10acc-a/b + 临时 Provider p10acc-relay，Key 运行时注入、验收后全套删除、指针恢复模板）：
   - 连接测试 GUI：双项通过（基础 3419ms + 结构化 required_string），**测试时间正确显示 2026-11-05 19:22:19**（tested_at 修复复核）；
   - A01 订单 30：客户 27 Company AA、2 行明细与运费 200.0 与数据库一致（截图 p10-01-a01-order30.png）；
@@ -137,9 +137,9 @@ P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与�
   - A03 全链：制作「订单概要查询」→ 校验通过 → 成果卡 + 右侧工作区 → 试运行双路径（30 命中 / 10250 not_found）→ 两次问答 → save_draft → save_revision 个人修订 2（截图 p10-01-a03-skill-saved.png）；期间 create 同名冲突不覆盖、无草稿拒绝保存、round_limit_exceeded 如实失败三处诚实行为；
   - A04：B「我的技能」0/0，A 可见修订 2（截图 p10-01-a04-skill-isolation.png）；
   - A14：A 27 条 chat 计量 198098/9154 tokens、USD 0.037599096（价格取当场所配修订），连接测试 3 条系统归属行金额待确定。
-- tested_at 契约修复（提交 7f1c586，P09 验收遗留）：内核把 tested_at 放在 result 内，契约与页面在顶层读——API 响应提升到顶层 + 回归断言（test_provider_admin_api 17 passed → 全量 448）。
+- tested_at 契约修复（提交 0d494a6，P09 验收遗留）：内核把 tested_at 放在 result 内，契约与页面在顶层读——API 响应提升到顶层 + 回归断言（test_provider_admin_api 17 passed → 全量 448）。
 - **A22 实测未通过（修复归属 P10-06，已修复并转通过）**：用户端 768 开右侧裁切约 110px、390 对话区可见仅约 70px/工作区不可见；管理台 390 五页溢出 483~604px；根因两端无 CSS 重置且无 @media 断点（唯一断点 1279px）。过程教训：首轮仅以 scrollWidth 差判「无溢出」被 overflow:hidden 裁切欺骗（假通过），改为记录各区域边界后纠正——验收须多指标交叉。P10-06 已按四档断点实现并逐档实测（见上方 P10-06 小节）。
-- 新观察（候选缺陷，转 A18/P10-02，**已在 P10-02 修复并复测通过**，见上方 A18 缺陷 2 与提交 654f753）：同一运行第二个问题浮出时表单未实时渲染（composer 已锁）、刷新后快照正确恢复可作答——疑 SSE 断线或快照推送时机。
+- 新观察（候选缺陷，转 A18/P10-02，**已在 P10-02 修复并复测通过**，见上方 A18 缺陷 2 与提交 e3c8ca1）：同一运行第二个问题浮出时表单未实时渲染（composer 已锁）、刷新后快照正确恢复可作答——疑 SSE 断线或快照推送时机。
 - 数据与清理：临时对象 FK 安全清除残留 0、指针恢复模板；**开发库个人技能数据丢失事故（如实）**——全量 pytest 夹具除仓库三表外还会清空 skills/skill_revisions/skill_files（此前未登记），本轮备份仅覆盖仓库表：仓库行已恢复（source_revision_id 置空，等同 ON DELETE SET NULL），p505-demo 演示个人技能（1 技能/2 修订/4 文件）不可恢复（binlog 需 SUPER 权限不可读）；runs/会话/计量/审计不受影响。教训：全量 pytest 前备份全部技能域表或改用独立测试库。
 
 ### P09 阶段验收（2026-11-05 通过）
@@ -241,7 +241,7 @@ P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与�
 
 ### P08 阶段验收（2026-11-05 通过）
 
-- E2E 全生命周期跨项衔接（tests/test_p08_acceptance.py，真实 MySQL + 真实 HTTP，单链路串 REPO-01..07 与 A05/A10/A12/A20 的 P08 部分；提交 ecbb914）：
+- E2E 全生命周期跨项衔接（tests/test_p08_acceptance.py，真实 MySQL + 真实 HTTP，单链路串 REPO-01..07 与 A05/A10/A12/A20 的 P08 部分；提交 ea26104）：
   - 发布前不可装：A 上传 V1 即 pending——他人浏览整体不可见、安装 409「已发布」；兼容检查以当前工具契约重校验后才可装；
   - 发布→安装：管理员发布+设推荐 → 安装者浏览可见、兼容通过、安装成功，UserCustomerScope 前后一致（安装不增业务权限）；
   - 快照固定（A12/REPO-06）：安装者运行 202 任务，快照哈希=V1；
@@ -252,7 +252,7 @@ P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与�
 - 全套回归：443 passed（无活 Worker，含验收 E2E 两项与此前全部专项）。
 - 在线验证（真实模型 + uvicorn + Worker + MySQL + DB2Rest）：installer 真实对话「帮我从共享技能仓库找一个查订单的技能，先确认兼容再安装」——模型自主 browse_skill_repository 搜索→install_skill 安装，运行 4 条计费行（多轮工具往返）；数据库核验 9 项全过：个人副本 1 个且 source_repository_version_id 绑定共享版本、副本修订 content_hash 与共享版本一致（5071d2a5…）、安装事实行 installed、UserCustomerScope 仍仅 [1]、assistant 答复 565 字如实汇报；第二轮消息明确「还没要共享、别上传」——installer 名下 pending 共享版本 0 条（upload_skill 意图闸门零落库），模型答复明确重申「上传只在明确提出共享意图时发生」。Key 运行时从 zcode Provider 配置注入临时修订、全程不回显；验收后 Worker/API 按进程树终止、指针恢复模板、临时 Provider 全套删除、3 个烟测用户（p08-acc-…）及全部关联 FK 安全清除，终态核对残留为 0。
 - 环境注记（如实）：dev 库另存有 P05 起的开发环境常驻 deepseek-relay Provider（真实网关配置，P05-05 在线验收创建、P07 验收复用，计费行 58 条）与 P05-03 调试 Provider（2 条）——历史验收既有状态，本次未动；本次验收后指针在模板 Provider（无 Key），后续在线验证按 P05 同法临时注入切换。
-- 计划勾选同步：§5 P08 任务全部 [x]（此前逐项勾过），§7.1 阶段表补记 P06/P07/P08 [x]——P06/P07 此前漏勾，据各自阶段验收记录与基线提交（f7d749d、aae2c6f）补记。
+- 计划勾选同步：§5 P08 任务全部 [x]（此前逐项勾过），§7.1 阶段表补记 P06/P07/P08 [x]——P06/P07 此前漏勾，据各自阶段验收记录与基线提交（ade5dfc、52388c9）补记。
 
 ### P08-10（2026-11-04 通过）
 
@@ -264,7 +264,7 @@ P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与�
 - 场景限制（计划 2.3 节 / A06）：固定流程 tool 节点只能声明 query_database/ask_user（skills.contracts.tool_contracts 注册表机制不变）——校验器测试参数化补齐 browse_skill_repository/install_skill/validate_workflow（upload_skill 原有）；服务端注册表下逐工具复核被拒。三工具仅对话 Agent 可用，run_workflow 子流程同样写不出这些节点（不可递归安装/上传）。
 - 系统提示增共享仓库段（skills/prompt.repository_prompt，agent_runner 拼装）：先 search 后介绍、安装前 compatibility、结果如实转述、upload 只在用户明确提出共享时调用——与工具描述互补的跨工具纪律。
 - 测试（test_agent_repository_tools.py 7 项，真实 MySQL）：注册表恰好八工具与 Schema 枚举/必填项；固定流程禁用（服务端注册表复核）；browse 全动作+只读零副作用；install/upgrade 经执行器全链路（副本/事实行/守卫矩阵）；upload 意图闸门（缺/false/字符串 "true" 均拒绝零落库，显式 true 创建 pending 并绑定修订）；对话级接线（真实 Worker 路径：browse→install 两轮工具调用经 ToolMessage 回填，图构建时八工具完整传入，副本落库可追踪）。相邻回归 184 passed（agent 工具/对话/校验器）+ 仓库关键词 52 passed；前端无变更，typecheck 通过。
-- 过程教训：夹具清理顺序——conversation_messages 有 run_id 外键，必须先删消息再删运行；个人技能（source 指针）先于仓库版本删除；setup 中途抛错不执行 teardown，全局唯一名残留会级联放大后续 setup 失败（清库后再跑）。浏览器验证不适用于本项（纯 Agent 侧接入，无 UI 变更），真实模型对话路径在 P08 阶段验收 E2E 覆盖。提交 73cabd7。
+- 过程教训：夹具清理顺序——conversation_messages 有 run_id 外键，必须先删消息再删运行；个人技能（source 指针）先于仓库版本删除；setup 中途抛错不执行 teardown，全局唯一名残留会级联放大后续 setup 失败（清库后再跑）。浏览器验证不适用于本项（纯 Agent 侧接入，无 UI 变更），真实模型对话路径在 P08 阶段验收 E2E 覆盖。提交 b73e276。
 
 ### P08-09（2026-11-04 通过）
 
@@ -276,7 +276,7 @@ P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与�
 - 守卫：未安装 409 指引先安装、同版本 409「已是当前版本」、目标 pending 409「只能升级到已发布版本」、不存在 404、未登录 401。
 - 用户端仓库页：版本表行动作随 my_installation 切换——已安装版本显绿色「已安装」徽标（禁用），其它已发布版本显「升级」按钮；升级成功提示副本修订号+新哈希+「旧运行和等待中的问题继续用原快照，新运行使用新版本」。api-client 增 upgradeRepositoryVersion 端点与 RepositoryUpgradeResult/RepositoryMyInstallation 契约。
 - 测试（test_repository_upgrade.py 3 项，真实 MySQL + 真实 HTTP）：升级语义全链路（快照隔离/旧修订不可变/事实行 superseded+installed/来回切换三条事实行）；守卫矩阵；废弃阻止新装保留已有（副本/指针/修订/事实行原样，仍可升级 v2）。仓库全套 38 passed + 技能相邻回归 47 passed；前端 typecheck/build 全 workspace 通过。REPEATABLE READ 教训：HTTP 提交后先 session.rollback() 释放本会话快照再断言落库值。
-- 浏览器实测（用户端 5173 + 后端 8000，冒烟数据事后清理）：安装 v1 → 行变「已安装」徽标、v2 出「升级」→ 升级 v2 成功（副本修订 2 + 新哈希 + 快照语义说明）→ 徽标移到 v2、v1 变可切回 →「我的技能」副本修订历史 2 条（修订 2 当前「共享 2.0.0」、修订 1 保留原内容），草稿即 v2 内容。提交 fec8b96。
+- 浏览器实测（用户端 5173 + 后端 8000，冒烟数据事后清理）：安装 v1 → 行变「已安装」徽标、v2 出「升级」→ 升级 v2 成功（副本修订 2 + 新哈希 + 快照语义说明）→ 徽标移到 v2、v1 变可切回 →「我的技能」副本修订历史 2 条（修订 2 当前「共享 2.0.0」、修订 1 保留原内容），草稿即 v2 内容。提交 ef9de1b。
 
 ### P08-08（2026-11-04 通过）
 
@@ -287,13 +287,13 @@ P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与�
 - 入口面复核更新（test_repository_package_limits）：全应用仍无 multipart 路由；仓库 POST=JSON 上传 + 无请求体动作（安装/管理端状态/推荐指针），安装内容来自已入库版本行，不经任何文件导入。
 - 用户端仓库页（user-web RepositoryView + 路由 /repository/:skillId? + 图标导航开放）：左栏搜索（服务端名称/简介，防抖）+ 技能列表；详情=版本表（推荐徽标/状态中文化/仅已发布可安装）+ 版本面板（哈希前缀、输入字段（必填标星）/依赖契约/示例/节点/文件、兼容检查结果、下载哈希与文件、SKILL.md 预览）；安装成功提示带「去我的技能」链接。api-client 增 6 端点与契约类型。
 - 测试（test_repository_install.py 4 项，真实 HTTP）：下载 published/pending 403/作者自读；兼容报告 compatible 与坏版本 incompatible；安装全链路（pending 409、副本指针/哈希/草稿/事实行、授权范围不变、同版本与其它版本 409、启停）；同名后缀与双占用 409。仓库全套 35 passed + 技能相邻回归 47 passed；前端 typecheck/build 全 workspace 通过。
-- 浏览器实测（用户端 5173 + 后端 8000，冒烟数据事后清理）：安装者只见 v1（作者 pending v2 不可见）→ 兼容检查「以当前工具契约重校验通过」→ 安装成功（修订 1 + 哈希前缀提示）→ 重复安装提示「已安装该版本」→「我的技能」出现副本（未保存草稿 · 个人修订 1，文件与版本一致）。提交 2f53555。
+- 浏览器实测（用户端 5173 + 后端 8000，冒烟数据事后清理）：安装者只见 v1（作者 pending v2 不可见）→ 兼容检查「以当前工具契约重校验通过」→ 安装成功（修订 1 + 哈希前缀提示）→ 重复安装提示「已安装该版本」→「我的技能」出现副本（未保存草稿 · 个人修订 1，文件与版本一致）。提交 11193bb。
 
 ### P08-07（2026-11-04 通过）
 
 - 用户端浏览 API（app/api/user/repository.py 增补）：GET /repository/skills?q= 搜索（名称/简介模糊匹配）、GET /repository/skills/{id} 技能详情（作者显示名/简介/推荐指针/可见版本）、GET /repository/versions/{id} 版本详情——输入 Schema、依赖清单、示例（examples.json 解析，缺省 null）、节点概览、文件清单（安装前兼容检查数据源，P08-08 接续）。
 - 可见性规则（服务层 _visible_versions）：版本已发布或本人上传；无任何可见版本的技能对陌生人整体不出现在搜索/详情（403，与平台"他人对象 403"同语义；不存在 404）。管理端仍是全量视图（P08-06）。
-- 测试（test_repository_browse.py 3 项，真实 HTTP）：陌生人只见已发布技能与 published 版本、作者见自己 pending/整技能；搜索命中与零结果；版本详情 inputs/dependencies/examples/nodes/files 逐项断言；他人 pending 403、作者 200、不存在 404、未登录 401。相邻回归（upload/screening/admin/status）25 passed。提交 7c0de15。
+- 测试（test_repository_browse.py 3 项，真实 HTTP）：陌生人只见已发布技能与 published 版本、作者见自己 pending/整技能；搜索命中与零结果；版本详情 inputs/dependencies/examples/nodes/files 逐项断言；他人 pending 403、作者 200、不存在 404、未登录 401。相邻回归（upload/screening/admin/status）25 passed。提交 3974297。
 - 用户端仓库浏览界面随 P08-08 安装页一并交付（同一页面承载浏览+安装）。
 
 ### P08-06（2026-11-04 通过）
@@ -301,33 +301,33 @@ P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与�
 - 管理端 API（app/api/admin/repository.py，路由级管理台守卫 + CSRF 来源白名单）：GET /repository/skills 全量清单（含未发布/草稿/废弃版本、scan_flags、status_note、作者与上传者显示名）；GET /repository/versions/{id} 详情（元数据/流转记录/筛查标记/文件清单）；GET /repository/versions/{id}/files/{path} 文件内容（校验复核，白名单外与不存在同样 404）；POST /repository/versions/{id}/status 状态流转（与 P08-05 状态机同一实现，非法流转 409、未知状态 422）；POST/DELETE /repository/skills/{id}/recommended 推荐指针设置/清空。审计信息 P09-07 统一落库，版本侧流转历史暂由 status_note 追加承载。
 - 管理台界面（admin-web RepositoryView + 路由 /repository + 首页入口）：技能卡片 × 版本表——状态中英对照、筛查标记计数（待复核着色）、最近流转摘要；操作按状态出现：发布/退回（原因内联必填）/重新提交验证/废弃（原因）/设为推荐/清空推荐/校验查看（展开详情 + SKILL.md 内容 + 标记明细）；非法流转 409 原文展示。多版本并存：推荐是指针，同技能两个已发布版本可来回切换。
 - 测试（test_admin_repository_api.py 4 项，真实 HTTP）：清单含 scan_flags 且掩码不回显完整号码；退回缺因 409→记因退回→重新提交→发布→published→pending 拒 409→未知状态 422；未发布不可推荐 409、双版本同发布、废弃被推荐版本 409→切换指针放行→清空指针；未登录/用户端会话访问管理端 401。前端 vue-tsc 与 build 全 workspace 通过。
-- 过程教训：测试夹具在 yield 前抛错不会执行清理（无 teardown）——首错是 create_user 未传 role="admin"（默认普通用户，管理台登录 403），后续全被共享名全局唯一冲突掩盖；先清理泄漏行再修根因。提交 5362d1e。
+- 过程教训：测试夹具在 yield 前抛错不会执行清理（无 teardown）——首错是 create_user 未传 role="admin"（默认普通用户，管理台登录 403），后续全被共享名全局唯一冲突掩盖；先清理泄漏行再修根因。提交 897c971。
 
 ### P08-05（2026-11-04 通过）
 
 - 状态机（repository/storage.py set_version_status + ALLOWED_TRANSITIONS）：pending→published（发布）/ pending→draft（验证不通过退回，原因必填否则拒绝）/ draft→pending（重新提交验证）/ published→deprecated（废弃）；同状态重复、published 回退（提示"已发布内容不原地覆盖，修改请上传新版本"）、draft 直达 published、deprecated 复活、未知状态全部拒绝。
 - status_note 只追加：每次流转以 [时间][状态] 原因 一行追加，退回原因/废弃原因按时间序累积可查（A20 历史可查的数据面）。
 - 推荐指针保护（A20"推荐版本始终指向明确已发布版本"）：废弃被推荐版本前必须先切换（set_recommended_version）或清空（新增 clear_recommended_version）指针；set_recommended_version 仍只接受已发布且本技能版本（P08-01）。
-- 内容不可变实测（test_repository_status.py 4 项）：draft→pending→published 全流转后 content_hash/version_no/display_version/file_count/total_bytes/source_revision_id/scan_flags 与文件行逐项不变；修改=上传新版本（新 version_no，旧行原样）；流转表穷举拒绝路径、指针切换/清空后废弃放行、status_note 追加断言。提交 d3867f7。
+- 内容不可变实测（test_repository_status.py 4 项）：draft→pending→published 全流转后 content_hash/version_no/display_version/file_count/total_bytes/source_revision_id/scan_flags 与文件行逐项不变；修改=上传新版本（新 version_no，旧行原样）；流转表穷举拒绝路径、指针切换/清空后废弃放行、status_note 追加断言。提交 bbead57。
 
 ### P08-04（2026-11-04 通过）
 
 - 决定：不支持归档导入，仅从个人修订上传（计划的第二分支）——上传内容只取库内修订文件行，无解包通道；"限制解压后大小、文件数与路径，拒绝穿越和符号链接"由同等校验实现：文件本就不落磁盘（库内 MEDIUMTEXT 行），符号链接无从产生，穿越形态在路径规范化即拒（P06-06 规则）。
-- 测试锁定（test_repository_package_limits.py 3 项）：① 全应用路由无 multipart 文件上传端点（依赖树含 UploadFile/File 参数的路由为零），仓库写入口唯一 POST /repository/upload（JSON）；② 最终包闸门——仓库侧 create_version 对穿越/绝对路径/反斜杠/盘符、单文件超限、文件数超限全量拒绝且不落版本行（与个人修订同一 validate_file_set）；③ 纵深防御——穿越路径在创建个人技能时即被拒，不可能成为可上传修订。提交 f54ab13。
+- 测试锁定（test_repository_package_limits.py 3 项）：① 全应用路由无 multipart 文件上传端点（依赖树含 UploadFile/File 参数的路由为零），仓库写入口唯一 POST /repository/upload（JSON）；② 最终包闸门——仓库侧 create_version 对穿越/绝对路径/反斜杠/盘符、单文件超限、文件数超限全量拒绝且不落版本行（与个人修订同一 validate_file_set）；③ 纵深防御——穿越路径在创建个人技能时即被拒，不可能成为可上传修订。提交 aa54b6f。
 
 ### P08-03（2026-11-04 通过）
 
 - 内容筛查（repository/screening.py，作用于上传包全部文本文件——说明/配置/示例/引用同权）：凭据类 10 种形态（私钥块/AKIA/云秘密 Key/sk- 模型 Key/ghp_/xox-/带 ≥12 字符字面值的密码类赋值/Bearer/JWT/带凭据连接串）命中即阻断上传（422 ScreeningRejected），不产生版本行；错误反馈只含路径+类型+掩码摘录（首 4 … 尾 2），绝不回显完整密文（测试断言原文片段不在 message/detail）。
 - 疑似业务数据不阻断、转人工：手机号/18 位身份证号形态/16~19 位长数字/非合成域邮箱记入 repository_versions.scan_flags（新增列，迁移 a4b8d2e6c9f1 已应用；JSON 数组：路径/类型/掩码摘录），随上传插入、管理员复核（P08-06 展示）；合成域（example.com 等）与说明性文本（提到字段名而无值）不标记；上传响应回 scan_flags 供上传者知悉。
 - 包来源限定（测试固化）：上传包文件路径=选定修订的允许文件路径（白名单 SKILL.md/workflow.json/examples.json/references/*.md|txt，P06-06 起在个人修订侧即拒白名单外路径）——会话、执行日志与模型 Key 无进入通道；模型 Key 塞进 workflow.json 参数名会被 schema 校验直接拒（additionalProperties），藏进描述等自由文本则被筛查阻断（两层覆盖）。格式/路径/依赖/大小校验复用 validate_file_set 同一实现（P08-01 测试已固化）。
-- 验证：test_repository_screening.py 13 passed（含 8 组凭据参数化 + workflow 自由文本阻断 + 标记不阻断 + 合成不误报 + 包来源等同 + 掩码/说明文字单元）；相邻回归 test_repository_upload/test_repository_storage/test_user_skills_api 18 passed。提交 c54a075。
+- 验证：test_repository_screening.py 13 passed（含 8 组凭据参数化 + workflow 自由文本阻断 + 标记不阻断 + 合成不误报 + 包来源等同 + 掩码/说明文字单元）；相邻回归 test_repository_upload/test_repository_storage/test_user_skills_api 18 passed。提交 be68855。
 
 ### P08-02（2026-11-04 通过）
 
 - 上传服务（repository/service.py upload_from_revision，唯一仓库版本创建入口）：三要素显式绑定——revision_id 必填且按点名修订复制内容（不默认当前指针，指针可能已移动）；display_version 必填（≤32 字符）；confirm_share=True 必填（缺省 False：没有显式意图即拒绝）。归属沿用 ensure_owned（他人技能/修订 403、不存在与错配 404）；共享名公共资源——新建全局唯一（409），续传版本仅限该共享技能作者（created_by，他人 403）；简介缺省取 SKILL.md 首个标题行（服务不解析说明语义，只取首行文本）。
 - API：POST /api/user/repository/upload（用户端会话守卫），返回共享技能/版本标识与 source_revision_id（绑定可追溯）；未登录 401、参数缺失 422、名冲突 409。
 - 不触发上传（test_repository_upload.py 4 项）：保存草稿/保存修订/试运行后仓库四表零行（行为），且 skills 的 crud/runner 源码无 repository import（结构性锁定）；SKILL.md 写明"请立即上传共享给所有人"也不能自行授予意图（缺 confirm_share 仍 422 且不落行）；点名修订 1 上传时当前指针在修订 2，内容/哈希取修订 1。
-- 验证：新增 4 passed；相邻回归 test_user_skills_api/test_skills_crud/test_skills_storage/test_repository_storage 44 passed。提交 d46d96f。
+- 验证：新增 4 passed；相邻回归 test_user_skills_api/test_skills_crud/test_skills_storage/test_repository_storage 44 passed。提交 ab875ce。
 
 ### P08-01（2026-11-04 通过）
 
@@ -342,7 +342,7 @@ P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与�
 - 验收口径：按计划验收语——普通用户完成「制作订单查询技能 → 修改为先询问明细或摘要 → 校验 → 试运行 → 保存 → 新对话复用」；只有私人内容被保存、其他用户不可读；禁用影响新运行、历史记录可查。两层验证：pytest 覆盖映射（既有专项测试）+ 在线 E2E（真实 DeepSeek 网关、真实 DB2Rest 真值，HTTP 全链路）。
 - pytest 覆盖映射：制作循环（起草→校验→修正→创建，含上限与如实收敛）= test_agent_skill_tools.py 13 项；页面读写路径（试运行/保存修订/运行详情与 ask_user 拒绝/隔离 403/停用）= test_user_skills_api.py 9 项；跨用户隔离另有 test_skills_crud 专项；对话内父子与问答 = test_skills_parent_child.py（含本次新增会话通道作答回归）；全套 388 passed（385 + 验收修复新增 3）。
 - 在线 E2E（uvicorn + Worker + MySQL + DB2Rest + 真实模型，26 项检查全过）：普通用户对话内制作「订单存在性查询」→ 事件流 skill_validated(valid=True)→skill_updated(create)→run_finished，create 即修订 1 正式可用；改为先询问明细或摘要（草稿含 ask_user 选择节点，校验通过）；对话内试运行订单 30——子运行经 run_workflow 发起、waiting_user 浮出问题、答案经会话端点恢复、trial 成功且输出真值（2006-01-15、客户 27、运费 200.0、明细 2 行）；保存为修订 2（草稿清空）；新会话带引用前缀（P07-09）复用——formal 子运行成功、再答一问、助手给出业务结论；页面对话外试运行 ask_user 流程 422 诚实拒绝（提示在对话中运行，不产生运行行）；他人读详情/发起运行 403、清单与运行记录不含；停用后新运行 422（技能已停用）、历史运行（trial/formal）仍可查。验收后清理验收用户与技能，Provider 指针恢复模板。
-- 验收发现并修复三处真实缺陷（b18fa13）：① 纯要点式制作提示下真实模型写不出 schema 合法的 workflow.json（连续五轮校验全败，additionalProperties/缺字段/oneOf 多种失败）——authoring_prompt 内嵌完整合法样例（结构由回归测试锁定），模型改为"照结构改业务"，首次校验即通过；② additionalProperties 校验反馈只报数量不报字段名，模型无从修正——reason 点名多余字段（字段名是 schema 层事实，值不外泄）；③ 对话内 run_workflow 子技能运行命中 ask_user 时问题无处可答——会话快照只浮出会话任务自身问题，且子运行问题经会话答案端点会误入对话恢复（空线程上 invalid_interrupt 失败）；修复为快照补浮出等待子运行的开放问题、答案端点按运行种类分流（skill_run 走 skill_resume 在技能图/线程重放，确认题文本转 true/false）。
+- 验收发现并修复三处真实缺陷（12d8923）：① 纯要点式制作提示下真实模型写不出 schema 合法的 workflow.json（连续五轮校验全败，additionalProperties/缺字段/oneOf 多种失败）——authoring_prompt 内嵌完整合法样例（结构由回归测试锁定），模型改为"照结构改业务"，首次校验即通过；② additionalProperties 校验反馈只报数量不报字段名，模型无从修正——reason 点名多余字段（字段名是 schema 层事实，值不外泄）；③ 对话内 run_workflow 子技能运行命中 ask_user 时问题无处可答——会话快照只浮出会话任务自身问题，且子运行问题经会话答案端点会误入对话恢复（空线程上 invalid_interrupt 失败）；修复为快照补浮出等待子运行的开放问题、答案端点按运行种类分流（skill_run 走 skill_resume 在技能图/线程重放，确认题文本转 true/false）。
 - 过程记录（操作层教训，非产品缺陷）：修复代码后须同时重启 API 与 Worker（首轮重跑仍败即因 Worker 进程持有旧提示代码）；在线 E2E 与全量 pytest 不可同时进行——两者共用 jobs 表，活动 Worker 会抢跑测试任务导致双向锁等待超时（先后出现 5 项假失败，停 Worker 后复跑 12/12 与全套 388 全过）。
 
 ### P07-09（2026-11-04 通过）
@@ -405,7 +405,7 @@ P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与�
 - manage_workflows：本人技能全生命周期 12 个 action（list/summary/read_file/read_workflow/create/save_draft/discard_draft/save_revision/list_revisions/rename/set_status/delete），与页面共用 skills 服务（storage/crud）——修改流程即 save_draft（草稿只做文件限制，坏图可存）→ validate_workflow → save_revision（必过全图校验，坏图被拒且不产生修订）；AppError（归属/不存在/冲突/校验拒绝）统一转结构化错误结果回填循环继续，不中断对话。每调用独立短事务（成功 commit / AppError rollback），无 interrupt；技能循环次数由 AgentLimits.max_tool_calls 兜底。
 - 验证：pytest test_agent_skill_tools.py 5 项（真实 MySQL）——Schema 汇总与 action 枚举完整、validate 结构化 issue（合法通过/entry_missing 定位修正提示/缺必选文件/参数错误）且零状态、manage 经执行器完整生命周期（新建必过校验→查看读件→坏图草稿可存但存修订被拒→修正后存修订 2 且修订 1 不变→历史/改名/启停幂等/删除）、归属（他人读写删一律 permission_denied、清单不可见）、循环级回填（validate 结果以 ToolMessage 进第 2 轮模型输入，脚本化 agent 图实测）；test_agent_tools.py Schema 断言同步 5 工具。全套 pytest 370 passed。
 
-### Worker 执行异常路径健壮性修复（2026-11-04 通过，提交 6ca1873）
+### Worker 执行异常路径健壮性修复（2026-11-04 通过，提交 4274b96）
 
 - 缺陷来源：上一会话遗留的演示 Worker 与测试清库碰撞（model_calls 外键失效）后，任务行被外部删除；run_worker_once 的 except 分支访问回滚后已过期的 Job 实例属性（job.id/job.ownership），ObjectDeletedError 逃逸出错误处理杀死 Worker 循环。修复：领取后立即固化 job_id/ownership/kind/run_id 标量，错误路径不再依赖过期实例刷新；_converge_orphaned_run 改收 run_id 标量。scheduler.release_or_fail 本就对已删行返回 lost（session.get None 分支），无需改动。
 - 回归：pytest test_worker.py 2 项（真实 MySQL）——执行器异常且任务行仍在 → attempt 1 重排队 requeued（last_error 落库、claimed_by 清空）；执行器异常且任务行被外部会话删除提交 → 处置 lost，不抛出。队列现状核对：无 running 残留任务，无遗留 Worker 进程。
@@ -449,7 +449,7 @@ P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与�
 
 ### P06-01 ~ P06-04 接入审查（2026-11-03 通过，代码为 codex 预集成）
 
-按 codex-handoff 接入步骤审查已合入主线的校验器（workflow_validation，f9a2244/a92cfec 合并），替代再次合并：模块纯离线（无数据库/执行/联网导入）、无 eval/exec/脚本执行；workflow.schema.json 版本化（schema_version 1.0）覆盖 tool/condition/ask_user/output、输入规范、依赖、入口、路由与输出；受限引用仅 inputs#/steps.<id># + JSON Pointer（~0/~1），literal 包装，缺失路径绑定错误不隐式转空；条件运算符（eq/ne/gt/gte/lt/lte/in/exists/all/any）带类型与空值规则，大小比较仅数值不隐式转换；图检查含节点唯一、入口/边目标、无环（拓扑）、可达、每条可行路径能结束、工具依赖白名单与路径引用有效性（全路径先完成判定）；错误带错误码/节点 ID/配置路径/原因/修正提示；用户 Schema 限白名单关键字（无 $ref/远程引用）、诊断不含实际值。主线全套测试含校验器 115 项（P04-08 起 260 passed → P05 后 314 passed）。接入步骤 1 的"正式 query_database 输入/输出 Schema、版本"由本次 contracts.py 落地（见 P06-05）。
+按 codex-handoff 接入步骤审查已合入主线的校验器（workflow_validation，8a9a21a/b45e8c5 合并），替代再次合并：模块纯离线（无数据库/执行/联网导入）、无 eval/exec/脚本执行；workflow.schema.json 版本化（schema_version 1.0）覆盖 tool/condition/ask_user/output、输入规范、依赖、入口、路由与输出；受限引用仅 inputs#/steps.<id># + JSON Pointer（~0/~1），literal 包装，缺失路径绑定错误不隐式转空；条件运算符（eq/ne/gt/gte/lt/lte/in/exists/all/any）带类型与空值规则，大小比较仅数值不隐式转换；图检查含节点唯一、入口/边目标、无环（拓扑）、可达、每条可行路径能结束、工具依赖白名单与路径引用有效性（全路径先完成判定）；错误带错误码/节点 ID/配置路径/原因/修正提示；用户 Schema 限白名单关键字（无 $ref/远程引用）、诊断不含实际值。主线全套测试含校验器 115 项（P04-08 起 260 passed → P05 后 314 passed）。接入步骤 1 的"正式 query_database 输入/输出 Schema、版本"由本次 contracts.py 落地（见 P06-05）。
 
 ### P06-05 / P06-06（2026-11-03 通过）
 
@@ -468,7 +468,7 @@ P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与�
 - 缺参时回答 + 选择明细或摘要：无订单号提问 → ask_user 文本追问（表单无预选）→ 回答订单号 → choice 选项问题"明细或摘要"（不预选）→ 选"明细" → 回复与真值一致（订单 36：NWTSO-41 Clam Chowder 200×9.65=1,930、Company C、运费 7、合计 1,937）；问题卡片已答高亮、输入区表单收起，全程无需刷新。
 - 刷新及 API/Worker 重启后继续：等待态——重启 API 与 Worker 后整页刷新，操作表单唯一重现，提交答案后执行恢复完成（等待期零模型调用，P05-03 语义）；执行中——真实强杀 Worker（任务树终止，运行仅 run_started）→ 新 Worker 租约接管 → LangGraph checkpoint 续跑 → succeeded，回答与真值一致（Company C 三单 1,930/620/0、合计 2,550，并如实提示订单 81 明细数量为 0 的数据异常）。
 - 数据库不可用如实展示失败：停止 DB2Rest 容器后提问 57 号订单 → 两次工具调用均收到 query_gateway_unavailable 结构化错误回填 → 回答如实说明"查询失败/网关不可用/并非无数据或超出授权"，未编造任何数据；恢复 DB2Rest 后同会话重查 → 表头（Company AA、2006-04-22、运费 200.00、税费 0.00、状态 0）与真值一致，明细 0 行如实说明"商品金额小计无法计算、总金额无法给出"，不虚构数值；界面经 SSE 实时呈现两轮结果。
-- 验收过程中发现并修复一项真实缺陷（提交 ca08e51）：对话任务成功收尾时终态落库与 run_finished 事件发布是两个事务，强杀落在中间会永久丢失该事件（客户端从事件推导终态，刷新后过程组停"已提交"）——新增 Worker 空闲对账 reconcile_run_finished_events 补写 succeeded/cancelled 运行缺失的 run_finished（NOT EXISTS 反连接、status 以运行行为准、幂等），补回归测试后全套 pytest 314 passed；在线实测强杀产生的缺口运行经对账自愈（"已提交"→"已完成"）。
+- 验收过程中发现并修复一项真实缺陷（提交 cee4897）：对话任务成功收尾时终态落库与 run_finished 事件发布是两个事务，强杀落在中间会永久丢失该事件（客户端从事件推导终态，刷新后过程组停"已提交"）——新增 Worker 空闲对账 reconcile_run_finished_events 补写 succeeded/cancelled 运行缺失的 run_finished（NOT EXISTS 反连接、status 以运行行为准、幂等），补回归测试后全套 pytest 314 passed；在线实测强杀产生的缺口运行经对账自愈（"已提交"→"已完成"）。
 
 ### P05-08（2026-11-03 通过）
 
@@ -501,7 +501,7 @@ P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与�
 - 轻量过程行（ProcessGroup）：一次运行一组，运行中脉冲点 + 展开逐事件行（开始执行/工具业务名/提出问题等待回答/问题已回答/错误码:详情），终态自动收起为一行摘要（N 次工具调用 · 已完成/已取消/执行失败），用户手动展开优先于自动收起；不展示模型内部思维（无此事件类型）。
 - api-client 对齐 P05-03/04 真实线协议：快照（messages/active_run+last_sequence/open_questions）、SSE 具名事件监听（收线事件后主动 close 防 churn 重连）、会话列表（active_run 状态/待答数）、运行事件分页读取；删除全部 P00 草案类型。
 - 刷新恢复（快照为基线 + 事件补拉）：终态运行 active_run 为 null，按消息 run_id 补拉历史运行事件（sequence 去重）——整页刷新后过程组、失败态、助手消息完整重现且不重复；组件挂载即终态时过程组初始即收起。
-- 真实链路暴露并修复两处生产缺陷（提交 5af7be5）：① agent_runner 默认 chat 工厂把会话实例传给 make_metered_chat（契约是每轮 session_factory() 开短会话），首轮即 TypeError，任务三次重试全部失败——测试注入路径未覆盖，改传工厂本身并补回归；② Worker 执行器异常耗尽 max_attempts 后只终态化 job、Run 停留 running 永不收敛（会话串行窗口永久占用 409）——release_or_fail 返回 failed 时把 queued/running 的 Run 收敛为 failed（幂等 error 事件；waiting_user 例外：其恢复路径是答案重放）。存量孤儿运行经一次性脚本按 fail_run_with_error 语义收敛（.tmp 脚本，不入库）。
+- 真实链路暴露并修复两处生产缺陷（提交 769080a）：① agent_runner 默认 chat 工厂把会话实例传给 make_metered_chat（契约是每轮 session_factory() 开短会话），首轮即 TypeError，任务三次重试全部失败——测试注入路径未覆盖，改传工厂本身并补回归；② Worker 执行器异常耗尽 max_attempts 后只终态化 job、Run 停留 running 永不收敛（会话串行窗口永久占用 409）——release_or_fail 返回 failed 时把 queued/running 的 Run 收敛为 failed（幂等 error 事件；waiting_user 例外：其恢复路径是答案重放）。存量孤儿运行经一次性脚本按 fail_run_with_error 语义收敛（.tmp 脚本，不入库）。
 - 验证：npm typecheck 全部 0 错误；pytest 全套 299 passed（新增 2 项回归：默认工厂首轮调用不再 TypeError、chat 抛错场景经真实 run_worker_once 循环耗尽后 Run=failed + 恰一条 error 事件且会话解锁）；真实 UI 在线验证（p505-demo 会话）：发送查询订单明细 → 列表/过程组/输入区状态随 SSE 实时推进（执行中→已完成），DeepSeek 真实模型回复与数据库 probe 一致（明细两行、金额与订单 30 锚点数据一致）；任务耗尽失败的过程组如实渲染错误行；整页刷新三轮历史完整恢复无重复；截图 docs/screenshots/p05-05-chat-layout.png、p05-05-workspace-open.png。
 
 ### P05-04（2026-11-02 通过）
@@ -603,7 +603,7 @@ P10 全链路验收与界面核对 —— 进行中。P10-05 效果图对照与�
 - 回归 `backend/tests/test_providers.py` 5 passed（真实 MySQL）：模板种子+指针+内核快照一致；新增修订后旧行逐列不变；指针单行原地更新、跨 Provider/跨模型切换被拒；价格校验复用内核规则（非法币种/模式/单位/负价/缺分项价全部拒绝且库内零残留）；数据库级约束实测（重复修订号 IntegrityError；第二行指针触发 CHECK 3819——注意 MySQL 将 CHECK 违反包装为 OperationalError 而非 IntegrityError）。
 - 在线验收 `.tmp/p04_01_verify_providers.py` 全部通过：SHOW CREATE TABLE 逐一核对四表关键约束（唯一键/CHECK/外键/DECIMAL 精度）；修订不可变逐列比对（新增修订前后旧行全列相等）；alembic downgrade -1 四表删除 → upgrade head 模板与指针确定性还原、users/auth_sessions 行数不变（0→0，P03 清理后无残留账号）；测试残留 0（库内仅模板：providers=1、provider_revisions=1、price_revisions=1、provider_selection=1）。
 - 回归与一致性：后端全套 pytest 91 passed（含 Codex 内核 11 项）；alembic check 无新迁移操作；`migrations/env.py` 导入 provider_models（autogenerate 可发现四表）。
-- 关联：`codex/usage-billing` 内核已按第 1.6 节在 P03 阶段提交后的安全窗口合入 main（merge 86cce50）；本任务的数据库校验即经合入的 PriceSnapshot 完成，主线与内核首次真实集成。
+- 关联：`codex/usage-billing` 内核已按第 1.6 节在 P03 阶段提交后的安全窗口合入 main（merge da17671）；本任务的数据库校验即经合入的 PriceSnapshot 完成，主线与内核首次真实集成。
 
 ### P03 阶段验收（2026-11-02 通过）
 

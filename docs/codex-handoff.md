@@ -6,7 +6,7 @@
 
 独立目录：`C:\Users\Administrator\.codex\worktrees\workflow-validation\Work1`
 
-基线：`2e5ea37`（P00 工程及公共契约）、`28bb21a`（接手范围和协作说明，当前分支起点）。本提交自身哈希以 `git log -1` 为准，主线可用 `git log main..codex/workflow-validation --oneline` 查看。
+基线：`a06d900`（P00 工程及公共契约）、`bdcd7ee`（接手范围和协作说明，当前分支起点）。本提交自身哈希以 `git log -1` 为准，主线可用 `git log main..codex/workflow-validation --oneline` 查看。
 
 ## 完成范围与文件
 
