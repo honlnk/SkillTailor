@@ -5,6 +5,10 @@
  * （active_run.last_sequence 为游标）；本地不推进流程，终态/问题都以
  * 服务端落库结果为准——run_finished/error 后重取快照拿 assistant 消息，
  * user_question 后重取快照拿 open_questions。
+ *
+ * R2.3 竞态约束：快照响应按请求代数取最新（旧响应连同其补水/开流整体
+ * 丢弃）；事件补水覆盖活动运行与会话切换守卫；事件按 sequence 升序落位，
+ * 收敛状态不回退。
  */
 import { defineStore } from 'pinia'
 import { computed, reactive, ref, watch } from 'vue'
@@ -89,8 +93,6 @@ export interface SkillCheckResult {
 /** 模块级：事件流不需要响应式（句柄含自建重连，close 一并释放）。 */
 let stream: EventStreamHandle | null = null
 let streamRunId: string | null = null
-/** 事件补拉中（刷新恢复）：抑制首次生成自动展开（P07-03）。 */
-let hydrating = false
 
 export const useChatStore = defineStore('chat-workspace', () => {
   // ---- 工作区结构 ------------------------------------------------------
@@ -114,12 +116,19 @@ export const useChatStore = defineStore('chat-workspace', () => {
   const eventsByRun = reactive<Record<string, EventEnvelope[]>>({})
   /** 事件流给出的运行收敛状态（终态/waiting_user），快照之外的前端记忆。 */
   const outcomeByRun = reactive<Record<string, RunOutcome>>({})
+  /** 各运行已记录收敛状态的最大事件序：补水与实时流并发乱序到达时，
+   * 晚到的旧事件不得回退已记录的新终态（R2.3）。 */
+  const outcomeSequenceByRun = reactive<Record<string, number>>({})
 
   // ---- 技能成果（P07-03）-------------------------------------------------
   /** 工作区当前展示的技能（成果卡片/自动展开写入；null = 无选中）。 */
   const activeSkillId = ref<string | null>(null)
   /** 本会话是否已因首次生成自动展开过工作区（每会话一次，刷新不强制）。 */
   let artifactAutoOpened = false
+  /** 已做过「刷新恢复工作区目标」的会话：每会话首次恢复快照时从补水事件
+   * 恢复成果目标（不展开面板）；再次进入会话不重复恢复，导航不夺回用户
+   * 在会话间的选择（R2.3）。跨会话切换保留，不随 resetRunMemory 清空。 */
+  const targetRestoredConversations = new Set<string>()
 
   // ---- 输入区技能引用（P07-09）--------------------------------------------
   /** 预选技能引用：跨页保存（技能页“使用/对话修改”预选后回对话）。 */
@@ -341,48 +350,68 @@ export const useChatStore = defineStore('chat-workspace', () => {
     if (run && run.status === 'waiting_user') startWaitingPoll(run.run_id)
   }
 
-  function onEvent(envelope: EventEnvelope): void {
+  /** 收敛状态按事件序防回退：晚到的旧补水事件不覆盖已记录的新终态（R2.3）。 */
+  function recordOutcome(runId: string, sequence: number, outcome: RunOutcome): void {
+    const knownSeq = outcomeSequenceByRun[runId]
+    if (knownSeq !== undefined && sequence < knownSeq) return
+    outcomeSequenceByRun[runId] = sequence
+    outcomeByRun[runId] = outcome
+  }
+
+  function onEvent(envelope: EventEnvelope, opts: { fromHydration?: boolean } = {}): void {
     const runId = envelope.run_id
     if (!runId) return
     if (!eventsByRun[runId]) eventsByRun[runId] = []
     const list = eventsByRun[runId]
-    if (list.length === 0 || list[list.length - 1].sequence < envelope.sequence) {
-      list.push(envelope)
-    }
-    // 首次生成自动展开右侧（P07-03）：仅实时流触发——刷新/补拉不夺回
-    // 用户关闭的面板状态；每会话只自动展开一次，后续修改只更新内容。
-    if (envelope.type === 'skill_updated' && !hydrating) {
+    // 按 sequence 升序落位（R2.3）：补水与实时流可并发乱序到达，旧事件不得
+    // 被整段丢弃（刷新恢复依赖完整时间轴）；同序号（服务端每运行内唯一）
+    // 去重，重复交付不产生重复过程行、不重复触发副作用。
+    let at = list.length
+    while (at > 0 && list[at - 1].sequence > envelope.sequence) at -= 1
+    if ((at > 0 && list[at - 1].sequence === envelope.sequence)
+      || (at < list.length && list[at].sequence === envelope.sequence)) return
+    list.splice(at, 0, envelope)
+    // 首次生成自动展开右侧（P07-03）：仅实时流触发——补水只恢复工作区目标、
+    // 不展开面板（尊重用户关闭状态）；每会话只自动展开一次，后续修改只更新内容。
+    if (envelope.type === 'skill_updated') {
       const payload = envelope.payload as unknown as SkillUpdatedEventPayload
       if (payload.skill_id && payload.name) skillNames[payload.skill_id] = payload.name
-      if (!artifactAutoOpened && payload.skill_id) {
-        artifactAutoOpened = true
-        activeSkillId.value = payload.skill_id
-        workspaceOpen.value = true
-      } else if (activeSkillId.value === null && payload.skill_id) {
-        activeSkillId.value = payload.skill_id // 面板未选中时跟随最新成果
+      if (payload.skill_id && !opts.fromHydration) {
+        if (!artifactAutoOpened) {
+          artifactAutoOpened = true
+          activeSkillId.value = payload.skill_id
+          workspaceOpen.value = true
+        } else if (activeSkillId.value === null) {
+          activeSkillId.value = payload.skill_id // 面板未选中时跟随最新成果
+        }
       }
     }
     // 引用已有技能运行时，事件里只有工具调用（没有 skill_updated）：
     // 名称与选中在 sendMessage 里就已写入，这里不再重复处理。
     if (envelope.type === 'run_finished') {
       const status = (envelope.payload as { status?: RunStatus }).status ?? 'succeeded'
-      outcomeByRun[runId] = { status }
+      recordOutcome(runId, envelope.sequence, { status })
     } else if (envelope.type === 'error') {
       const payload = envelope.payload as { code?: string; message?: string }
-      outcomeByRun[runId] = {
+      recordOutcome(runId, envelope.sequence, {
         status: 'failed',
         error: { code: payload.code ?? 'error', message: payload.message },
-      }
+      })
     } else if (envelope.type === 'user_question') {
-      outcomeByRun[runId] = { status: 'waiting_user' }
+      recordOutcome(runId, envelope.sequence, { status: 'waiting_user' })
     }
-    // 状态以服务端落库为准：开始/问题/终态都重取快照（运行状态、assistant 消息、问题行）
+    // 状态以服务端落库为准：开始/问题/终态都重取快照（运行状态、assistant
+    // 消息、问题行）。补水重放的是快照已含的历史，重取只会空转——仅实时
+    // 事件触发（R2.3）。
     if (
-      envelope.type === 'run_started'
-      || envelope.type === 'user_question'
-      || envelope.type === 'run_finished'
-      || envelope.type === 'error'
-      || envelope.type === 'task_finished'
+      !opts.fromHydration
+      && (
+        envelope.type === 'run_started'
+        || envelope.type === 'user_question'
+        || envelope.type === 'run_finished'
+        || envelope.type === 'error'
+        || envelope.type === 'task_finished'
+      )
     ) {
       void refreshAfterEvent()
     }
@@ -406,38 +435,50 @@ export const useChatStore = defineStore('chat-workspace', () => {
     }
   }
 
+  /** 快照请求代数：仅最新一次请求的响应可落状态，旧响应整体丢弃（R2.3）。 */
+  let snapshotRequestSeq = 0
+
   async function loadSnapshot(options: { quiet?: boolean } = {}): Promise<void> {
     if (activeId.value === null) return
+    const requestId = ++snapshotRequestSeq
     if (!options.quiet) snapshotLoading.value = true
     try {
       const snap = await userApi.conversationSnapshot(activeId.value)
-      // 会话可能已被切换：仅当仍是当前会话时应用
-      if (snap.conversation_id === activeId.value) {
-        snapshot.value = snap
-        snapshotError.value = null
-        void hydrateRunEvents(snap)
-        const run = snap.active_run
-        if (run) openStream(run.run_id, run.last_sequence)
-      }
+      // 会话可能已被切换、或已有更新的快照请求在先：旧响应连同其事件补水、
+      // 事件流开流整体丢弃——「B 先返回，A 后返回」时 A 不得回退新状态
+      // （问题、确认、取消、终态一律以最新请求为准，R2.3）。
+      if (requestId !== snapshotRequestSeq || snap.conversation_id !== activeId.value) return
+      snapshot.value = snap
+      snapshotError.value = null
+      void hydrateRunEvents(snap)
+      const run = snap.active_run
+      if (run) openStream(run.run_id, run.last_sequence)
     } catch (err) {
-      if (!options.quiet) snapshotError.value = err instanceof Error ? err.message : '会话加载失败'
+      if (!options.quiet && requestId === snapshotRequestSeq) {
+        snapshotError.value = err instanceof Error ? err.message : '会话加载失败'
+      }
     } finally {
-      snapshotLoading.value = false
+      // 旧响应不复位加载态：复位权属于最新请求，避免盖掉在途加载的指示
+      if (requestId === snapshotRequestSeq) snapshotLoading.value = false
     }
   }
 
   /**
-   * 补拉历史运行的事件（刷新恢复）：快照只带 active_run 游标，终态后
-   * active_run 为 null——过程组没有事件行就会消失。按消息里的 run_id
-   * 逐个拉全量事件（服务端分页，终态后事件不再增长）；已在流的运行
-   * （active_run）跳过。重复事件按 sequence 去重，刷新不产生重复过程行。
+   * 补拉运行的事件（刷新恢复）：快照只带 active_run 游标，终态后 active_run
+   * 为 null——过程组没有事件行就会消失；活动运行也一样，只靠流游标之后的
+   * 事件，问题历史、成果卡与工作区目标会缺前半段（R2.3）。因此按消息里的
+   * run_id 逐个拉事件（服务端分页），活动运行从已知游标增量补齐，与事件流
+   * 重叠部分按 sequence 去重。会话切换后未落库的补水整体丢弃——旧会话不得
+   * 污染新会话的过程行与工作区目标。
    */
   async function hydrateRunEvents(snap: ConversationSnapshot): Promise<void> {
-    const activeRunId = snap.active_run?.run_id ?? null
-    hydrating = true
+    const conversationId = activeId.value
+    if (conversationId !== snap.conversation_id) return
+    const restoring = !targetRestoredConversations.has(conversationId)
+    targetRestoredConversations.add(conversationId)
     const runIds = new Set<string>()
     for (const message of snap.messages) {
-      if (message.run_id && message.run_id !== activeRunId) runIds.add(message.run_id)
+      if (message.run_id) runIds.add(message.run_id)
     }
     for (const runId of runIds) {
       try {
@@ -445,9 +486,11 @@ export const useChatStore = defineStore('chat-workspace', () => {
         const known = eventsByRun[runId]
         if (known && known.length > 0) after = known[known.length - 1].sequence
         for (;;) {
+          if (activeId.value !== conversationId) return // 会话已切换：后续补水丢弃
           const page = await userApi.runEvents(runId, after)
+          if (activeId.value !== conversationId) return
           for (const envelope of page.events) {
-            onEvent(envelope)
+            onEvent(envelope, { fromHydration: true })
           }
           if (!page.has_more || page.events.length === 0) break
           after = page.last_sequence
@@ -456,10 +499,10 @@ export const useChatStore = defineStore('chat-workspace', () => {
         // 单个历史运行补拉失败不阻塞会话展示
       }
     }
-    hydrating = false
-    // 刷新恢复：不自动展开（尊重用户上次的关闭状态），但面板已打开且
-    // 无选中时跟随最新成果，避免空白工作区。
-    if (workspaceOpen.value && activeSkillId.value === null) {
+    if (activeId.value !== conversationId) return
+    // 工作区目标恢复（R2.3）：本会话首次恢复快照时跟随最新成果（不展开面板，
+    // 尊重用户上次的关闭状态）；面板已打开且无选中时同样跟随（导航语义）。
+    if (activeSkillId.value === null && (restoring || workspaceOpen.value)) {
       const all = Object.values(artifactsByRun.value).flat()
       if (all.length > 0) activeSkillId.value = all[all.length - 1].skill_id
     }
@@ -468,6 +511,7 @@ export const useChatStore = defineStore('chat-workspace', () => {
   function resetRunMemory(): void {
     for (const key of Object.keys(eventsByRun)) delete eventsByRun[key]
     for (const key of Object.keys(outcomeByRun)) delete outcomeByRun[key]
+    for (const key of Object.keys(outcomeSequenceByRun)) delete outcomeSequenceByRun[key]
     for (const key of Object.keys(submittedQuestions)) delete submittedQuestions[key]
     activeSkillId.value = null
     artifactAutoOpened = false
