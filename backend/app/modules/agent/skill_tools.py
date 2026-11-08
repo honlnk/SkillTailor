@@ -221,86 +221,16 @@ def build_skill_tool_schemas() -> list[dict]:
 # ---------------------------------------------------------------- 纯校验
 
 
-def _issue(code: str, config_path: str, reason: str, fix_hint: str = "",
-           node_id: str | None = None) -> dict:
-    return {"code": code, "node_id": node_id, "config_path": config_path,
-            "reason": reason, "fix_hint": fix_hint}
-
-
 def validate_files_structured(files: object) -> list[dict]:
     """逐项收集文件集与流程图校验问题（与保存路径同一规则，非快速失败）。
 
-    返回 issue 列表（结构与统一校验器 ValidationIssue.as_dict 一致）；
-    空列表 = 可通过保存校验。纯函数，不触库。
+    R3.2 起实现下沉至 storage.collect_file_set_issues：保存路径与独立校验
+    用同一收集器，页面错误信封、模型工具回填与这里逐项等价。保持原入口名
+    供 validate_workflow 工具与既有调用方使用。
     """
     from app.modules.skills import storage
-    from app.modules.skills import contracts as skill_contracts
-    from app.modules.runtime.workflow_validation import validate_workflow
 
-    issues: list[dict] = []
-    if not isinstance(files, dict):
-        return [_issue("file_set_invalid", "$files", "文件集必须是 路径 -> 内容 的映射",
-                       "传入 JSON 对象：键为文件路径，值为文件内容字符串")]
-
-    normalized: dict[str, str] = {}
-    for raw_path, raw_content in files.items():
-        try:
-            path = storage.check_path(raw_path)
-            if path in normalized:
-                raise storage.SkillFileRejected(f"文件路径重复：{path}")
-            normalized[path] = storage._check_content(path, raw_content)
-        except storage.SkillFileRejected as exc:
-            issues.append(_issue(
-                "file_rejected", str(raw_path), str(exc),
-                "路径必须在文件白名单内（SKILL.md/workflow.json/examples.json/"
-                "references/ 下文本文件）且内容为文本、不超单文件大小上限"))
-
-    for required in ("SKILL.md", "workflow.json"):
-        if required not in normalized:
-            issues.append(_issue("missing_required_file", required,
-                                 f"缺少必选文件 {required}",
-                                 "技能包必须包含 SKILL.md 与 workflow.json"))
-    if "SKILL.md" in normalized and not normalized["SKILL.md"].strip():
-        issues.append(_issue("blank_skill_md", "SKILL.md", "SKILL.md 不能是空白内容",
-                             "写入技能用途、输入与输出说明"))
-
-    references = [p for p in normalized if p.startswith("references/")]
-    if len(references) > storage.MAX_REFERENCE_FILES:
-        issues.append(_issue(
-            "reference_limit", "references/",
-            f"references 文件数量超过上限（{storage.MAX_REFERENCE_FILES}）",
-            "删除多余参考文件"))
-    if len(normalized) > storage.MAX_TOTAL_FILES:
-        issues.append(_issue(
-            "file_count_limit", "$files",
-            f"文件总数超过上限（{storage.MAX_TOTAL_FILES}）", "删除多余文件"))
-    total = sum(len(c.encode("utf-8")) for c in normalized.values())
-    if total > storage.MAX_TOTAL_BYTES:
-        issues.append(_issue(
-            "total_size_limit", "$files",
-            f"包总大小超过上限（{storage.MAX_TOTAL_BYTES} 字节）", "缩减文件内容"))
-
-    if "examples.json" in normalized:
-        try:
-            storage._check_examples(normalized["examples.json"])
-        except storage.SkillFileRejected as exc:
-            issues.append(_issue("invalid_examples", "examples.json", str(exc),
-                                 "examples.json 必须是合法 JSON"))
-
-    if "workflow.json" in normalized:
-        content = normalized["workflow.json"]
-        try:
-            workflow = json.loads(content)
-            storage._parse_workflow(content)
-        except (json.JSONDecodeError, storage.SkillFileRejected) as exc:
-            issues.append(_issue(
-                "invalid_workflow_json", "workflow.json", str(exc),
-                "workflow.json 必须是含字符串 schema_version 与合法 id 的 JSON 对象"))
-        else:
-            for i in validate_workflow(
-                    workflow, tool_contracts=skill_contracts.tool_contracts()):
-                issues.append(i.as_dict())
-    return issues
+    return storage.collect_file_set_issues(files)
 
 
 # ---------------------------------------------------------------- 执行器

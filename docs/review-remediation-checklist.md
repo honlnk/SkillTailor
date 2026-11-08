@@ -27,7 +27,7 @@
 ## 阶段 R3：计费、保存、查询与运维
 
 - [x] R3.1 输出、推理、总数的组合矛盾使整条已知金额和最终金额未知；真实零、仅缺字段、全未知和混合汇总保持正确语义。（组合下界判定确定矛盾：缺输入时 out+reasoning 与缓存 hit+miss、缺输出时 inp+reasoning；矛盾整条金额未知含持久化行与汇总；真实零/仅缺字段/全未知/混合汇总语义由计费与持久化两层测试落证）
-- [ ] R3.2 非法工作流 JSON 等前置保存失败返回结构化问题，独立校验、页面和模型工具得到等价问题码、路径、原因及修正提示；草稿不变。
+- [x] R3.2 非法工作流 JSON 等前置保存失败返回结构化问题，独立校验、页面和模型工具得到等价问题码、路径、原因及修正提示；草稿不变。（收集器下沉 storage.collect_file_set_issues 为单一事实源：validate_file_set 有问题即整体拒绝并携带与独立校验逐项相等的 issues 数组；页面信封经 errors.error_body 透传、模型工具经 _error_result 回填；草稿与指针不变由离线服务层测试锁定。端到端信封回归依赖独立测试库，归 R4.6 集成套件）
 - [ ] R3.3 客户端未知总数明确为数字或空值；布尔、负数、异常计数均保持未知，覆盖真实计数响应路径。
 - [ ] R3.4 独立测试库创建脚本正确转义账号主机通配符，新环境按无凭据文档可创建测试库。
 - [ ] R3.5 本人运行详情提供安全工具结果摘要，不含参数原文、凭据或他人信息。
@@ -66,3 +66,4 @@
 | 2026-11-08 | R2.4/R2.5 | 取回暂存测试并修三处离线夹具（scheduler 租约表达式、event_exists 载荷匹配按方言分支，MySQL 语义不变；全局会话工厂定向测试库）后重立红 6 → 绿 7；全量单元 252 passed。实现：user_question 事件补 response_schema；load_context 新增协议一致性对账；恢复入口对 executor/protocol/contract 不兼容立即升级中止（终态取消+问题失效+事件一次+父唤醒一次）。 | **事故与整改**：夹具曾未定向全局会话工厂，records/minimal_flow 经应用配置把 10 行测试事件写进应用库（run_events，合成 task_id：conversation-r2-4、skill-r2-4、run-*_incompatible、child 等）；已只读清点（恰 10 行、无其他表泄漏）并定向删除（deleted=10 remaining=0），夹具已改为 patch `db._session_factory` 全局拦截。教训登记：单元测试夹具必须拦截全局会话工厂，仅 patch 模块私有入口会漏。 |
 | 2026-11-08 | R2.3 | 前端红先行 5/5 failed（旧实现：同会话并发快照旧响应覆盖新终态、补水跳过活动运行致刷新丢问题历史/成果卡、切换会话后在途补水写入新会话记忆）→ 绿 5/5；user-web 全量测试 5 passed、vue-tsc 通过、vite build 通过。实现：loadSnapshot 请求代数（仅最新响应落状态，错误/加载态复位同守卫）；hydrateRunEvents 含活动运行并按已知游标增量、会话切换前后双守卫；onEvent 按 sequence 升序落位+同序号去重+收敛状态防回退；每会话首次恢复快照恢复工作区目标（不展开面板），导航不夺回选择。 | 补水重放的历史事件不再触发快照重取（fromHydration 分流），实时事件照旧；目标恢复以「每会话首次恢复快照」为界，跨会话切换保留（不随 resetRunMemory 清空）——再次进入会话不重复夺回用户选择。浏览器回归（保存→等待提问→刷新→成果卡仍在）需完整运行环境，归 R4.5 统一执行。 |
 | 2026-11-08 | R3.1 | 计费红先行 4 failed（旧实现只查单字段上界与缓存下界：out=100+reasoning=60>total=150 判不出矛盾，known_amount 落 0.4 而非未知）→ 绿 23 passed；全量单元 252 passed。实现：normalize_usage 增加组合下界——缺输入时 out+reasoning、缺输出时 inp+reasoning、缺输入时缓存 hit+miss 均构成 total 的确定下界，越界即 total_mismatch（calculate_cost 对矛盾整条金额未知）；新增持久化层回归（矛盾行两个金额均未知；真实零、全未知、仅缺字段与混合汇总不伪造零）。 | 输入输出都已知时 reasoning 属输出明细不重复叠加（避免误判）；test_missing_total 与缓存矛盾两例旧实现已正确，保留为回归保护。持久化层测试经 build_call_row 离线构造，不连数据库。 |
+| 2026-11-08 | R3.2 | 前置保存失败红先行 6 failed / 1 passed（F5/问题 8 已修流程图问题等价，其余全红：非法 JSON/缺必选文件/路径拒绝/空白 SKILL.md 的保存拒绝不带 issues，独立校验给得出、页面与模型工具拿不到）→ 绿 7 passed；全量单元 259 passed。实现：validate_files_structured 下沉为 storage.collect_file_set_issues（保存与独立校验同一收集器），validate_file_set 改收集全部问题后整体拒绝并携带同一列表，非法 JSON 文案与 _parse_workflow 同口径；skill_tools 保留薄委托。 | 保存消息统一为「文件集未通过程序校验：{code}@{path}：{reason}」，既有 match 断言（SKILL.md/空白/单文件/references/总大小/examples/target_missing/schema_invalid/未通过程序校验）逐项核对仍满足。草稿层（save_draft）按设计仍是轻校验、消息式拒绝——草稿允许中间态，无独立校验等价物，属边界非缺陷。集成回归（HTTP 信封）依赖独立测试库，归 R4.6。 |

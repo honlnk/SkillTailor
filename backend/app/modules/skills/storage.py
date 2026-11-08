@@ -145,15 +145,111 @@ def _check_examples(content: str) -> None:
         raise SkillFileRejected(f"examples.json 不是合法 JSON：{exc.msg}") from exc
 
 
-def validate_file_set(files: Mapping[str, str], *, run_graph_checks: bool = True) -> FileSetInfo:
-    """文件集校验：路径白名单、必选文件、数量/大小限制与 workflow 结构。
+def _issue(code: str, config_path: str, reason: str, fix_hint: str,
+           node_id: str | None = None) -> dict:
+    return {"code": code, "node_id": node_id, "config_path": config_path,
+            "reason": reason, "fix_hint": fix_hint}
 
-    run_graph_checks=True 时进一步以真实工具契约执行统一流程校验
-    （validate_workflow），错误（码/节点/配置路径/原因/提示）随异常 detail
-    返回，模型与页面使用相同程序校验结果。
+
+def collect_file_set_issues(files: object, *, run_graph_checks: bool = True) -> list[dict]:
+    """逐项收集文件集与流程图校验问题（保存路径与独立校验的同一事实源）。
+
+    返回 issue 列表（结构与统一校验器 ValidationIssue.as_dict 一致：
+    code/node_id/config_path/reason/fix_hint），空列表 = 可通过保存校验。
+    纯函数，不触库。run_graph_checks=False 时跳过流程图校验（草稿/导入场景）。
+    validate_file_set 有问题即整体拒绝并携带同一列表——页面错误信封、模型
+    工具回填与独立校验因此逐项等价（R3.2）。
     """
+    issues: list[dict] = []
     if not isinstance(files, Mapping):
-        raise SkillFileRejected("文件集必须是 路径 -> 内容 的映射")
+        return [_issue("file_set_invalid", "$files", "文件集必须是 路径 -> 内容 的映射",
+                       "传入 JSON 对象：键为文件路径，值为文件内容字符串")]
+
+    normalized: dict[str, str] = {}
+    for raw_path, raw_content in files.items():
+        try:
+            path = check_path(raw_path)
+            if path in normalized:
+                raise SkillFileRejected(f"文件路径重复：{path}")
+            normalized[path] = _check_content(path, raw_content)
+        except SkillFileRejected as exc:
+            issues.append(_issue(
+                "file_rejected", str(raw_path), str(exc),
+                "路径必须在文件白名单内（SKILL.md/workflow.json/examples.json/"
+                "references/ 下文本文件）且内容为文本、不超单文件大小上限"))
+
+    for required in ("SKILL.md", "workflow.json"):
+        if required not in normalized:
+            issues.append(_issue("missing_required_file", required,
+                                 f"缺少必选文件 {required}",
+                                 "技能包必须包含 SKILL.md 与 workflow.json"))
+    if "SKILL.md" in normalized and not normalized["SKILL.md"].strip():
+        issues.append(_issue("blank_skill_md", "SKILL.md", "SKILL.md 不能是空白内容",
+                             "写入技能用途、输入与输出说明"))
+
+    references = [p for p in normalized if p.startswith("references/")]
+    if len(references) > MAX_REFERENCE_FILES:
+        issues.append(_issue(
+            "reference_limit", "references/",
+            f"references 文件数量超过上限（{MAX_REFERENCE_FILES}）",
+            "删除多余参考文件"))
+    if len(normalized) > MAX_TOTAL_FILES:
+        issues.append(_issue(
+            "file_count_limit", "$files",
+            f"文件总数超过上限（{MAX_TOTAL_FILES}）", "删除多余文件"))
+    total = sum(len(c.encode("utf-8")) for c in normalized.values())
+    if total > MAX_TOTAL_BYTES:
+        issues.append(_issue(
+            "total_size_limit", "$files",
+            f"包总大小超过上限（{MAX_TOTAL_BYTES} 字节）", "缩减文件内容"))
+
+    if "examples.json" in normalized:
+        try:
+            _check_examples(normalized["examples.json"])
+        except SkillFileRejected as exc:
+            issues.append(_issue("invalid_examples", "examples.json", str(exc),
+                                 "examples.json 必须是合法 JSON"))
+
+    if "workflow.json" in normalized:
+        content = normalized["workflow.json"]
+        try:
+            workflow = json.loads(content)
+            _parse_workflow(content)
+        except json.JSONDecodeError as exc:
+            # 与 _parse_workflow 的拒绝文案同口径（保存消息与独立校验一致）
+            issues.append(_issue(
+                "invalid_workflow_json", "workflow.json",
+                f"workflow.json 不是合法 JSON：{exc.msg}",
+                "workflow.json 必须是含字符串 schema_version 与合法 id 的 JSON 对象"))
+        except SkillFileRejected as exc:
+            issues.append(_issue(
+                "invalid_workflow_json", "workflow.json", str(exc),
+                "workflow.json 必须是含字符串 schema_version 与合法 id 的 JSON 对象"))
+        else:
+            if run_graph_checks:
+                for i in validate_workflow(
+                        workflow, tool_contracts=skill_contracts.tool_contracts()):
+                    issues.append(i.as_dict())
+    return issues
+
+
+def validate_file_set(files: Mapping[str, str], *, run_graph_checks: bool = True) -> FileSetInfo:
+    """文件集校验：与独立校验同一收集器，全部结构化问题随拒绝上行。
+
+    collect_file_set_issues 收集路径白名单、必选文件、数量/大小限制、
+    workflow 结构与（run_graph_checks=True 时）真实工具契约的统一流程校验
+    问题；有问题即整体拒绝（调用方事务回滚，草稿不变），issues 数组与独立
+    校验 validate_files_structured 逐项等价（R3.2，问题码/路径/原因/提示）。
+    无问题时再规范化构建 FileSetInfo（第二遍不会再触发拒绝）。
+    """
+    issues = collect_file_set_issues(files, run_graph_checks=run_graph_checks)
+    if issues:
+        detail = "；".join(
+            f"{i['code']}@{i['config_path'] or '$'}：{i['reason']}"
+            + (f"（节点 {i['node_id']}）" if i["node_id"] else "")
+            for i in issues[:10])
+        raise SkillFileRejected(f"文件集未通过程序校验：{detail}", issues=issues)
+
     normalized: dict[str, str] = {}
     for raw_path, raw_content in files.items():
         path = check_path(raw_path)
@@ -179,21 +275,6 @@ def validate_file_set(files: Mapping[str, str], *, run_graph_checks: bool = True
     if "examples.json" in normalized:
         _check_examples(normalized["examples.json"])
     protocol_version, workflow_id = _parse_workflow(normalized["workflow.json"])
-
-    if run_graph_checks:
-        issues = validate_workflow(
-            json.loads(normalized["workflow.json"]),
-            tool_contracts=skill_contracts.tool_contracts())
-        if issues:
-            detail = "; ".join(
-                f"{i.code}@{i.config_path or '$'}"
-                + (f"（节点 {i.node_id}）" if i.node_id else "")
-                for i in issues[:10])
-            # F5/问题 8：结构化问题数组随异常上行（错误信封与模型工具回填），
-            # 与独立校验 validate_files_structured 等价；message 保持原样。
-            raise SkillFileRejected(
-                f"workflow.json 未通过程序校验：{detail}",
-                issues=[i.as_dict() for i in issues])
 
     digest = hashlib.sha256()
     for path in sorted(normalized):
