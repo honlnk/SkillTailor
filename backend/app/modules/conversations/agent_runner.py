@@ -355,13 +355,19 @@ def _build_app(saver, *, run: Run, actor: ActorScope):
     guard = SkillAuthoringGuard()
 
     def identity_guard() -> bool:
-        """P27/F1 执行期身份复查：闭包里的 actor 不是事实源，按用户 id 重解析。
+        """P27/F1 + R1 执行期授权复查：闭包里的 actor 不是事实源，按用户重解析。
 
         每轮模型请求前、模型返回进入工具前、每个工具调用前调用；停用/收回
-        授权的失效延迟最长为一个节点边界。不可解析 → False → 图关闭式失败
-        （stop_reason=actor_unavailable，在途轮用量已由计量 chat 如实记录）。
+        授权的失效延迟最长为一个节点边界。不可解析，或授权版本已变化（在途
+        期间管理员改客户范围/停用账号）→ False → 图关闭式失败
+        （stop_reason=actor_unavailable，在途轮用量已由计量 chat 如实记录，
+        未执行的工具不伪造结果）。启动版本以构建时的 actor 为准——
+        start/resume/唤醒入口已先与 runs.authorization_version 对账。
         """
-        return get_actor_scope(run.owner_user_id) is not None
+        current = get_actor_scope(run.owner_user_id)
+        if current is None:
+            return False
+        return current.authorization_version == actor.authorization_version
 
     return build_agent_graph(
         chat=chat,
@@ -756,6 +762,18 @@ def start_conversation_run(saver, session: Session, run_id: str) -> dict:
         return {"run_id": run_id, "status": "failed",
                 "error": {"code": "actor_unavailable"}}
 
+    # R1：运行启动即锚定授权版本（新任务用最新权限）；接管存量运行时按当前
+    # 版本补锚定；已锚定而版本变化（停摆/停用窗口改权）→ 关闭式失败，
+    # 已发生的用量与已提交动作如实保留，不借旧 checkpoint 换范围续跑
+    if run.authorization_version is None:
+        run.authorization_version = actor.authorization_version
+        session.flush()
+    elif run.authorization_version != actor.authorization_version:
+        fail_run_with_error(session, run_id, code="authorization_changed")
+        session.commit()
+        return {"run_id": run_id, "status": "failed",
+                "error": {"code": "authorization_changed"}}
+
     _ensure_run_pinned(session, run)  # P10-04：首段固定；已固定则幂等复用
     app = _build_app(saver, run=run, actor=actor)
     config = _thread_config(run_id)
@@ -821,7 +839,7 @@ def execute_conversation_resume_job(saver, session: Session, job) -> str:
     """执行 conversation_resume 任务。
 
     返回 executed / waiting_user / already_done / cancelled / failed_noop /
-    actor_unavailable / invalid_interrupt。
+    actor_unavailable / authorization_changed / invalid_interrupt。
 
     崩溃窗口对账：Run 处于 running 说明上次恢复执行被中断——checkpoint 仍有
     与问题一致的待恢复 interrupt 则幂等重放 resume；答案已消费则按图进度收敛
@@ -857,6 +875,18 @@ def execute_conversation_resume_job(saver, session: Session, job) -> str:
                             payload={"question_id": question_id})
         session.commit()
         return "actor_unavailable"
+
+    # R1：恢复执行前对账启动授权版本——等待期间改权/换范围的旧运行关闭式
+    # 失败（开放问题一并失效）；存量运行未锚定则在恢复段开始处补锚定
+    if run.authorization_version is None:
+        run.authorization_version = actor.authorization_version
+        session.flush()
+    elif run.authorization_version != actor.authorization_version:
+        fail_run_with_error(session, run_id, code="authorization_changed",
+                            payload={"question_id": question_id})
+        session.commit()
+        _cancel_open_questions(run_id)
+        return "authorization_changed"
 
     question = _load_question(session, question_id)
     _ensure_run_pinned(session, run)  # P10-04：存量运行未固定则本段补固定
@@ -935,6 +965,18 @@ def _execute_child_wake_job(saver, session: Session, payload: dict) -> str:
                             payload={"child_run_id": child_run_id})
         session.commit()
         return "actor_unavailable"
+
+    # R1：父任务恢复段同样对账启动授权版本——停泊期间改权的父任务关闭式
+    # 失败，已终态的子运行不动，父子状态保持一致
+    if run.authorization_version is None:
+        run.authorization_version = actor.authorization_version
+        session.flush()
+    elif run.authorization_version != actor.authorization_version:
+        fail_run_with_error(session, run_id, code="authorization_changed",
+                            payload={"child_run_id": child_run_id})
+        session.commit()
+        _cancel_open_questions(run_id)
+        return "authorization_changed"
 
     _ensure_run_pinned(session, run)  # P10-04：父任务停泊/唤醒同用首段快照
     app = _build_app(saver, run=run, actor=actor)

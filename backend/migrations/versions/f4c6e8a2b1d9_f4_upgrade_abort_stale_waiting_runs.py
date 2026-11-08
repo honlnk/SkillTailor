@@ -4,6 +4,20 @@ Revision ID: f4c6e8a2b1d9
 Revises: b8e3adc4b04e
 Create Date: 2026-11-07 12:00:00.000000
 
+R1 修正（复核修复批问题 2）：初版 _STALE_SQL 未排除 waiting_on_run_id 非空的
+父任务——父任务等待子技能运行时，开放问题在子运行上，父自身没有开放问题
+和恢复任务，会被误判为无法排水而取消，子运行却仍可继续，父子状态分裂。
+修正后：
+- 候选必须 waiting_on_run_id IS NULL（停泊等待子运行的父任务保留，由子运行
+  终态唤醒正常排水）；
+- 被中止的运行若是子运行（父任务停泊等待它），经父子链把等待中的父任务
+  一并收敛（_CASCADE_SQL 按 parent_task_id + waiting_on_run_id 双向对账），
+  开放问题失效、父唤醒与终态事件各一次；历史已完成运行不动。
+
+已应用初版迁移的环境不会因本文件被编辑而重跑：误取消父任务遗留的仍在
+执行的孤儿子运行由补偿迁移 e6c9b3d7f2a4 收敛（不恢复已取消父任务、不伪造
+成功、不重放写工具）。
+
 升级中止策略（计划第 4 节第 7 条）：升级时尚未结束的旧运行先停止新任务并
 等待正常排水；正常完成的运行保留原终态；无法安全排水的等待或重试运行
 明确标记为升级中止并取消，由用户重新发起。
@@ -36,6 +50,7 @@ _ERROR_PAYLOAD = json.dumps({
 _STALE_SQL = """
     SELECT r.id FROM runs r
     WHERE r.status = 'waiting_user'
+      AND r.waiting_on_run_id IS NULL
       AND NOT EXISTS (
           SELECT 1 FROM user_questions q
           WHERE q.run_id = r.id AND q.status = 'open')
@@ -45,6 +60,48 @@ _STALE_SQL = """
             AND j.status IN ('queued', 'claimed', 'running'))
 """
 
+# 父子一致收敛（R1）：被中止运行若是子运行，停泊等待它的父任务一并进入
+# 中止集——父的开放问题在子运行上，子运行被中止后父同样无法排水。
+_CASCADE_SQL = """
+    SELECT DISTINCT p.id FROM runs p
+    JOIN runs c ON c.parent_task_id = p.id
+    WHERE p.status = 'waiting_user'
+      AND p.waiting_on_run_id = c.id
+      AND c.id IN :child_ids
+"""
+
+
+def _abort_one(conn, run_id: str) -> bool:
+    """取消单个等待运行并补发终态事件；并发排水/已终态时让位返回 False。"""
+    seq = conn.execute(sa.text(
+        "SELECT COALESCE(MAX(sequence), 0) + 1 FROM run_events "
+        "WHERE task_id = :run_id"), {"run_id": run_id}).scalar_one()
+    updated = conn.execute(sa.text(
+        "UPDATE runs SET status = 'cancelled', "
+        "error = CAST(:error AS JSON), finished_at = NOW() "
+        "WHERE id = :run_id AND status = 'waiting_user'"),
+        {"error": _ERROR_PAYLOAD, "run_id": run_id})
+    if updated.rowcount == 0:
+        return False  # 升级窗口内并发排水或已终态：以行锁收敛为准
+    conn.execute(sa.text(
+        "INSERT INTO run_events (id, task_id, run_id, sequence, "
+        "event_type, payload, dedup_key) VALUES (UUID(), :run_id, :run_id, "
+        ":seq, 'run_finished', "
+        "CAST(:payload AS JSON), 'cancelled')"),
+        {"run_id": run_id, "seq": seq,
+         "payload": json.dumps({"status": "cancelled",
+                                "reason": "upgrade_aborted"})})
+    conn.execute(sa.text(
+        "UPDATE user_questions SET status = 'cancelled' "
+        "WHERE run_id = :run_id AND status = 'open'"), {"run_id": run_id})
+    return True
+
+
+def _cascade_query(child_ids: list[str]):
+    """按子运行 id 集合查停泊等待中的父任务（IN 需要 expanding 绑定）。"""
+    return sa.text(_CASCADE_SQL).bindparams(
+        sa.bindparam("child_ids", expanding=True))
+
 
 def upgrade() -> None:
     conn = op.get_bind()
@@ -53,26 +110,23 @@ def upgrade() -> None:
         print("[f4 升级中止报告] 无无法排水的旧等待运行")
         return
     print(f"[f4 升级中止报告] 取消并标记 {len(stale)} 个无法排水的等待运行：")
-    for run_id in stale:
-        seq = conn.execute(sa.text(
-            "SELECT COALESCE(MAX(sequence), 0) + 1 FROM run_events "
-            "WHERE task_id = :run_id"), {"run_id": run_id}).scalar_one()
-        updated = conn.execute(sa.text(
-            "UPDATE runs SET status = 'cancelled', "
-            "error = CAST(:error AS JSON), finished_at = NOW() "
-            "WHERE id = :run_id AND status = 'waiting_user'"),
-            {"error": _ERROR_PAYLOAD, "run_id": run_id})
-        if updated.rowcount == 0:
-            continue  # 升级窗口内并发排水或已终态：以行锁收敛为准
-        conn.execute(sa.text(
-            "INSERT INTO run_events (id, task_id, run_id, sequence, "
-            "event_type, payload, dedup_key) VALUES (UUID(), :run_id, :run_id, "
-            ":seq, 'run_finished', "
-            "CAST(:payload AS JSON), 'cancelled')"),
-            {"run_id": run_id, "seq": seq,
-             "payload": json.dumps({"status": "cancelled",
-                                    "reason": "upgrade_aborted"})})
-        print(f"  - run={run_id} → cancelled (upgrade_aborted)")
+    aborted: set[str] = set()
+    frontier = list(stale)
+    while frontier:  # 级联收敛：子运行被中止后，停泊等待它的父任务同样无法排水
+        newly = [run_id for run_id in frontier if _abort_one(conn, run_id)]
+        for run_id in newly:
+            print(f"  - run={run_id} → cancelled (upgrade_aborted)")
+        for run_id in frontier:
+            if run_id not in newly:
+                print(f"  - run={run_id} 保持原状（升级窗口内已排水或已终态）")
+        aborted.update(newly)
+        if not newly:
+            break
+        parents = [row[0] for row in conn.execute(
+            _cascade_query(newly), {"child_ids": list(newly)}).fetchall()]
+        frontier = [p for p in parents if p not in aborted]
+    if not aborted:
+        print("[f4 升级中止报告] 无运行被实际中止")
 
 
 def downgrade() -> None:

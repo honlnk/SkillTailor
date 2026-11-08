@@ -59,6 +59,10 @@ class Run(Base):
     finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     """取消请求时间（P05-07）：running 先落请求，节点边界收敛 cancelled。"""
     cancel_requested_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    """启动执行时锚定的用户授权版本（R1）：恢复/接管/唤醒入口与图内节点边界
+    都按「启动版本 == 当前版本」复查，变化即关闭式终止。NULL=存量运行未锚定，
+    由接管/恢复入口按当前版本补锚定（新执行段开始处），不回填伪造历史。"""
+    authorization_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     __table_args__ = (
         Index("ix_runs_status_owner", "status", "owner_user_id"),
