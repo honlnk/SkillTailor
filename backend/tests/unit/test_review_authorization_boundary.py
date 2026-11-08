@@ -120,6 +120,11 @@ def test_resume_rechecks_original_authorization_before_graph_build(monkeypatch, 
     closed: dict = {}
     monkeypatch.setattr(agent_runner, "fail_run_with_error",
                         lambda s, rid, *, code, payload=None: closed.update(code=code))
+    # 收尾修正（R5）：授权变化收敛路径会经全局会话工厂失效开放问题，
+    # 离线测试必须桩掉该数据库入口（R2 事故教训：不拦截即触碰真实连接）
+    cancelled_questions: list[str] = []
+    monkeypatch.setattr(agent_runner, "_cancel_open_questions",
+                        lambda run_id: cancelled_questions.append(run_id))
 
     def boom(*args, **kwargs):
         raise AssertionError("授权已变化的运行不得重建图继续执行")
@@ -130,6 +135,7 @@ def test_resume_rechecks_original_authorization_before_graph_build(monkeypatch, 
 
     assert result == "authorization_changed"
     assert closed["code"] == "authorization_changed"
+    assert cancelled_questions == ["run-a"], "关闭式终止必须一并失效开放问题"
 
 
 def test_takeover_rejects_stale_authorization_before_rebuild(monkeypatch):
@@ -172,3 +178,31 @@ def test_compensation_migration_converges_orphaned_children_only():
     assert "parent_task_id" in sql, "补偿必须沿父子链定位孤儿子运行"
     assert "upgrade_aborted" in sql, "只对齐确因升级中止被取消的父任务"
     assert "NOT IN" in sql, "已终态的子运行一律不动，不伪造/不重放"
+
+
+def test_migrations_reuse_committed_cancelled_event_instead_of_reinsert():
+    """收尾 R5：已有取消终态事件时读取并复用，不重插同 dedup_key 终态事件。
+
+    真实 MySQL 行为回归在 tests/integration/test_upgrade_terminal_event_reuse.py
+    （1062 冲突红→绿）；此处锁源码结构，防止两条迁移回退成直接 INSERT。
+    """
+    for filename, anchor in (
+        ("f4c6e8a2b1d9_f4_upgrade_abort_stale_waiting_runs.py", "_abort_one"),
+        ("e6c9b3d7f2a4_r1_upgrade_abort_parent_cascade.py", "upgrade"),
+    ):
+        source = (_MIGRATIONS / filename).read_text(encoding="utf-8")
+        assert "def _cancelled_event_exists" in source, (
+            f"{filename} 缺少同键已提交事件复用守卫（升级会撞 1062）")
+        anchor_pos = source.index(f"def {anchor}")
+        call = source.find("not _cancelled_event_exists(conn", anchor_pos)
+        assert call != -1, (
+            f"{filename} 的收敛路径（{anchor}）必须先查同键已提交事件再决定是否插入")
+
+
+def test_compensation_running_cancel_request_not_refreshed():
+    """running 孤儿子运行的取消请求不覆盖更早的请求（重跑幂等）。"""
+    source = (_MIGRATIONS /
+              "e6c9b3d7f2a4_r1_upgrade_abort_parent_cascade.py").read_text(
+                  encoding="utf-8")
+    assert "cancel_requested_at IS NULL" in source, (
+        "running 分支必须带 IS NULL 守卫，迁移重跑不得刷新既有取消请求")
