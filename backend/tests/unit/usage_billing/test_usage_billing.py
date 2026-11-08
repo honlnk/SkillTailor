@@ -71,6 +71,50 @@ class UsageBillingTests(unittest.TestCase):
                 self.assertIsNone(c.final_amount)
                 self.assertIsNone(c.known_amount)
 
+    def test_known_output_plus_reasoning_above_total_is_contradiction(self):
+        u = usage({"completion_tokens": 100, "total_tokens": 150,
+                   "completion_tokens_details": {"reasoning_tokens": 60}})
+        self.assertIn("input_missing", u.issues)
+        self.assertIn("total_mismatch", u.issues)
+        c = calculate_cost(u, price())
+        self.assertIsNone(c.final_amount)
+        self.assertIsNone(c.known_amount)
+
+    def test_other_determinate_known_combinations_above_total(self):
+        cases = [
+            {"prompt_tokens": 100, "total_tokens": 150,
+             "completion_tokens_details": {"reasoning_tokens": 60}},
+            {"prompt_tokens": 80, "completion_tokens": 60,
+             "completion_tokens_details": {"reasoning_tokens": 20},
+             "total_tokens": 150},
+            {"prompt_cache_hit_tokens": 80, "prompt_cache_miss_tokens": 80,
+             "total_tokens": 150},
+        ]
+        for raw in cases:
+            with self.subTest(raw=raw):
+                c = calculate_cost(usage(raw), price())
+                self.assertIn("total_mismatch", c.issues)
+                self.assertIsNone(c.final_amount)
+                self.assertIsNone(c.known_amount)
+
+    def test_missing_total_with_other_known_fields_keeps_partial_amount(self):
+        c = calculate_cost(usage({"prompt_tokens": 100, "completion_tokens": 50}), price())
+        self.assertEqual(c.final_amount.decimal(), "0.4")
+        c = calculate_cost(usage({"completion_tokens": 50}), price())
+        self.assertIsNone(c.final_amount)
+        self.assertEqual(c.known_amount.decimal(), "0.2")
+
+    def test_summary_partial_and_contradictory_amounts(self):
+        partial = calculate_cost(usage({"prompt_tokens": 100, "completion_tokens": 50}), price())
+        contradictory = calculate_cost(usage({
+            "completion_tokens": 100, "total_tokens": 150,
+            "completion_tokens_details": {"reasoning_tokens": 60},
+        }), price())
+        grouped = summarize([partial, contradictory])[0]
+        self.assertEqual(grouped.known_total.decimal(), "0.4")
+        self.assertIsNone(grouped.final_total)
+        self.assertEqual(grouped.incomplete_count, 1)
+
     def test_total_below_reasoning_without_output_is_contradiction(self):
         # 输出缺失但 reasoning 已知：total < reasoning 同样是确定矛盾
         u = usage({"total_tokens": 50,
