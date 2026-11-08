@@ -127,7 +127,7 @@ def _count_versions(session, uploader_id: str) -> int:
         "SKILL.md": "# 筛查技能\n按订单号查询订单。"
                     "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV"})),
     ("带凭据连接串", _files(**{
-        "references/conf.md": "mysql://prod_reader:PWsup3rS3cret@10.0.0.8/work1"})),
+        "references/conf.md": "mysql://prod_reader:PWsup3rS3cret@10.0.0.8/skilltailor"})),
 ])
 def test_credentials_blocked_before_any_row(uploader, label, files):
     session = get_session_factory()()

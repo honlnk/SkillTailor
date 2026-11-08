@@ -1,4 +1,4 @@
-"""Alembic 环境：迁移只作用于应用库 work1，不触碰 Northwind。"""
+"""Alembic 环境：迁移只作用于应用库 skilltailor，不触碰 Northwind。"""
 
 from __future__ import annotations
 

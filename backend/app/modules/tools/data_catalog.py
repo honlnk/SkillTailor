@@ -269,14 +269,14 @@ _PRODUCTS = ResourceSpec(
     default_sort="id",
 )
 
-# P01-07 起可用：合成演示 schema work1_demo（scripts/demo/init_work1_demo.py 幂等初始化）
+# P01-07 起可用：合成演示 schema skilltailor_demo（scripts/demo/init_skilltailor_demo.py 幂等初始化）
 _INVENTORY_SNAPSHOT = ResourceSpec(
     name="inventory_snapshot",
     table="inventory_snapshot",
     title="库存快照",
-    description="合成库存快照（work1_demo schema）：单位、可用量与快照时间显式存储，"
+    description="合成库存快照（skilltailor_demo schema）：单位、可用量与快照时间显式存储，"
     "不从 inventory_transactions 流水推断现存量；product_id 关联 products.id。",
-    db_schema="work1_demo",
+    db_schema="skilltailor_demo",
     primary_key="id",
     fields=(
         _f("id", FieldType.INTEGER, "快照ID", "数字主键。", nullable=False),
@@ -293,9 +293,9 @@ _TICKETS = ResourceSpec(
     name="tickets",
     table="tickets",
     title="工单",
-    description="只读工单演示数据（work1_demo schema）：customer_id 关联 customers.id，"
+    description="只读工单演示数据（skilltailor_demo schema）：customer_id 关联 customers.id，"
     "order_id 可关联 orders.id；工具面仅支持查询，创建/修改被网关写拒绝（401）。",
-    db_schema="work1_demo",
+    db_schema="skilltailor_demo",
     primary_key="id",
     fields=(
         _f("id", FieldType.INTEGER, "工单ID", "数字主键。", nullable=False),
@@ -316,7 +316,7 @@ DEMO_BUSINESS = DataSourceSpec(
     db_id="db",
     title="演示业务库",
     description="经 DB2Rest 网关只读访问的 Northwind 演示数据（订单、明细、客户、商品），"
-    "以及合成演示 schema work1_demo 的库存快照与只读工单。",
+    "以及合成演示 schema skilltailor_demo 的库存快照与只读工单。",
     resources=(
         _ORDERS,
         _ORDER_DETAILS,

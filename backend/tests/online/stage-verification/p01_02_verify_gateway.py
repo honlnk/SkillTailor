@@ -4,7 +4,7 @@ Probes the local DB2Rest gateway defined in compose.yaml:
   - health endpoint works without auth
   - business reads require a valid API key (X-API-KEY header)
   - writes are rejected at the gateway auth layer
-  - application-db (work1) tables are unreachable through the gateway
+  - application-db (skilltailor) tables are unreachable through the gateway
 
 Reads DB2REST_API_KEY from the root .env; never prints the key.
 Run: backend/.venv/Scripts/python.exe backend/tests/p01_02_verify_gateway.py
@@ -99,14 +99,14 @@ s, t = call("DELETE", "/v1/rdbms/db/order_details?filter=id==30", key=API_KEY)
 show("DELETE order_details", s, t)
 results.append(("delete_denied", s in (401, 403)))
 
-# 8) app-db table unreachable: users exists only in work1, not in northwind metadata
+# 8) app-db table unreachable: users exists only in skilltailor, not in northwind metadata
 s, t = call("GET", "/v1/rdbms/db/users?limit=1", key=API_KEY)
 show("GET users(app table)", s, t)
 results.append(("app_table_unreachable", s >= 400))
 
 # 9) explicit schema-prefixed app-db access -> denied
-s, t = call("GET", "/v1/rdbms/db/work1.users?limit=1", key=API_KEY)
-show("GET work1.users", s, t)
+s, t = call("GET", "/v1/rdbms/db/skilltailor.users?limit=1", key=API_KEY)
+show("GET skilltailor.users", s, t)
 results.append(("app_schema_prefixed_unreachable", s >= 400))
 
 # 10) no open directory listing at collection root

@@ -33,11 +33,11 @@ class Settings:
 
         self.env: str = os.getenv("APP_ENV", "development")
 
-        # 应用数据库（work1）
+        # 应用数据库（skilltailor）
         self.mysql_host: str = os.getenv("APP_MYSQL_HOST", "127.0.0.1")
         self.mysql_port: int = int(os.getenv("MYSQL_PORT", "3306"))
-        self.mysql_database: str = os.getenv("MYSQL_DATABASE", "work1")
-        self.mysql_user: str = os.getenv("MYSQL_USER", "work1_app")
+        self.mysql_database: str = os.getenv("MYSQL_DATABASE", "skilltailor")
+        self.mysql_user: str = os.getenv("MYSQL_USER", "skilltailor_app")
         self.mysql_password: str = os.getenv("MYSQL_PASSWORD", "")
 
         # API
@@ -50,8 +50,8 @@ class Settings:
         self.session_ttl_hours: int = int(os.getenv("SESSION_TTL_HOURS", "24"))
 
         # 会话 Cookie（P03-03）：用户端与管理台各自名称，正式环境各自主机限定
-        self.user_cookie_name: str = os.getenv("USER_COOKIE_NAME", "work1_user_session")
-        self.admin_cookie_name: str = os.getenv("ADMIN_COOKIE_NAME", "work1_admin_session")
+        self.user_cookie_name: str = os.getenv("USER_COOKIE_NAME", "skilltailor_user_session")
+        self.admin_cookie_name: str = os.getenv("ADMIN_COOKIE_NAME", "skilltailor_admin_session")
         # 空 = 不设 Domain（仅当前主机，最严格）；生产填各自主机域
         self.user_cookie_domain: str = os.getenv("USER_COOKIE_DOMAIN", "")
         self.admin_cookie_domain: str = os.getenv("ADMIN_COOKIE_DOMAIN", "")

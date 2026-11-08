@@ -57,7 +57,7 @@ def main() -> int:
         print("必须显式提供 TEST_DB_ADMIN_USER / TEST_DB_ADMIN_PASSWORD / TEST_DB_PASSWORD",
               file=sys.stderr)
         return 2
-    if TEST_DATABASE in ("work1", "northwind") or TEST_USER in ("work1_app", "root"):
+    if TEST_DATABASE in ("skilltailor", "northwind") or TEST_USER in ("skilltailor_app", "root"):
         print("测试库名或账号与应用/演示库冲突", file=sys.stderr)
         return 2
 

@@ -140,7 +140,7 @@ def main() -> int:
         resp = client.post(
             "/api/admin/tools/query-database", headers=ADMIN,
             json={"datasource": "demo-business", "resource": "orders",
-                  "sql": "SELECT * FROM work1.users"},  # 原始 SQL 无承载位置
+                  "sql": "SELECT * FROM skilltailor.users"},  # 原始 SQL 无承载位置
         )
         body = resp.json()
         record("http:raw_sql_key_forbidden",

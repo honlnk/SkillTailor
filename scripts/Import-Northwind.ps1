@@ -20,7 +20,7 @@ function Invoke-RootQuery([string]$Sql) {
 }
 
 Push-Location $projectRoot
-$stage = '/tmp/work1-northwind-' + [Guid]::NewGuid().ToString('N')
+$stage = '/tmp/skilltailor-northwind-' + [Guid]::NewGuid().ToString('N')
 $stageCreated = $false
 try {
     $exists = Invoke-RootQuery "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'northwind';"

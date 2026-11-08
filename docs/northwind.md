@@ -13,10 +13,10 @@
 | 数据库 | `northwind` |
 | 只读账号 | `northwind_reader` |
 | 密码 | 本地 `.env` 的 `MYSQL_NORTHWIND_PASSWORD` |
-| 权限 | 仅 `northwind.*` 与演示库 `work1_demo.*` 的 SELECT 权限，无任何写权限 |
+| 权限 | 仅 `northwind.*` 与演示库 `skilltailor_demo.*` 的 SELECT 权限，无任何写权限 |
 | 字符集 | `utf8mb4` |
 
-应用数据库 `work1` 与样例业务数据库 `northwind` 独立。`work1_app` 只访问 `work1`；业务查询使用 `northwind_reader`。数据保存在原有 Docker 命名卷中。
+应用数据库 `skilltailor` 与样例业务数据库 `northwind` 独立。`skilltailor_app` 只访问 `skilltailor`；业务查询使用 `northwind_reader`。数据保存在原有 Docker 命名卷中。
 
 ## 主要数据
 
@@ -73,7 +73,7 @@ PRD 示例订单号 `O1001` 是**合成订单业务编号**，不存在于 north
 | user-a | 1（Company A）、3（Company C）、4（Company D）、27（Company AA） | 是（订单 30、57 均可见） | 工单 T-1001（客户 27/订单 30，open）、T-1003（客户 1，open） |
 | user-b | 6（Company F）、7（Company G）、8（Company H） | 否 | 工单 T-1002（客户 6，closed） |
 
-库存演示（`work1_demo.inventory_snapshot`，快照口径非流水推断）：Beer 充足 240 箱（24 瓶/箱）、Dried Plums 缺货 0 袋（即 O1001 的缺货用例：订单已购 30 袋但当前无可用量）、另有偏低用例 5 盒；快照时间统一 `2026-11-01T00:00:00`。工单为只读资源（网关层写拒绝）。
+库存演示（`skilltailor_demo.inventory_snapshot`，快照口径非流水推断）：Beer 充足 240 箱（24 瓶/箱）、Dried Plums 缺货 0 袋（即 O1001 的缺货用例：订单已购 30 袋但当前无可用量）、另有偏低用例 5 盒；快照时间统一 `2026-11-01T00:00:00`。工单为只读资源（网关层写拒绝）。
 
 ## 与 PRD 演示场景的差距及 P01 处理方式
 
@@ -86,7 +86,7 @@ PRD 示例订单号 `O1001` 是**合成订单业务编号**，不存在于 north
 | 工单 | 无工单表 | 在独立演示 schema 补充只读工单记录样例；可查询但不可创建（P01-07、P01-09） |
 | 缺货验收分支 | 无预设缺货场景 | 由合成库存快照的缺货用例提供（P01-07） |
 
-补充数据一律写入独立演示 schema，使用单独的幂等初始化脚本，不改写上游 Northwind 表结构，也不与应用库 `work1` 混用；配套独立受限读权限（P01-09）。
+补充数据一律写入独立演示 schema，使用单独的幂等初始化脚本，不改写上游 Northwind 表结构，也不与应用库 `skilltailor` 混用；配套独立受限读权限（P01-09）。
 
 ## 在新环境导入
 

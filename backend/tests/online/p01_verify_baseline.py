@@ -35,7 +35,7 @@ def test_app_account_cannot_read_business_database():
     if missing:
         pytest.skip("缺少在线数据库凭据：" + "、".join(missing))
     connection = _connect(os.environ["ONLINE_APP_MYSQL_USER"],
-                          os.environ["ONLINE_APP_MYSQL_PASSWORD"], "work1")
+                          os.environ["ONLINE_APP_MYSQL_PASSWORD"], "skilltailor")
     try:
         with connection.cursor() as cursor:
             cursor.execute("SELECT 1")
@@ -60,7 +60,7 @@ def test_readonly_account_boundary_and_order_anchor():
                 reader.commit()
             reader.rollback()
             with pytest.raises(Exception):
-                cursor.execute("SELECT COUNT(*) FROM work1.runs")
+                cursor.execute("SELECT COUNT(*) FROM skilltailor.runs")
 
             cursor.execute(
                 "SELECT c.company, p.product_name, od.quantity FROM orders o "

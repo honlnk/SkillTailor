@@ -12,12 +12,12 @@
 - 处理记录（status_note）追加 rescan_block 条目留审计；
 - 输出只含技能名/版本号/路径/类型/掩码摘录与计数，绝不回显完整密文。
 
-连接：--database-url 显式指定，或沿用应用部署环境（MYSQL_*，缺省 work1）。
+连接：--database-url 显式指定，或沿用应用部署环境（MYSQL_*，缺省 skilltailor）。
 拒绝：SKILLTAILOR_TEST_MODE=1；目标库为 skilltailor_test（除非
 --allow-test-database，仅供本脚本自身测试使用）。
 
 用法：
-  python scripts/rescan_repository_packages.py --database-url mysql+pymysql://user:pwd@host:3306/work1           # 预演
+  python scripts/rescan_repository_packages.py --database-url mysql+pymysql://user:pwd@host:3306/skilltailor           # 预演
   python scripts/rescan_repository_packages.py --database-url ... --apply                                          # 落库
 """
 
@@ -40,11 +40,11 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 def _database_url(explicit: str | None) -> str:
     if explicit:
         return explicit
-    user = os.getenv("MYSQL_USER", "work1_app")
+    user = os.getenv("MYSQL_USER", "skilltailor_app")
     password = os.getenv("MYSQL_PASSWORD", "")
     host = os.getenv("MYSQL_HOST", "127.0.0.1")
     port = os.getenv("MYSQL_PORT", "3306")
-    database = os.getenv("MYSQL_DATABASE", "work1")
+    database = os.getenv("MYSQL_DATABASE", "skilltailor")
     if not password:
         raise SystemExit("缺少 MYSQL_PASSWORD（应用部署环境）或 --database-url")
     return (f"mysql+pymysql://{user}:{password}@{host}:{port}/{database}"

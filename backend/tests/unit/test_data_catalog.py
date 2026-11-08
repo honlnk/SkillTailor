@@ -33,8 +33,8 @@ def test_enabled_resources_cover_p0107_demo_data():
     }
     inv = get_resource("demo-business", "inventory_snapshot")
     tik = get_resource("demo-business", "tickets")
-    assert inv.db_schema == "work1_demo" and inv.available
-    assert tik.db_schema == "work1_demo" and tik.available
+    assert inv.db_schema == "skilltailor_demo" and inv.available
+    assert tik.db_schema == "skilltailor_demo" and tik.available
     assert len(inv.fields) == 6 and len(tik.fields) == 8
     # 快照口径字段必须存在且可筛选
     assert {f.name for f in inv.fields} >= {"product_id", "unit", "available_quantity", "snapshot_time"}
@@ -43,7 +43,7 @@ def test_enabled_resources_cover_p0107_demo_data():
 def test_unknown_entries_rejected_by_lookup():
     assert get_datasource("mysql://evil") is None
     assert get_resource("demo-business", "users") is None
-    assert get_resource("work1", "orders") is None
+    assert get_resource("skilltailor", "orders") is None
     assert get_resource("demo-business", "orders; drop") is None
 
 

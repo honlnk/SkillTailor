@@ -11,7 +11,7 @@
 | admin-web | 5174 | 管理台（独立应用，非用户端 /admin 路由） |
 | API | 8000 | FastAPI（`/api/user`、`/api/admin`、`/api/health/*`） |
 | Worker | - | 独立进程，消费 MySQL 任务表 |
-| MySQL | 3306 | 应用库 work1 + 演示库 northwind（容器） |
+| MySQL | 3306 | 应用库 skilltailor + 演示库 northwind（容器） |
 
 ## 启动
 

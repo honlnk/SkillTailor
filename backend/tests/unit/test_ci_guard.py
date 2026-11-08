@@ -36,6 +36,18 @@ def fresh_db():
     db._session_factory = None
 
 
+def test_project_identity_defaults(monkeypatch):
+    from app.infrastructure.config import Settings
+
+    monkeypatch.setenv("SKILLTAILOR_TEST_MODE", "1")
+    for key in ("MYSQL_DATABASE", "MYSQL_USER", "USER_COOKIE_NAME", "ADMIN_COOKIE_NAME"):
+        monkeypatch.delenv(key, raising=False)
+    settings = Settings()
+    assert (settings.mysql_database, settings.mysql_user) == ("skilltailor", "skilltailor_app")
+    assert settings.user_cookie_name == "skilltailor_user_session"
+    assert settings.admin_cookie_name == "skilltailor_admin_session"
+
+
 def test_missing_test_database_fails_before_connect(monkeypatch, fresh_db):
     monkeypatch.setenv("SKILLTAILOR_TEST_MODE", "1")
     with patch("app.infrastructure.db.create_engine") as engine:
@@ -46,8 +58,8 @@ def test_missing_test_database_fails_before_connect(monkeypatch, fresh_db):
 
 def test_application_database_and_shared_checkpoint_rejected(monkeypatch):
     values = {
-        "TEST_MYSQL_DATABASE": "work1", "SKILLTAILOR_TEST_DATABASE_ACK": "work1",
-        "TEST_CHECKPOINT_MYSQL_DATABASE": "work1", "TEST_MYSQL_USER": "test_user",
+        "TEST_MYSQL_DATABASE": "skilltailor", "SKILLTAILOR_TEST_DATABASE_ACK": "skilltailor",
+        "TEST_CHECKPOINT_MYSQL_DATABASE": "skilltailor", "TEST_MYSQL_USER": "test_user",
         "TEST_MYSQL_PASSWORD": "synthetic-only",
     }
     for key, value in values.items():

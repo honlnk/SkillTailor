@@ -38,7 +38,7 @@ def test_unknown_datasource_resource_and_field_rejected():
 
 def test_unknown_resource_including_qualified_names_rejected():
     with pytest.raises(QueryValidationError, match="未登记资源"):
-        translate_query(inp(resource="work1_demo.tickets"))  # 带点的限定名不是目录资源
+        translate_query(inp(resource="skilltailor_demo.tickets"))  # 带点的限定名不是目录资源
     with pytest.raises(QueryValidationError, match="未登记资源"):
         translate_query(inp(resource="tickets; DROP TABLE x"))
 

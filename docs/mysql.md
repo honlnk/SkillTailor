@@ -26,15 +26,15 @@ powershell -ExecutionPolicy Bypass -File .\scripts\Start-Database.ps1
 | --- | --- |
 | 地址 | `127.0.0.1` |
 | 端口 | `3306`，可通过 `.env` 的 `MYSQL_PORT` 调整 |
-| 数据库 | `work1` |
-| 应用账号 | `work1_app` |
+| 数据库 | `skilltailor` |
+| 应用账号 | `skilltailor_app` |
 | 密码 | 查看本地 `.env` 的 `MYSQL_PASSWORD` |
 | 字符集 | `utf8mb4` |
 | 容器内 MySQL 时区 | UTC |
 
-MySQL 端口只绑定本机回环地址。后续同一 Compose 网络内的服务使用 `mysql:3306` 连接。
+MySQL 端口只绑定本机回环地址。后续同一 Compose 网络内的服务使用 `mysql:3306` 连接。数据库网关的完整 JDBC 地址可在 `.env` 中覆盖；若数据库已由其他 Compose 项目或独立容器提供，则改用宿主机地址，并在只重建网关时跳过依赖服务。
 
-应用账号可读写 `work1` 数据库，供后续应用开发与建表使用。已另外导入 `northwind` 业务样例库，并创建只拥有该库 SELECT 权限的 `northwind_reader` 账号，供后续业务查询与 DB2Rest 接入使用；具体资源范围仍需由后端限制。DB2Rest 尚未接入。
+应用账号可读写 `skilltailor` 数据库，供后续应用开发与建表使用。已另外导入 `northwind` 业务样例库，并创建只拥有该库与合成演示库 SELECT 权限的 `northwind_reader` 账号，供业务查询与 DB2Rest 使用；具体资源范围仍由后端目录和授权规则限制。
 
 样例库的连接说明、数据数量和查询案例见 [Northwind 测试数据](./northwind.md)。
 
@@ -47,7 +47,7 @@ docker compose stop mysql
 docker compose start mysql
 ```
 
-数据保存在 Docker 命名卷 `work1_mysql_data` 中，停止或重建容器会保留数据。不要执行 `docker compose down -v`，除非明确需要删除全部本地数据库数据。
+Compose 首次创建内置数据库时，数据保存在命名卷 `skilltailor_mysql_data` 中，停止或重建容器会保留数据。不要执行 `docker compose down -v`，除非明确需要删除该环境的全部数据库数据。本机既有 MySQL 使用独立卷 `mysql-3306-data`，不由本项目 Compose 管理，也不要对其执行删除卷操作。
 
 MySQL 镜像的初始化变量只在数据目录为空时生效；数据库已有数据后，修改 `.env` 不会自动修改数据库账号密码。
 

@@ -132,7 +132,7 @@ def main() -> int:
     # ---------- 重初始化幂等：结果回到同一状态 ----------
     before = q(admin, resource="inventory_snapshot", limit=10)
     proc = subprocess.run(
-        [str(ROOT / "backend/.venv/Scripts/python.exe"), str(ROOT / "scripts/demo/init_work1_demo.py")],
+        [sys.executable, str(ROOT / "scripts/demo/init_skilltailor_demo.py")],
         capture_output=True, text=True,
     )
     after = q(admin, resource="inventory_snapshot", limit=10)

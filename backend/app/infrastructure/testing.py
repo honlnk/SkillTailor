@@ -25,11 +25,11 @@ def require_test_database() -> TestDatabase:
             "必须显式设置 TEST_MYSQL_DATABASE，并将 SKILLTAILOR_TEST_DATABASE_ACK "
             "设为同一独立测试库名；不得使用应用库。"
         )
-    if database == "work1" or not database.endswith("_test"):
+    if database == "skilltailor" or not database.endswith("_test"):
         raise TestDatabaseRequired("TEST_MYSQL_DATABASE 必须是名称以 _test 结尾的独立测试库。")
     if checkpoint_database != database:
         raise TestDatabaseRequired("TEST_CHECKPOINT_MYSQL_DATABASE 必须与独立测试库一致。")
-    if os.getenv("TEST_MYSQL_USER", "").strip() in ("", "work1_app", "root"):
+    if os.getenv("TEST_MYSQL_USER", "").strip() in ("", "skilltailor_app", "root"):
         raise TestDatabaseRequired("TEST_MYSQL_USER 必须是仅可访问测试库的专用账号。")
     if not os.getenv("TEST_MYSQL_PASSWORD"):
         raise TestDatabaseRequired("TEST_MYSQL_PASSWORD 必须由环境显式提供。")
