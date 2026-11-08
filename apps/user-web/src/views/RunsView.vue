@@ -8,6 +8,9 @@
  *   问题端点，答案语义与对话内一致：提交即恢复执行）；
  * - 重新执行 = 以原输入与模式再次创建运行（新运行，不复用旧行）；技能已
  *   删除或流程含用户交互时如实报错；
+ * - 取消运行（R3.6）= 非终态运行的独立取消入口：待确认/等待运行即时终态
+ *   取消，执行中受理为停止中（轮询收敛）；确认、拒绝仍走问题答案端点，
+ *   三者语义分离；
  * - 非终态运行轮询刷新（1500ms，上限 200 次约 5 分钟；长时间无进展提示
  *   确认后台 Worker 是否在运行）。
  */
@@ -55,6 +58,7 @@ const detailError = ref<string | null>(null)
 const actionError = ref<string | null>(null)
 const rerunning = ref(false)
 const answering = ref(false)
+const stopping = ref(false)
 
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let pollAttempts = 0
@@ -177,6 +181,26 @@ async function rerun(): Promise<void> {
     actionError.value = err instanceof ApiError ? err.message : '重新执行失败'
   } finally {
     rerunning.value = false
+  }
+}
+
+/**
+ * 取消运行（R3.6）：待确认/等待运行即时终态取消，运行中受理为停止中
+ * （沿用轮询；收敛后详情转已取消）。与确认/拒绝（答案端点）语义分离。
+ */
+async function cancelRun(): Promise<void> {
+  const current = detail.value
+  if (!current || stopping.value) return
+  stopping.value = true
+  actionError.value = null
+  try {
+    const result = await userApi.stopRun(current.run_id)
+    if (result.status === 'cancelled') void loadList()
+    await loadDetail(current.run_id)
+  } catch (err) {
+    actionError.value = err instanceof ApiError ? err.message : '取消失败'
+  } finally {
+    stopping.value = false
   }
 }
 
@@ -329,6 +353,14 @@ onBeforeUnmount(stopPolling)
               :title="detail.skill_id ? '以原输入与模式创建新运行' : '技能已删除，无法重新执行'"
               @click="rerun"
             >重新执行</button>
+            <button
+              v-if="!isTerminal"
+              type="button"
+              class="runs-main__action runs-main__action--danger"
+              :disabled="stopping"
+              title="取消该运行：待确认/等待运行立即取消，执行中受理为停止中"
+              @click="cancelRun"
+            >{{ stopping ? '停止中…' : '取消运行' }}</button>
           </div>
         </header>
 
@@ -640,6 +672,16 @@ onBeforeUnmount(stopPolling)
   background: var(--hover-bg);
   color: var(--text-faint);
   cursor: not-allowed;
+}
+/* 取消运行（R3.6）：与确认/拒绝（问题表单）视觉分离的独立危险动作 */
+.runs-main__action--danger {
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+.runs-main__action--danger:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 .runs-main__note {
   font-size: 12px;

@@ -263,6 +263,19 @@ export class UserApi {
     return this.api.get('/api/user/runs', { limit })
   }
 
+  /**
+   * 运行级取消（R3.6 运行记录页）：与对话停止同一取消语义——待确认/等待
+   * 即时终态取消，running 返回 stopping（节点边界收敛）；确认、拒绝走答案
+   * 端点，三者语义分离。终态 → 400 stop_rejected，他人运行 404。
+   */
+  stopRun(runId: string): Promise<{
+    run_id: string
+    status: 'cancelled' | 'stopping'
+    child_runs: Record<string, string>
+  }> {
+    return this.api.post(`/api/user/runs/${runId}/stop`, {})
+  }
+
   /** 技能摘要；revision_id 缺省为当前修订。 */
   skillSummary(skillId: string, revisionId?: string): Promise<SkillSummary> {
     const query = revisionId === undefined ? '' : `?revision_id=${encodeURIComponent(revisionId)}`

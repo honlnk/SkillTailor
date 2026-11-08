@@ -424,6 +424,55 @@ def _stop_conversation(session: Session, *, conversation_id: str,
             "status": outcome, "child_runs": children}
 
 
+def stop_run(session: Session, *, run_id: str, owner_user_id: str) -> dict:
+    """运行级停止（R3.6 运行记录页取消入口）：本人运行，语义与会话停止一致。
+
+    待确认（waiting_user 含开放问题）与等待运行（queued）即时终态取消，
+    running 受理为 stopping（节点边界收敛）；确认、拒绝走答案端点，
+    取消走本入口，三者语义分离。锁序与 stop_conversation 相同（先问题行、
+    后运行行）；取消传播未终态子运行；本运行是子运行且即时终态时入队
+    父唤醒（无 Worker 收敛路径，父不能永远等一个已取消的子）。
+    """
+    try:
+        return _stop_run(session, run_id=run_id, owner_user_id=owner_user_id)
+    except AppError:
+        session.rollback()
+        raise
+
+
+def _stop_run(session: Session, *, run_id: str, owner_user_id: str) -> dict:
+    # 锁序与 accept/stop 一致：先该运行的问题行，后运行行；populate_existing
+    # 保证锁定的行以数据库为准（另一请求可能刚提交答案）。
+    questions = session.execute(
+        select(UserQuestion).where(UserQuestion.run_id == run_id)
+        .with_for_update().execution_options(populate_existing=True)
+    ).scalars().all()
+    run = session.execute(
+        select(Run).where(Run.id == run_id)
+        .with_for_update().execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if run is None or run.owner_user_id != owner_user_id:
+        raise NotFoundError("运行不存在")
+    for q in questions:
+        ensure_owned(owner_user_id=q.owner_user_id, actor_user_id=owner_user_id,
+                     what="问题", exc_factory=AnswerRejected)
+    # 与 stop_conversation 同窗口拒绝：答案已受理、恢复任务排队中，先答者获胜
+    if (run.status == "waiting_user" and run.waiting_on_run_id is None
+            and not any(q.status == "open" for q in questions)
+            and any(q.status == "answered" for q in questions)):
+        raise StopRejected("答案已提交，运行正在继续，稍后可再停止")
+    parent_id = run.parent_task_id
+    outcome = _cancel_locked_run(session, run)
+    children = _cancel_child_runs(session, run)
+    if parent_id and outcome == "cancelled":
+        # 即时终态没有 Worker 收敛路径：父唤醒在这里入队（幂等键防重复）。
+        # running → stopping 的收敛由 _finalize_cancelled 负责父唤醒。
+        from app.modules.skills import runner as skill_runner
+
+        skill_runner.wake_parent(parent_id, skill_runner.child_result_envelope(run_id))
+    return {"run_id": run_id, "status": outcome, "child_runs": children}
+
+
 # ---------------------------------------------------------------- 读取与快照（P05-04）
 
 
