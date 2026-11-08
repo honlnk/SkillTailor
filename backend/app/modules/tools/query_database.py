@@ -344,8 +344,12 @@ async def run_query_database(
                     f"{base}/count", headers=headers,
                     params={"filter": params["filter"]} if "filter" in params else None,
                 )
-                if count_resp.status_code == 200 and isinstance(count_resp.json().get("count"), int):
-                    total_available = count_resp.json()["count"]
+                count = count_resp.json().get("count") if count_resp.status_code == 200 else None
+                # R3.3：客户端未知总数是数字或空值——布尔是 int 子类、负数与
+                # 非整数都违反契约（minimum 0），一律保持未知（null），不把
+                # 异常计数当真、也不让整条查询失败。
+                if type(count) is int and count >= 0:
+                    total_available = count
     except httpx.TimeoutException as exc:
         raise QueryTimeoutError("查询超时", detail=f"{resource.name} 预算 {budget_ms}ms") from exc
     except httpx.TransportError as exc:

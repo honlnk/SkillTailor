@@ -223,3 +223,85 @@ def test_build_result_conforms_to_official_output_contract():
     assert cases[1].page.total_available is None
     assert cases[2].page.total_available == 58
     assert cases[3].page.total_available is None
+
+
+# ---------- R3.3 真实计数响应路径：布尔/负数/异常计数保持未知 ----------
+
+
+class _FakeResponse:
+    def __init__(self, status_code: int, payload: object):
+        self.status_code = status_code
+        self._payload = payload
+
+    def json(self):
+        return self._payload
+
+
+class _FakeGateway:
+    """按路径分流的最小网关替身：/count 返回计数应答，其余返回行应答。"""
+
+    def __init__(self, rows_payload, count_payload, *, count_status: int = 200):
+        self._rows = _FakeResponse(200, rows_payload)
+        self._count = _FakeResponse(count_status, count_payload)
+        self.count_called = False
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def get(self, url, headers=None, params=None):
+        if url.endswith("/count"):
+            self.count_called = True
+            return self._count
+        return self._rows
+
+
+def _actor():
+    from app.modules.tools.authorization import ActorScope
+
+    return ActorScope(user="offline-user", customer_ids=frozenset(), unrestricted=True)
+
+
+async def _run_with_count(monkeypatch, count_payload, *, count_status: int = 200):
+    """驱动 run_query_database 真实路径：行数超限触发 count 端点补总数。"""
+    import types
+
+    import app.modules.tools.query_database as qd
+
+    rows = [{"id": i} for i in range(21)]  # limit 20 → 截断 → 需要精确总数
+    gateway = _FakeGateway(rows, count_payload, count_status=count_status)
+    monkeypatch.setattr(qd.httpx, "AsyncClient", lambda **kw: gateway)
+    settings = types.SimpleNamespace(
+        db2rest_url="http://gateway.invalid", db2rest_api_key="offline-key")
+    return await qd.run_query_database(inp(limit=20), actor=_actor(), settings=settings)
+
+
+@pytest.mark.parametrize("bad_count", [True, False, -5, 1.5, "58", None])
+async def test_count_response_abnormal_counts_stay_unknown(monkeypatch, bad_count):
+    """布尔/负数/小数/字符串/空计数一律保持未知（null），不挂查询、不违反契约。"""
+    result = await _run_with_count(monkeypatch, {"count": bad_count})
+    assert result.page.truncated is True
+    assert result.page.total_available is None
+
+
+async def test_count_response_integer_is_kept(monkeypatch):
+    result = await _run_with_count(monkeypatch, {"count": 58})
+    assert result.page.truncated is True
+    assert result.page.total_available == 58
+
+
+async def test_count_response_non_200_stays_unknown(monkeypatch):
+    result = await _run_with_count(monkeypatch, {"error": "boom"}, count_status=500)
+    assert result.page.truncated is True
+    assert result.page.total_available is None
+
+
+def test_output_contract_requires_total_available_as_number_or_null():
+    """契约把 total_available 列入 page 必选：真实输出恒带该键（未知为 null）。"""
+    from app.modules.skills.contracts import query_database_contract
+
+    page_schema = query_database_contract().output_schema["properties"]["page"]
+    assert "total_available" in page_schema["required"]
+    assert page_schema["properties"]["total_available"]["type"] == ["integer", "null"]

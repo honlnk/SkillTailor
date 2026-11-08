@@ -63,12 +63,13 @@ def query_database_contract() -> ToolContract:
                 "data": {"type": "array", "items": {"type": "object"}},
                 "page": {
                     "type": "object", "additionalProperties": False,
-                    "required": ["limit", "offset", "truncated"],
+                    "required": ["limit", "offset", "truncated", "total_available"],
                     "properties": {
                         "limit": {"type": "integer", "minimum": 0},
                         "offset": {"type": "integer", "minimum": 0},
                         "truncated": {"type": "boolean"},
-                        # F5/问题 7：未截断或计数失败时总数未知（null），
+                        # F5/问题 7 + R3.3：未知总数恒为键、值是数字或 null
+                        # （布尔/负数/异常计数在适配层即保持未知），
                         # 契约与适配层 _build_result 的真实输出一致。
                         "total_available": {"type": ["integer", "null"], "minimum": 0},
                     },

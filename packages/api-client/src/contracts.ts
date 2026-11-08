@@ -219,7 +219,8 @@ export interface QueryDatabaseResult {
     offset: number
     /** 结果被截断时为 true。 */
     truncated: boolean
-    total_available?: number
+    /** 截断且计数成功时是精确整数；未截断或计数失败保持未知（null）。 */
+    total_available: number | null
   }
 }
 
