@@ -261,7 +261,10 @@ def test_formal_run_found_and_not_found(env, saver):
     assert [(s.node_id, s.node_type, s.status) for s in steps] == [
         ("lookup", "tool", "succeeded"), ("check", "condition", "succeeded"),
         ("found", "output", "succeeded")]
-    assert '"resource": "orders"' in steps[0].input_summary
+    # R3.5：工具步骤摘要安全化——只含工具名与参数键名，不含绑定后的值
+    assert "tool=query_database" in steps[0].input_summary
+    assert "resource" in steps[0].input_summary
+    assert str(ORDER_ANCHOR) not in steps[0].input_summary
     assert "rows=1" in steps[0].output_summary
     assert steps[1].output_summary == "branch=true"
     assert run.executed_path == ["lookup", "check", "found"]

@@ -463,6 +463,16 @@ def _summary(value: Any, limit: int = 400) -> str:
     return text[:limit]
 
 
+def _tool_input_summary(tool: str, arguments: Any) -> str:
+    """工具入参安全摘要（R3.5）：只记工具名与参数键名。
+
+    绑定后的参数原文（业务值、他人标识、潜在凭据）不落运行步骤行、
+    不出现在本人运行详情；执行内容本身以问题行/输出等既有事实源为准。
+    """
+    keys = ",".join(sorted(arguments)) if isinstance(arguments, Mapping) else ""
+    return f"tool={tool} args={keys}"
+
+
 def _guard_step(ctx: RunContext, nid: str, node_type: str, fn):
     """节点守卫：running 先落行；取消收敛 cancelled（不是失败）；
     SkillRunError 收敛为 failed 步骤（错误码随行）。"""
@@ -485,7 +495,7 @@ def _tool_node_fn(ctx: RunContext, node: dict):
     def fn(state: SkillRunState) -> SkillRunState:
         arguments = _bind(ctx, node["arguments"], state, node_id=nid)
         record_step(ctx.run_id, nid, "tool", "running",
-                    input_summary=_summary(arguments))
+                    input_summary=_tool_input_summary(tool, arguments))
         envelope = _execute_query(ctx, state, node_id=nid, tool=tool,
                                   arguments=arguments)
         record_step(ctx.run_id, nid, "tool", "succeeded",
