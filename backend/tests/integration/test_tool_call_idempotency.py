@@ -318,7 +318,9 @@ def test_same_call_conflicting_arguments_rejected_closed_form(env):
     first = execute_recorded_write(
         run_id, "manage_workflows",
         json.dumps({"action": "delete", "skill_id": "s1"}), "callX", business)
-    assert first == {"n": 1, "ok": True}
+    # R2.2 起 execute_recorded_write 返回 RecordedWriteOutcome：
+    # result 是业务结果，replayed 标记是否复用记录（首次执行必为 False）
+    assert first.result == {"n": 1, "ok": True} and first.replayed is False
 
     with pytest.raises(ToolCallConflict):
         execute_recorded_write(
@@ -332,7 +334,7 @@ def test_same_call_conflicting_arguments_rejected_closed_form(env):
     second = execute_recorded_write(
         run_id, "manage_workflows",
         json.dumps({"action": "delete", "skill_id": "s2"}), "callY", business)
-    assert second == {"n": 2, "ok": True}
+    assert second.result == {"n": 2, "ok": True} and second.replayed is False
 
 
 def test_read_actions_and_read_tools_not_recorded(env):

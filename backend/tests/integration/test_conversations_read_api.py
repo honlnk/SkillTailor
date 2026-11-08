@@ -699,7 +699,8 @@ def test_concurrent_answer_vs_stop_exactly_one_wins(env, monkeypatch):
 
 def test_disable_scope_change_then_recovery_permissions(env, monkeypatch):
     """A13：停用即撤会话；停用期间管理员替换客户白名单；恢复不复活旧会话
-    （旧令牌仍 401，需重新登录），重登后旧运行可继续作答且授权范围即时生效。"""
+    （旧令牌仍 401，需重新登录），重登后旧运行仍可作答（冻结而非销毁）；
+    但恢复执行遇授权版本变化按 R1.1 关闭式终止，新白名单即时生效。"""
     cid, run_id, qid = _parked_question(env, monkeypatch)
     session, user = env["session"], env["user"]
 
@@ -727,7 +728,10 @@ def test_disable_scope_change_then_recovery_permissions(env, monkeypatch):
     still_blocked = _answer(env, cid, qid, "明细")
     assert still_blocked.status_code == 401
 
-    # 重登后：同一开放问题可作答并推进（冻结而非销毁）
+    # 重登后：同一开放问题仍可作答（冻结而非销毁）；但停用期间白名单已被
+    # 替换（1/3 → 2），R1.1 在途授权锚定——恢复执行前发现授权版本变化，
+    # 当前执行段关闭式终止（authorization_changed / actor_unavailable），
+    # 不沿用旧范围继续查询；下一次运行才按新范围锚定。
     new_token = sessions.login(
         session, username=user.username, password=PASSWORD,
         purpose=identity_models.SESSION_PURPOSE_USER).token
@@ -737,7 +741,9 @@ def test_disable_scope_change_then_recovery_permissions(env, monkeypatch):
     assert accepted.status_code == 200, accepted.text
     _drain(env)
     session.expire_all()
-    assert session.get(Run, run_id).status == "succeeded"
+    run = session.get(Run, run_id)
+    assert run.status == "failed"
+    assert (run.error or {}).get("code") == "authorization_changed"
 
     # 授权范围即时生效：解析结果已是新白名单，旧白名单不残留
     from app.modules.tools.authorization import get_actor_scope
