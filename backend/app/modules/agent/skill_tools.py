@@ -113,6 +113,19 @@ class SkillAuthoringGuard:
         return None
 
 
+class AuthoringLimitExceeded(Exception):
+    """制作额度超限（R2.2）：以结构化载荷作为该调用结果，不落调用记录。
+
+    额度消耗随真实业务执行发生（business 内），复用已提交结果的重放不会
+    调用 business，因此重放不消耗额度；执行失败（含被服务拒绝）按 P07-02
+    口径同样计为一次尝试。
+    """
+
+    def __init__(self, payload: dict) -> None:
+        super().__init__(str(payload.get("error") or "authoring_limit"))
+        self.payload = payload
+
+
 # ---------------------------------------------------------------- 工具 Schema
 
 
@@ -439,9 +452,11 @@ def make_manage_workflows_executor(
     guard 传入时 create/save_draft 占用修正额度（P07-02 上限）。
     emit_run_id 传入时 create/save_draft/save_revision 成功发 skill_updated
     事件（P07-03 成果入口；提交之后独立短事务发，失败不影响已提交结果）。
-    record_run_id 传入时写操作经调用结果记录收敛（F3/问题 13）：同批
+    record_run_id 传入时写操作经调用结果记录收敛（F3/问题 13 + R2.2）：同批
     interrupt 触发的节点重放按（运行, 调用 ID）复用首次结果，参数不一致
-    关闭式冲突；额度守卫与 skill_updated 事件只在首次执行时消耗/发布。
+    关闭式冲突；额度守卫随真实业务执行消耗（复用记录的重放不消耗），
+    skill_updated 事件只在首次执行时发布——首次/复用状态由同一幂等结果
+    传回，不做独立预查（并发双 Worker 下预查与提交之间有竞态）。
     """
 
     def executor(name: str, arguments: str, call_id: str = "") -> str:
@@ -453,33 +468,38 @@ def make_manage_workflows_executor(
             from app.modules.agent.tool_idempotency import (
                 ToolCallConflict,
                 execute_recorded_write,
-                has_recorded_result,
             )
 
-            replayed = has_recorded_result(record_run_id, call_id)
-            if not replayed and guard is not None and action in ("create", "save_draft"):
-                limited = guard.try_submit()
-                if limited is not None:
-                    return _out(limited)
+            def business(session):
+                # 额度守卫随真实执行消耗：重放不调用 business；被服务拒绝
+                # 也按 P07-02 口径计一次尝试。并发双 Worker 各自进程内守卫
+                # 各计一次，提交收敛后仅胜者产生已提交副作用。
+                if guard is not None and action in ("create", "save_draft"):
+                    limited = guard.try_submit()
+                    if limited is not None:
+                        raise AuthoringLimitExceeded(limited)
+                return _dispatch(session, actor.user, args)
+
             try:
-                result = execute_recorded_write(
-                    record_run_id, name, arguments, call_id,
-                    lambda session: _dispatch(session, actor.user, args))
+                outcome = execute_recorded_write(
+                    record_run_id, name, arguments, call_id, business)
+            except AuthoringLimitExceeded as exc:
+                return _out(exc.payload)
             except ToolCallConflict as exc:
                 return _out({"error": "tool_call_conflict", "message": str(exc)})
             except AppError as exc:
                 return _out(_error_result(exc))
-            if not replayed and action in ("create", "save_draft", "save_revision"):
+            if not outcome.replayed and action in ("create", "save_draft", "save_revision"):
                 _emit(emit_run_id, "skill_updated", {
                     k: v for k, v in {
                         "action": action,
-                        "skill_id": result.get("skill_id"),
-                        "name": result.get("name"),
-                        "revision_id": result.get("revision_id"),
-                        "revision_no": result.get("revision_no"),
+                        "skill_id": outcome.result.get("skill_id"),
+                        "name": outcome.result.get("name"),
+                        "revision_id": outcome.result.get("revision_id"),
+                        "revision_no": outcome.result.get("revision_no"),
                     }.items() if v is not None
                 })
-            return _out(result)
+            return _out(outcome.result)
         if guard is not None and action in ("create", "save_draft"):
             limited = guard.try_submit()
             if limited is not None:

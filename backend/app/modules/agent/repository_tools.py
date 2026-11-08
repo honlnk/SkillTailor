@@ -242,13 +242,13 @@ def _run_recorded(actor: ActorScope, record_run_id: str | None,
     )
 
     try:
-        result = execute_recorded_write(record_run_id, name, arguments, call_id,
-                                        dispatch)
+        outcome = execute_recorded_write(record_run_id, name, arguments, call_id,
+                                         dispatch)
     except ToolCallConflict as exc:
         return _out({"error": "tool_call_conflict", "message": str(exc)})
     except AppError as exc:
         return _out({"error": exc.code, "message": exc.message})
-    return _out(result)
+    return _out(outcome.result)
 
 
 def make_browse_repository_executor(actor: ActorScope) -> ToolExecutor:
@@ -492,6 +492,24 @@ def make_upload_skill_executor(
         if not (skill_id and revision_id and display_version):
             return _out({"error": INVALID_ARGUMENTS,
                          "detail": "缺少 skill_id/revision_id/display_version"})
+        if record_run_id is not None and call_id:
+            # R2.1 重放先复用已提交结果：首次「新建共享」成功后崩溃，接管
+            # 重放若先跑快照预检，会被同名共享的唯一冲突挡住，首次成功结果
+            # 永远回不去。真正执行的身份/归属/内容哈希复查在确认后的
+            # _execute_confirmed_share 内，不受快路径影响；并发首次执行的
+            # 最终收敛仍由 execute_recorded_write 的唯一约束兜底。
+            from app.modules.agent.tool_idempotency import (
+                ToolCallConflict,
+                reuse_recorded_result,
+            )
+
+            try:
+                recorded = reuse_recorded_result(
+                    record_run_id, name, arguments, call_id)
+            except ToolCallConflict as exc:
+                return _out({"error": "tool_call_conflict", "message": str(exc)})
+            if recorded is not None:
+                return _out(recorded)
         snapshot, err = _build_share_snapshot(
             actor.user, skill_id=skill_id, revision_id=revision_id,
             display_version=display_version,
