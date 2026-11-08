@@ -22,6 +22,17 @@ export const useSessionStore = defineStore('user-session', () => {
 
   async function login(username: string, password: string): Promise<MeView> {
     const result = await auth.login(username, password, 'user')
+    if (result.must_reset_password) {
+      // 待改密会话的 /user/me 会 403（仅允许改密与退出）——以登录结果直接入会话，
+      // 由路由守卫把后续导航引到 /change-password 完成首登改密。
+      user.value = {
+        user_id: result.user_id,
+        username: result.username,
+        role: result.role,
+        must_reset_password: true,
+      }
+      return user.value
+    }
     user.value = await auth.userMe()
     return user.value ?? result
   }
