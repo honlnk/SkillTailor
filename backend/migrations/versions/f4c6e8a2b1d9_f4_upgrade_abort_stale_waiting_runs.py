@@ -18,6 +18,14 @@ R1 修正（复核修复批问题 2）：初版 _STALE_SQL 未排除 waiting_on_
 执行的孤儿子运行由补偿迁移 e6c9b3d7f2a4 收敛（不恢复已取消父任务、不伪造
 成功、不重放写工具）。
 
+R5 修正（复核修复批收尾）：目标运行已有取消终态事件（run_finished +
+dedup_key='cancelled'）但仍处等待态时，初版直接 INSERT 同 dedup_key 的
+run_finished 撞 uq_run_event_dedup 唯一约束（MySQL 1062），升级中断。
+修正为与运行时 emit_event 同口径：先读同键已提交事件，存在即复用、
+只把运行行收敛到该事件已声明的终态，不伪造第二条终态事件；UPDATE 的
+waiting_user 守卫保证已收敛状态不被重复取消。真实 MySQL 回归见
+tests/integration/test_upgrade_terminal_event_reuse.py。
+
 升级中止策略（计划第 4 节第 7 条）：升级时尚未结束的旧运行先停止新任务并
 等待正常排水；正常完成的运行保留原终态；无法安全排水的等待或重试运行
 明确标记为升级中止并取消，由用户重新发起。
@@ -71,6 +79,24 @@ _CASCADE_SQL = """
 """
 
 
+def _cancelled_event_exists(conn, run_id: str) -> bool:
+    """同键取消终态事件是否已提交（F3 唯一约束口径：读取并复用，不重插）。
+
+    收尾修正（R5）：目标运行已有取消终态事件（run_finished +
+    dedup_key='cancelled'）但仍处 waiting_user 时，直接 INSERT 同 dedup_key
+    的 run_finished 会撞 uq_run_event_dedup 唯一约束（MySQL 1062），升级
+    中断。与运行时 emit_event 的唯一冲突处理同口径：同键事件已提交则
+    读取并复用，不伪造第二条终态事件；行状态仍 waiting_user 属未完成的
+    收敛半态，这里只把行收敛到事件已声明的终态（UPDATE 的 waiting_user
+    守卫保证已终态运行不会被重复触碰）。
+    """
+    row = conn.execute(sa.text(
+        "SELECT id FROM run_events WHERE task_id = :run_id "
+        "AND event_type = 'run_finished' AND dedup_key = 'cancelled' LIMIT 1"),
+        {"run_id": run_id}).fetchone()
+    return row is not None
+
+
 def _abort_one(conn, run_id: str) -> bool:
     """取消单个等待运行并补发终态事件；并发排水/已终态时让位返回 False。"""
     seq = conn.execute(sa.text(
@@ -83,14 +109,15 @@ def _abort_one(conn, run_id: str) -> bool:
         {"error": _ERROR_PAYLOAD, "run_id": run_id})
     if updated.rowcount == 0:
         return False  # 升级窗口内并发排水或已终态：以行锁收敛为准
-    conn.execute(sa.text(
-        "INSERT INTO run_events (id, task_id, run_id, sequence, "
-        "event_type, payload, dedup_key) VALUES (UUID(), :run_id, :run_id, "
-        ":seq, 'run_finished', "
-        "CAST(:payload AS JSON), 'cancelled')"),
-        {"run_id": run_id, "seq": seq,
-         "payload": json.dumps({"status": "cancelled",
-                                "reason": "upgrade_aborted"})})
+    if not _cancelled_event_exists(conn, run_id):  # 同键已提交事件：复用不重插
+        conn.execute(sa.text(
+            "INSERT INTO run_events (id, task_id, run_id, sequence, "
+            "event_type, payload, dedup_key) VALUES (UUID(), :run_id, :run_id, "
+            ":seq, 'run_finished', "
+            "CAST(:payload AS JSON), 'cancelled')"),
+            {"run_id": run_id, "seq": seq,
+             "payload": json.dumps({"status": "cancelled",
+                                    "reason": "upgrade_aborted"})})
     conn.execute(sa.text(
         "UPDATE user_questions SET status = 'cancelled' "
         "WHERE run_id = :run_id AND status = 'open'"), {"run_id": run_id})
