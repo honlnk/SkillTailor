@@ -112,17 +112,23 @@ def emit_event(task_id: str, event_type: str, *, run_id: str | None = None,
 
 
 def event_exists(task_id: str, event_type: str, **match: str) -> bool:
-    """同 (task, 类型, 载荷字段值) 的事件是否已存在——崩溃重放的幂等发布守卫。"""
+    """同 (task, 类型, 载荷字段值) 的事件是否已存在——崩溃重放的幂等发布守卫。
+
+    载荷字段提取按方言取等价表达式：MySQL 的 JSON_EXTRACT 对字符串返回
+    带引号 JSON，需 JSON_UNQUOTE；SQLite 的 json_extract 对字符串标量本就
+    返回未引号文本（R2.5 起支持离线测试环境，MySQL 语义不变）。
+    """
     from app.modules.runtime_models import RunEvent
 
     session = _new_session()
     try:
+        mysql = session.get_bind().dialect.name == "mysql"
         conditions = [RunEvent.task_id == task_id, RunEvent.event_type == event_type]
         for key, value in match.items():
-            conditions.append(
-                func.json_unquote(func.json_extract(RunEvent.payload, f"$.{key}"))
-                == str(value)
-            )
+            extracted = func.json_extract(RunEvent.payload, f"$.{key}")
+            if mysql:
+                extracted = func.json_unquote(extracted)
+            conditions.append(extracted == str(value))
         found = session.execute(
             select(func.count()).select_from(RunEvent).where(*conditions)
         ).scalar_one()

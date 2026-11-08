@@ -277,7 +277,13 @@ def _persist_pending_questions(run_id: str, owner_user_id: str,
                 "question": payload.get("question"),
                 "options": {"choices": payload.get("choices")}
                 if payload.get("choices") else None,
-                # F4/R-01：事件与快照/详情同构——确认动作摘要随问题透出
+                # R2.4：事件与问题行/运行详情同构——答案结构随问题透出
+                # （缺省推导与 ensure_question_row 的落库口径一致）
+                "response_schema": payload.get("response_schema") or {
+                    "type": "string",
+                    **({"enum": list(payload["choices"])}
+                       if payload.get("choices") else {})},
+                # F4/R-01：确认动作摘要随问题透出
                 "action": question_action_summary(payload.get("action")),
             })
 

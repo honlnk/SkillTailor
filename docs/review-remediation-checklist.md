@@ -19,8 +19,8 @@
 - [x] R2.1 新建共享成功后在检查点提交前崩溃，Worker 接管重放先返回已提交结果；同名冲突不得覆盖首次成功。执行时身份、归属、内容哈希仍验证。（重放快路径 reuse_recorded_result 先于共享预检；真实 MySQL 链路回归归 R4.6 集成套件）
 - [x] R2.2 同调用并发时业务写、成果事件、制作额度各一次；首次或复用状态来自同一幂等结果。双 Worker 屏障测试覆盖中间顺序；同调用不同参数关闭式拒绝。（execute_recorded_write 返回 RecordedWriteOutcome；额度消耗移入业务执行、事件由 replayed 状态门控；SQLite 屏障并发测试落证。残留：双 Worker 抢占窗口内输家进程的内存守卫计数各 +1，无已提交副作用，无法在不持久化计数的前提下消除，已如实登记）
 - [ ] R2.3 刷新补回活动运行的事件、成果卡和工作区目标；旧快照响应不得覆盖新会话、问题、确认、取消或终态。确定性测试固定“B 先返回，A 后返回”。
-- [ ] R2.4 对话与技能问题事件均带答案结构，和快照、运行详情一致。
-- [ ] R2.5 不兼容技能快照恢复立即明确升级中止或不可恢复，不重复重试；父子一致收敛。覆盖恢复耗尽和父任务收敛。
+- [x] R2.4 对话与技能问题事件均带答案结构，和快照、运行详情一致。（user_question 事件补 response_schema，缺省推导与问题行落库同口径）
+- [x] R2.5 不兼容技能快照恢复立即明确升级中止或不可恢复，不重复重试；父子一致收敛。覆盖恢复耗尽和父任务收敛。（新增协议一致性对账产生 protocol_incompatible；恢复入口对三类不兼容码执行 _finalize_upgrade_aborted：终态取消 + 问题失效 + 事件一次 + 父唤醒一次，瞬时错误仍走 Worker 重试语义）
 
 阶段门禁：后端定向与相关集成测试、前端事件序测试及类型检查通过；技能保存后等待提问→刷新→成果卡仍在的浏览器回归留证。
 
@@ -63,3 +63,4 @@
 | 2026-11-08 | R1 红证据 | 授权回归首版 5 failed 中 3 处为测试桩不完整；重写为忠实在途时序（改权发生在首次模型调用内部）并给 `_cancel_requested` 打离线桩后，7 failed / 1 passed，全部由旧业务行为导致。 | 曾发现首版测试会让图执行触达 `_cancel_requested`（有连接应用库风险），已全部打桩消除；`A→空` 在途案例旧实现已覆盖，保留为回归保护。 |
 | 2026-11-08 | R1 绿证据 | 实现 runs.authorization_version 锚定 + start/resume/子唤醒三入口对账 + 图内版本守卫；修正 F4 迁移（父子排水 + 级联）并新增补偿迁移 e6c9b3d7f2a4。授权回归 8 passed，全量单元 237 passed。 | 四条后台代理线因模型端 401 全部失败、零改动，收回主线按 R2/R3 排期。`test_skill_resume_upgrade_abort.py`（R2 半成品，夹具 NOW() 不兼容 SQLite、7 failed）移至 .tmp/r2-wip 暂存，R2 动工取回重立红证据。仓库 conftest 的 pytest_ignore_collect 会劫持 --ignore，路径级排除不生效，已记录。 |
 | 2026-11-08 | R2.1/R2.2 | 幂等红先行 6 failed（其中并发执行器实测成果事件 2 次、上传重放被同名冲突挡住，均为真产品缺陷；2 个失败为测试夹具缺表，修正后重立）→ 绿 8 passed；全量单元 245 passed。删除 has_recorded_result 预查 API，改由 RecordedWriteOutcome.replayed 传回；上传执行器加重放快路径；额度消耗移入 business。 | 制作额度为进程内存计数，双 Worker 抢占窗口内输家进程计数 +1 属残留（无已提交副作用），如实登记；成果事件仍为提交后独立短事务（沿用 F3 设计），崩溃窗口事件可能丢失，属既有取舍非本轮缺陷。 |
+| 2026-11-08 | R2.4/R2.5 | 取回暂存测试并修三处离线夹具（scheduler 租约表达式、event_exists 载荷匹配按方言分支，MySQL 语义不变；全局会话工厂定向测试库）后重立红 6 → 绿 7；全量单元 252 passed。实现：user_question 事件补 response_schema；load_context 新增协议一致性对账；恢复入口对 executor/protocol/contract 不兼容立即升级中止（终态取消+问题失效+事件一次+父唤醒一次）。 | **事故与整改**：夹具曾未定向全局会话工厂，records/minimal_flow 经应用配置把 10 行测试事件写进应用库（run_events，合成 task_id：conversation-r2-4、skill-r2-4、run-*_incompatible、child 等）；已只读清点（恰 10 行、无其他表泄漏）并定向删除（deleted=10 remaining=0），夹具已改为 patch `db._session_factory` 全局拦截。教训登记：单元测试夹具必须拦截全局会话工厂，仅 patch 模块私有入口会漏。 |

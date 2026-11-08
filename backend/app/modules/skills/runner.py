@@ -104,6 +104,13 @@ class SkillRunCancelled(RuntimeError):
     """节点边界发现取消请求：收敛 cancelled（不是失败）。"""
 
 
+#: 快照版本对账失败码（R2.5）：确定性不可恢复，恢复入口立即升级中止，
+#: 不交 Worker 重试（重试只会重复失败并让运行永远停在 waiting_user）。
+INCOMPATIBLE_CODES = frozenset({
+    "executor_incompatible", "protocol_incompatible", "contract_incompatible",
+})
+
+
 def _new_session() -> Session:
     return get_session_factory()()
 
@@ -378,11 +385,19 @@ class RunContext:
 
 
 def load_context(run: Run) -> RunContext:
-    """加载运行上下文：快照解析 + 执行器/契约版本对账（不兼容即失败）。"""
+    """加载运行上下文：快照解析 + 执行器/协议/契约版本对账（不兼容即失败）。"""
     raw = run.skill_snapshot or {}
     if raw.get("executor_version") != EXECUTOR_VERSION:
         raise SkillRunError("executor_incompatible",
                             detail=f"快照执行器 {raw.get('executor_version')!r}")
+    # R2.5：快照记录的流程协议必须与随附流程定义一致——不一致说明快照
+    # 残缺或被改写，按定义执行的语义无从保证，恢复前即拒绝
+    workflow_protocol = (raw.get("workflow") or {}).get("schema_version")
+    if raw.get("protocol_version") != workflow_protocol:
+        raise SkillRunError(
+            "protocol_incompatible",
+            detail=(f"快照协议 {raw.get('protocol_version')!r} 与流程定义 "
+                    f"{workflow_protocol!r} 不一致"))
     registry = skill_contracts.tool_contracts()
     contracts: dict[str, ToolContract] = {}
     for name, version in (raw.get("tool_contracts") or {}).items():
@@ -637,6 +652,8 @@ def _ask_node_fn(ctx: RunContext, node: dict):
             emit_event(ctx.run_id, "user_question", run_id=ctx.run_id, payload={
                 "question_id": qid, "node_id": nid, "kind": kind,
                 "question": node["question"], "options": options,
+                # R2.4：事件与问题行/运行详情同构，携带答案结构
+                "response_schema": node["response_schema"],
                 "action": question_action_summary(action_snapshot)})  # F4/R-01
         answer = interrupt({"question_id": qid, "node_id": nid, "kind": kind})
         if not _validate_answer(node, answer):
@@ -945,12 +962,43 @@ def execute_skill_run_job(saver, session: Session, job) -> dict:
                             inputs=run.inputs or {}, steps={}, path=[]))
 
 
+def _finalize_upgrade_aborted(run_id: str, exc: SkillRunError) -> None:
+    """不兼容技能快照恢复的升级中止收敛（R2.5）。
+
+    收敛口径：运行终态取消（error 携带 reason=具体不兼容码）、开放问题
+    失效、run_finished 事件一次、父任务唤醒一次；不伪造输出、不回滚已
+    发生步骤，历史已完成运行不动。与 _finalize_cancelled 同构：行锁内
+    同一事务写状态与问题失效，事件按存在性守卫补发（崩溃窗口重试安全）。
+    """
+    session = _new_session()
+    try:
+        run = session.execute(
+            select(Run).where(Run.id == run_id).with_for_update()).scalar_one()
+        if run.status not in ("succeeded", "failed", "cancelled"):
+            for question in session.execute(
+                    select(UserQuestion).where(
+                        UserQuestion.run_id == run_id,
+                        UserQuestion.status == "open")).scalars():
+                question.status = "cancelled"
+            run.status, run.finished_at = "cancelled", func.now()
+            run.error = {"code": "upgrade_aborted", "reason": exc.code,
+                         "detail": (exc.detail or exc.node_id or "")[:180]}
+        session.commit()
+    finally:
+        session.close()
+    if not event_exists(run_id, "run_finished", status="cancelled"):
+        emit_event(run_id, "run_finished", run_id=run_id,
+                   payload={"status": "cancelled", "reason": "upgrade_aborted"},
+                   dedup_key="cancelled")
+    _wake_parent_if_any(run_id)
+
+
 def execute_skill_resume_job(saver, session: Session, job) -> str:
     """执行 skill_resume 任务：只有"有效 interrupt"才恢复（同 P02-05 语义）。
 
     返回 executed / already_done / cancelled / failed_noop / actor_unavailable /
-    invalid_interrupt。running 是上次恢复被中断的窗口：答案未消费幂等重放、
-    图已完成收敛 succeeded、停在中途从 checkpoint 续跑。
+    upgrade_aborted / invalid_interrupt。running 是上次恢复被中断的窗口：
+    答案未消费幂等重放、图已完成收敛 succeeded、停在中途从 checkpoint 续跑。
     """
     payload = json.loads(job.payload)
     run_id: str = payload["run_id"]
@@ -975,8 +1023,16 @@ def execute_skill_resume_job(saver, session: Session, job) -> str:
         session.commit()
         return "actor_unavailable"
 
-    ctx = load_context(run)
-    app = build_app(saver, ctx)
+    try:
+        ctx = load_context(run)
+        app = build_app(saver, ctx)
+    except SkillRunError as exc:
+        if exc.code not in INCOMPATIBLE_CODES:
+            raise  # 瞬时/执行期错误：维持 Worker 重试语义，不在此收敛
+        # R2.5：快照与执行器/协议/契约不兼容是确定性不可恢复——立即升级
+        # 中止（终态取消 + 问题失效 + 父唤醒一次），不反复重试、不残留等待
+        _finalize_upgrade_aborted(run_id, exc)
+        return "upgrade_aborted"
     pending = [p for p in _pending_payloads(app, run_id)
                if p.get("question_id") == question_id]
 

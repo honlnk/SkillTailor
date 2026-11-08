@@ -6,7 +6,9 @@
 - 所有权：每次领取 ownership+1；持有者的一切状态写入（续租/完成/失败/重排队）
   都带 `claimed_by + ownership` 条件，租约失效被接管后旧 Worker 的写入 rowcount=0，
   不能覆盖新 Worker 状态；
-- 时间基准：租约比较与过期时间一律用 MySQL 服务器时间（NOW()），避免应用时钟偏差；
+- 时间基准：租约比较与过期时间一律用数据库服务器时间，避免应用时钟偏差
+  （R2.5 起按方言取等价表达式：MySQL NOW()/DATE_ADD 语义不变；SQLite 用
+  CURRENT_TIMESTAMP/datetime('now') 同钟同格式，仅服务离线测试环境）；
 - 幂等入队：同 idempotency_key 重复创建返回既有任务，不产生第二条。
 """
 
@@ -14,7 +16,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import and_, or_, select, text, update
+from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -22,12 +24,21 @@ from app.modules.jobs_models import Job
 
 CLAIMABLE = or_(
     Job.status == "queued",
-    and_(Job.status == "running", Job.lease_expires_at <= text("NOW()")),
+    and_(Job.status == "running", Job.lease_expires_at <= func.now()),
 )
 
 
-def _lease_expr(lease_seconds: int):
-    return text(f"DATE_ADD(NOW(), INTERVAL {int(lease_seconds)} SECOND)")
+def _lease_expr(session: Session, lease_seconds: int):
+    """数据库时钟 + 租约秒数的方言等价表达式（两边同用服务器时钟）。
+
+    MySQL：DATE_ADD(NOW(), INTERVAL n SECOND)——生产行为逐字节不变；
+    SQLite：datetime('now', '+n seconds') 返回与 CURRENT_TIMESTAMP 同格式
+    的 UTC 字符串，比较语义一致。
+    """
+    seconds = int(lease_seconds)
+    if session.get_bind().dialect.name == "mysql":
+        return text(f"DATE_ADD(NOW(), INTERVAL {seconds} SECOND)")
+    return text(f"datetime('now', '+{seconds} seconds')")
 
 
 def _holder(job_id: str, worker_id: str, ownership: int):
@@ -124,7 +135,7 @@ def claim_next_job(session: Session, worker_id: str, *, lease_seconds: int = 60)
             status="running",
             claimed_by=worker_id,
             ownership=Job.ownership + 1,
-            lease_expires_at=_lease_expr(lease_seconds),
+            lease_expires_at=_lease_expr(session, lease_seconds),
             attempt=Job.attempt + 1,
         )
     )
@@ -142,7 +153,7 @@ def renew_lease(
     res = session.execute(
         update(Job)
         .where(_holder(job_id, worker_id, ownership))
-        .values(lease_expires_at=_lease_expr(lease_seconds))
+        .values(lease_expires_at=_lease_expr(session, lease_seconds))
     )
     session.commit()
     return res.rowcount == 1
