@@ -355,4 +355,48 @@ describe('chat store snapshot and event recovery', () => {
     expect(streamRequests).toEqual([])
     expect(api.runEvents).not.toHaveBeenCalledWith('run-cancelled', expect.anything())
   })
+
+  it('treats waiting_user stream drop as server close: no false disconnect banner, close loop, switch to polling', async () => {
+    vi.useFakeTimers()
+    const store = useChatStore()
+    api.conversationSnapshot.mockResolvedValue(snapshot('conversation', {
+      runId: 'run-waiting', status: 'waiting_user', lastSequence: 3, question: '选择处理方式',
+    }))
+    api.runEvents.mockResolvedValue(page('run-waiting', []))
+    let lastOptions: { onDisconnect?: () => void } | null = null
+    const closeSpy = vi.fn()
+    api.streamRunEvents.mockImplementation((_runId, _onEvent, options) => {
+      lastOptions = options ?? null
+      return { close: closeSpy }
+    })
+    await store.selectConversation('conversation')
+    expect(store.streamDisconnected).toBe(false)
+
+    // 父运行流收线：问题挂子运行时流里没有 user_question 收线标记，
+    // onDisconnect 是唯一信号——必须按快照状态识别为服务端收线
+    const pollsBefore = api.conversationSnapshot.mock.calls.length
+    lastOptions!.onDisconnect!()
+
+    expect(store.streamDisconnected).toBe(false)
+    expect(closeSpy).toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(api.conversationSnapshot.mock.calls.length).toBeGreaterThan(pollsBefore)
+  })
+
+  it('still shows the disconnect banner when a non-waiting run stream drops', async () => {
+    const store = useChatStore()
+    api.conversationSnapshot.mockResolvedValue(snapshot('conversation', {
+      runId: 'run-running', status: 'running', lastSequence: 2,
+    }))
+    api.runEvents.mockResolvedValue(page('run-running', []))
+    let lastOptions: { onDisconnect?: () => void } | null = null
+    api.streamRunEvents.mockImplementation((_runId, _onEvent, options) => {
+      lastOptions = options ?? null
+      return { close: vi.fn() }
+    })
+    await store.selectConversation('conversation')
+
+    lastOptions!.onDisconnect!()
+    expect(store.streamDisconnected).toBe(true)
+  })
 })

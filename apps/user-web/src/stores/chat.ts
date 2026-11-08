@@ -277,7 +277,7 @@ export const useChatStore = defineStore('chat-workspace', () => {
     stream = userApi.streamRunEvents(runId, onEvent, {
       after,
       onOpen: onStreamOpen,
-      onDisconnect: () => { streamDisconnected.value = true },
+      onDisconnect: onStreamDrop,
       onServerClose,
     })
   }
@@ -297,7 +297,7 @@ export const useChatStore = defineStore('chat-workspace', () => {
     stream = userApi.streamRunEvents(runId, onEvent, {
       after,
       onOpen: onStreamOpen,
-      onDisconnect: () => { streamDisconnected.value = true },
+      onDisconnect: onStreamDrop,
       onServerClose,
     })
   }
@@ -305,6 +305,22 @@ export const useChatStore = defineStore('chat-workspace', () => {
   /** 流（重）连成功：连接中断提示解除。 */
   function onStreamOpen(): void {
     streamDisconnected.value = false
+  }
+
+  /**
+   * 事件流断开分流：等待用户期间服务端收线是设计行为（问题事件排空
+   * 即断）。问题挂子运行时父运行流里没有 user_question 收线标记（api-client
+   * 的 settled 判定失效），收线会被当成网络断线——按快照状态识别该场景：
+   * 关闭循环重连、转等待轮询跟随，不误报"连接中断"（R4.5 应用栈走查实测）。
+   */
+  function onStreamDrop(): void {
+    const run = snapshot.value?.active_run
+    if (run && run.status === 'waiting_user') {
+      closeStream()
+      onServerClose()
+      return
+    }
+    streamDisconnected.value = true
   }
 
   /**
