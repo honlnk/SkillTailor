@@ -1,0 +1,223 @@
+# SkillTailor 本地 Docker 部署栈（P11 无域名切片）。
+#
+# 用法：
+#   cd deploy && ./generate-env.sh        # 生成 deploy/.env（随机秘密，不回显）
+#   docker compose up -d --build          # 拉起全部服务并完成初始化
+#   用户端 http://127.0.0.1:8180  管理台 http://127.0.0.1:8181
+#
+# 边界：仅两个 Web 入口发布到本机；MySQL、DB2Rest、API、Worker 仅内部网络可达。
+# 本栈独立于根目录开发用 Compose 项目，不共享数据卷，不影响既有开发库。
+
+name: skilltailor-deploy
+
+services:
+  # ---- 数据层（内部） ----
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in deploy/.env}
+      MYSQL_DATABASE: skilltailor
+      MYSQL_USER: skilltailor_app
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in deploy/.env}
+      TZ: UTC
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'MYSQL_PWD="$${MYSQL_PASSWORD}" mysql --protocol=TCP --host=127.0.0.1 --user="$${MYSQL_USER}" "$${MYSQL_DATABASE}" --execute="SELECT 1" >/dev/null 2>&1'
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  # 一次性：导入 Northwind 演示库并创建只读账号（幂等，已存在即跳过）
+  db-init:
+    image: mysql:8.4
+    restart: "no"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in deploy/.env}
+      MYSQL_NORTHWIND_USER: northwind_reader
+      MYSQL_NORTHWIND_PASSWORD: ${MYSQL_NORTHWIND_PASSWORD:?Set MYSQL_NORTHWIND_PASSWORD in deploy/.env}
+    volumes:
+      - ../database/northwind:/sql:ro
+      - ./init/northwind-init.sh:/init/northwind-init.sh:ro
+    entrypoint: ["sh", "/init/northwind-init.sh"]
+
+  # 业务数据只读网关（内部）
+  db2rest:
+    image: kdhrubo/db2rest:v1.6.8
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      SERVER_PORT: "8080"
+      DB_ID: db
+      DB_URL: jdbc:mysql://mysql:3306/northwind?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC
+      DB_USER: ${MYSQL_NORTHWIND_USER:-northwind_reader}
+      DB_PASSWORD: ${MYSQL_NORTHWIND_PASSWORD:?Set MYSQL_NORTHWIND_PASSWORD in deploy/.env}
+      INCLUDED_SCHEMAS: northwind,skilltailor_demo
+      ENABLE_AUTH: "true"
+      AUTH_PROVIDER: apiKey
+      AUTH_DATA_SOURCE: file:///opt/app/auth/auth.yml
+      DEFAULT_FETCH_LIMIT: "200"
+      ALLOW_SAFE_DELETE: "false"
+    configs:
+      - source: db2rest_auth
+        target: /opt/app/auth/auth.yml
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'wget -q -O - http://127.0.0.1:8080/actuator/health 2>/dev/null | grep -q "\"status\":\"UP\""'
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 90s
+
+  # ---- 应用层（内部） ----
+  # 一次性：应用库迁移 → 默认管理员 → 合成演示库（全部幂等）
+  # 镜像由 api 服务构建，这里复用同一标签（避免同名镜像并行构建冲突）
+  app-init:
+    image: skilltailor-backend:local
+    restart: "no"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    environment: &app_env
+      APP_MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_DATABASE: skilltailor
+      MYSQL_USER: skilltailor_app
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in deploy/.env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in deploy/.env}
+      MYSQL_NORTHWIND_USER: ${MYSQL_NORTHWIND_USER:-northwind_reader}
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in deploy/.env}
+      MASTER_KEY: ${MASTER_KEY:?Set MASTER_KEY in deploy/.env}
+      API_HOST: 0.0.0.0
+      API_PORT: "8000"
+      # CSRF 来源白名单：部署端口不继承开发默认（5173/5174/8000）；
+      # 改端口时在 deploy/.env 里整体覆盖 ALLOWED_ORIGINS
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8180,http://127.0.0.1:8180,http://localhost:8181,http://127.0.0.1:8181}
+      BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-admin}
+      # 口令来自 .env：管理员可反复重跑初始化而不重置口令；仅首次创建时生效
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:?Set BOOTSTRAP_ADMIN_PASSWORD in deploy/.env}
+      DB2REST_URL: http://db2rest:8080
+      DB2REST_DATASOURCE: db
+      DB2REST_API_KEY: ${DB2REST_API_KEY:?Set DB2REST_API_KEY in deploy/.env}
+      TZ: UTC
+    working_dir: /app/backend
+    command:
+      - sh
+      - -c
+      - alembic upgrade head && python -m app.modules.identity.bootstrap && python /app/scripts/demo/init_skilltailor_demo.py
+
+  api:
+    image: skilltailor-backend:local
+    build:
+      context: ..
+      dockerfile: docker/backend.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      app-init:
+        condition: service_completed_successfully
+      db2rest:
+        condition: service_healthy
+    environment: *app_env
+    command: ["python", "app/api_entry.py"]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import sys, urllib.request;
+          r = urllib.request.urlopen('http://127.0.0.1:8000/api/health/live', timeout=3);
+          sys.exit(0 if r.status == 200 else 1)
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  worker:
+    image: skilltailor-backend:local
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment: *app_env
+    command: ["python", "app/worker_entry.py"]
+
+  # ---- Web 入口（唯一对外，绑定本机回环） ----
+  user-web:
+    image: skilltailor-user-web:local
+    build:
+      context: ..
+      dockerfile: docker/frontend.Dockerfile
+      args:
+        WEB_APP: user-web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${USER_WEB_PORT:-8180}:80"
+
+  admin-web:
+    image: skilltailor-admin-web:local
+    build:
+      context: ..
+      dockerfile: docker/frontend.Dockerfile
+      args:
+        WEB_APP: admin-web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${ADMIN_WEB_PORT:-8181}:80"
+
+volumes:
+  mysql_data:
+
+# 网关鉴权以内联配置注入（密钥由 deploy/.env 插值，不落仓库文件）
+configs:
+  db2rest_auth:
+    content: |
+      name: skilltailor-db2rest-security
+      resourceRoles:
+        - resource: "/v1/rdbms/**"
+          method: get
+          roles: [northwind-reader]
+        - resource: "/v1/rdbms/**"
+          method: post
+          roles: [write-denied]
+        - resource: "/v1/rdbms/**"
+          method: put
+          roles: [write-denied]
+        - resource: "/v1/rdbms/**"
+          method: patch
+          roles: [write-denied]
+        - resource: "/v1/rdbms/**"
+          method: delete
+          roles: [write-denied]
+      excludedResources:
+        - resource: "/actuator/**"
+          method: get
+      apiKeys:
+        - key: ${DB2REST_API_KEY:?Set DB2REST_API_KEY in deploy/.env}
+          roles: [northwind-reader]
+          active: true

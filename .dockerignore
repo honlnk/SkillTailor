@@ -1,0 +1,26 @@
+# 镜像构建上下文只保留源代码与构建必需文件；秘密与本地产物绝不进入镜像
+.git
+.env
+.env.*
+!.env.example
+deploy/.env
+deploy/.env.*
+.tmp
+node_modules
+**/node_modules
+backend/.venv
+**/.venv
+**/__pycache__
+**/*.py[cod]
+apps/*/dist
+**/dist
+**/*.tsbuildinfo
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov
+coverage
+docs
+database
+*.log

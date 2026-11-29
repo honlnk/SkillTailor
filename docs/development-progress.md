@@ -1119,3 +1119,4 @@ P10 阶段任务已全部完成（P10-01 ~ P10-09），下一步为阶段验收�
 - MySQL checkpoint 排序规则修复放在应用层子类（`FixedCollationPyMySQLSaver`）而不是改数据库排序规则：后者需重建库并违反"保留现有数据"约束。
 - API 路由前缀：用户端 `/api/user`，管理台 `/api/admin`，健康检查 `/api/health/*`，OpenAPI `/api/docs`。
 - 前端 dev server 显式绑定 `127.0.0.1`：Vite 7 默认 localhost 仅绑 IPv6 回环，双域名模板（P11）主机名解析到 IPv4。
+- P11 本地 Docker 部署切片（2026-11-08）：`deploy/` 独立部署栈（compose 项目 `skilltailor-deploy`）落地——API/Worker 共用后端镜像，用户端与管理台各自 nginx 镜像经 `/api` 反代同一 FastAPI（SSE 禁缓冲、3600s 读写超时），MySQL/DB2Rest/API/Worker 不发布宿主机端口；`db-init`/`app-init` 一次性幂等初始化（Northwind → 应用库迁移 → 默认管理员 → 合成演示库）；秘密由 `deploy/generate-env.sh` 生成于已忽略的 `deploy/.env`。演示初始化脚本支持环境变量覆盖连接地址（默认行为不变）。验收：八服务就绪、双入口 ready、管理登录、重启数据保留、初始化幂等重跑、开发环境零影响。详见 `docs/tasks/p11-local-docker-deploy.md`。

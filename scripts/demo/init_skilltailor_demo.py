@@ -7,7 +7,8 @@
 - `--reset`：先清空 skilltailor_demo 两表演示行再重建固定种子（仅自建样例，不触碰 northwind 与应用库）。
 - 只新增授权：northwind_reader 增加 skilltailor_demo 的 SELECT（可独立回收）；不改 northwind。
 
-凭据从根目录 .env 读取（root 仅用于建库建表）；不回显任何密钥。
+凭据优先取进程环境变量，其次根目录 .env（容器内初始化用服务名地址与显式
+环境，不依赖也不挂载任何本地 .env）；root 仅用于建库建表；不回显任何密钥。
 """
 
 import os
@@ -19,11 +20,15 @@ import pymysql
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 env = {}
-for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
-    line = line.strip()
-    if line and not line.startswith("#") and "=" in line:
-        k, v = line.split("=", 1)
-        env[k.strip()] = v.strip()
+env_file = ROOT / ".env"
+if env_file.exists():
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip()
+# 进程环境覆盖 .env：容器化初始化（deploy/app-init）通过 APP_MYSQL_HOST 指向服务名
+env.update(os.environ)
 
 SNAPSHOT_TIME = "2026-11-01 00:00:00"
 
@@ -71,7 +76,7 @@ def main() -> int:
     reset = "--reset" in args
 
     conn = pymysql.connect(
-        host="127.0.0.1",
+        host=env.get("APP_MYSQL_HOST", "127.0.0.1"),
         port=int(env.get("MYSQL_PORT", "3306")),
         user="root",
         password=env["MYSQL_ROOT_PASSWORD"],
